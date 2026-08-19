@@ -1,0 +1,35 @@
+from flask_wtf import FlaskForm
+from wtforms import StringField, PasswordField, SelectField
+from wtforms.validators import DataRequired, Length, EqualTo, Regexp, Optional
+
+from app.models import Role
+
+
+def _upper(value):
+    return value.upper() if value else value
+
+
+class LoginForm(FlaskForm):
+    username = StringField("Username", validators=[DataRequired()])
+    password = PasswordField("Password", validators=[DataRequired()])
+
+
+class RegisterForm(FlaskForm):
+    surname = StringField("Surname", validators=[DataRequired(), Length(max=100)], filters=[_upper])
+    first_name = StringField("First Name", validators=[DataRequired(), Length(max=100)], filters=[_upper])
+    middle_name = StringField("Middle Name", validators=[Optional(), Length(max=100)], filters=[_upper])
+    position = StringField("Position", validators=[DataRequired(), Length(max=100)], filters=[_upper])
+    department = StringField("Department", validators=[DataRequired(), Length(max=100)], filters=[_upper])
+    role = SelectField("Role", choices=Role.choices(), validators=[DataRequired()])
+    username = StringField(
+        "Username",
+        validators=[
+            DataRequired(),
+            Length(min=3, max=80),
+            Regexp(r"^[A-Za-z0-9_.]+$", message="Letters, numbers, underscore and dot only."),
+        ],
+    )
+    password = PasswordField("Password", validators=[DataRequired(), Length(min=6)])
+    confirm_password = PasswordField(
+        "Confirm Password", validators=[DataRequired(), EqualTo("password", message="Passwords must match.")]
+    )

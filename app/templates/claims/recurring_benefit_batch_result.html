@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+{% block title %}{{ register_title|title }}{% endblock %}
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.index') }}"><i class="bi bi-arrow-left"></i> Back to Claims Workspace</a>
+  <div>
+    {% if current_user.role in ['checker', 'admin'] and pending_check_count > 0 %}
+    <form method="post" action="{{ url_for('claims.checker_batch_check') }}" class="d-inline" id="registerCheckForm">
+      <input type="hidden" name="claim_ids" value="{{ pending_check_ids_csv }}">
+      <input type="hidden" name="next" value="{{ self_url }}">
+      <button type="submit" class="btn btn-success btn-sm fw-bold">
+        <i class="bi bi-check2-all"></i> Check This Batch ({{ pending_check_count }})
+      </button>
+    </form>
+    {% endif %}
+    {% if current_user.role in ['audit', 'admin'] and pending_count > 0 %}
+    <form method="post" action="{{ url_for('claims.audit_batch_approve') }}" class="d-inline" id="registerAuditForm">
+      <input type="hidden" name="claim_ids" value="{{ pending_ids_csv }}">
+      <input type="hidden" name="next" value="{{ self_url }}">
+      <button type="submit" class="btn btn-success btn-sm fw-bold">
+        <i class="bi bi-check2-all"></i> Audit This Batch ({{ pending_count }})
+      </button>
+    </form>
+    {% endif %}
+    {% if current_user.role in ['preparer', 'checker', 'audit', 'admin'] %}
+    <form id="batchBulkActionForm" method="post" class="d-inline">
+      <input type="hidden" name="next" value="{{ self_url }}">
+      <input type="hidden" name="reason" id="bulkActionReason">
+    </form>
+    {% if current_user.role in ['preparer', 'admin'] %}
+    <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_cancel_claims') }}"
+            id="bulkDeleteBtn" class="btn btn-outline-danger btn-sm fw-bold" disabled>
+      <i class="bi bi-trash-fill"></i> Delete Selected (<span id="bulkDeleteCount">0</span>)
+    </button>
+    {% endif %}
+    {% if current_user.role in ['checker', 'audit', 'admin'] %}
+    <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_revert_claims') }}"
+            id="bulkRevertBtn" class="btn btn-outline-secondary btn-sm fw-bold" disabled>
+      <i class="bi bi-arrow-counterclockwise"></i> Revert Selected (<span id="bulkRevertCount">0</span>)
+    </button>
+    {% endif %}
+    {% endif %}
+    {% if claims and all_audited %}
+    <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+    {% endif %}
+  </div>
+</div>
+
+{% if claims and not all_checked %}
+<div class="no-print alert alert-warning">
+  <i class="bi bi-lock-fill me-1"></i>
+  This payroll form becomes printable once every claim on it has been checked and audited --
+  {{ checked_count }} of {{ active_count }} checked so far. The figures below are
+  still provisional and may change until Checker confirms and Audit approves the remaining claim(s).
+</div>
+{% elif claims and not all_audited %}
+<div class="no-print alert alert-warning">
+  <i class="bi bi-lock-fill me-1"></i>
+  This payroll form becomes printable once every claim on it has been audited --
+  {{ audited_count }} of {{ active_count }} audited so far. The figures below are
+  still provisional and may change until Audit approves the remaining claim(s).
+</div>
+{% endif %}
+
+<div class="print-sheet position-relative {{ 'no-print' if claims and not all_audited else '' }}">
+
+  {% if claims and all_audited %}
+  <div class="audit-stamp audit-stamp-audited">
+    AUDITED
+    <div class="audit-stamp-detail">
+      {{ register_audited_by }}<br>
+      {{ register_audited_date.strftime('%Y-%m-%d') if register_audited_date else '' }}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">{{ register_title }}</h4>
+  <div class="text-center mb-3">
+    <strong>Benefit Year:</strong> {{ register_claim_year }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Prepared:</strong> {{ register_date.strftime('%Y-%m-%d') if register_date else 'Various' }} &nbsp;&nbsp;&nbsp;
+    <strong>Control No.:</strong> {{ register_control_number }}
+  </div>
+  <hr>
+
+  <div class="table-responsive">
+  <table class="table table-bordered table-sm print-table">
+    <thead>
+      <tr>
+        <th class="no-print" style="width:3%"><input type="checkbox" id="batchRowSelectAll"></th>
+        <th>Employee Name</th>
+        <th>Benefit</th>
+        <th>Non-Taxable</th>
+        <th>Taxable</th>
+        <th>Tax</th>
+        <th>Net Pay</th>
+        <th class="no-print" style="min-width:280px;"></th>
+        <th style="min-width:140px;">Employee Signature</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% set ns = namespace(benefit=0, nontax=0, tax_taxable=0, tax=0, net=0) %}
+    {% for c in claims %}
+      {% set snap = c.tax_snapshot or {} %}
+      {# HMO Premium's claimed amount is tax-exclusive (see app/tax.py) -- its
+         net pay is the claim itself, with tax added on top as a gross-up
+         rather than deducted. So the Benefit/Taxable columns here show that
+         grossed-up total (net + tax), not the raw claimed amount, so the row
+         still reconciles: Benefit = Non-Taxable + Taxable, Net = Taxable - Tax. #}
+      {% set is_hmo = c.benefit_type == 'hmo_premium' %}
+      {% set row_benefit = (snap.get('net_reimbursable', 0) + snap.get('tax_amount', 0)) if is_hmo else snap.get('gross_claimed', 0) %}
+      {% set row_taxable = row_benefit if is_hmo else snap.get('taxable_portion', 0) %}
+      {% set can_delete = c.status in ['submitted', 'checked'] and (current_user.role == 'admin' or (current_user.role == 'preparer' and c.prepared_by_id == current_user.id)) %}
+      {% set can_revert = (c.status == 'audited' and current_user.role in ['audit', 'admin']) or (c.status == 'checked' and current_user.role in ['checker', 'admin']) %}
+      <tr class="{{ 'text-muted' if c.is_cancelled }}">
+        <td class="no-print">
+          {% if can_delete or can_revert %}
+          <input type="checkbox" form="batchBulkActionForm" name="claim_ids" value="{{ c.id }}" class="batch-row-check" data-status="{{ c.status }}">
+          {% endif %}
+        </td>
+        <td class="employee-name-cell">{{ c.employee.full_name }}{% if c.is_cancelled %} <span class="fst-italic">(Cancelled)</span>{% endif %}</td>
+        <td class="text-end">{{ row_benefit|money }}</td>
+        <td class="text-end">{{ snap.get('nontaxable_portion', 0)|money }}</td>
+        <td class="text-end">{{ row_taxable|money }}</td>
+        <td class="text-end">{{ snap.get('tax_amount', 0)|money }}</td>
+        <td class="text-end">{{ snap.get('net_reimbursable', 0)|money }}</td>
+        <td class="no-print">
+          <div class="d-flex flex-wrap gap-1">
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a>
+            {% if can_revert %}
+            <form method="post" action="{{ url_for('claims.revert_claim', claim_id=c.id) }}" id="revertClaimForm{{ c.id }}" class="d-inline">
+              <input type="hidden" name="reason" id="revertClaimReason{{ c.id }}">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
+                      onclick="submitWithReason('revertClaimForm{{ c.id }}','revertClaimReason{{ c.id }}','Revert {{ c.employee.full_name }}\'s claim{{ ' to unaudited? It will go back to the Audit Queue.' if c.status == 'audited' else ' to unchecked? It will go back to the Checker Queue.' }}')">
+                <i class="bi bi-arrow-counterclockwise"></i> Revert
+              </button>
+            </form>
+            {% endif %}
+            {% if can_delete %}
+            <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=c.id) }}" id="deleteClaimForm{{ c.id }}" class="d-inline">
+              <input type="hidden" name="reason" id="deleteClaimReason{{ c.id }}">
+              <button type="button" class="btn btn-outline-danger btn-sm fw-bold"
+                      onclick="submitWithReason('deleteClaimForm{{ c.id }}','deleteClaimReason{{ c.id }}','Delete {{ c.employee.full_name }}\'s claim? This removes it from the workflow; it cannot be undone.')">
+                <i class="bi bi-trash-fill"></i> Delete
+              </button>
+            </form>
+            {% endif %}
+            {% if c.status in ['payroll_generated', 'paid', 'closed'] %}
+            <span class="badge bg-dark align-self-center"><i class="bi bi-lock-fill"></i> Locked</span>
+            {% endif %}
+          </div>
+        </td>
+        <td>&nbsp;</td>
+      </tr>
+      {% set ns.benefit = ns.benefit + row_benefit %}
+      {% set ns.nontax = ns.nontax + snap.get('nontaxable_portion', 0) %}
+      {% set ns.tax_taxable = ns.tax_taxable + row_taxable %}
+      {% set ns.tax = ns.tax + snap.get('tax_amount', 0) %}
+      {% set ns.net = ns.net + snap.get('net_reimbursable', 0) %}
+    {% else %}
+      <tr><td colspan="9" class="text-muted text-center">No claims found for this register.</td></tr>
+    {% endfor %}
+    </tbody>
+    {% if claims %}
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td class="no-print"></td>
+        <td>TOTAL</td>
+        <td class="text-end">{{ ns.benefit|money }}</td>
+        <td class="text-end">{{ ns.nontax|money }}</td>
+        <td class="text-end">{{ ns.tax_taxable|money }}</td>
+        <td class="text-end">{{ ns.tax|money }}</td>
+        <td class="text-end">{{ ns.net|money }}</td>
+        <td colspan="2"></td>
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+  </div>
+
+  {% if claims %}
+  <hr>
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr>
+      <th style="width:50%">Prepared By:</th>
+      <th>Checked By:</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ register_prepared_by }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ register_prepared_by_position or '' }}</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ register_checked_by if all_checked else (signatories.checked_by_name or '__________________________') }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ (register_checked_by_position if all_checked else signatories.checked_by_position) or '' }}</span>
+          <span>Date: {{ register_checked_date.strftime('%Y-%m-%d') if all_checked and register_checked_date else '__________' }}</span>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <th>Audited By:</th>
+      <th>Noted By:</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ register_audited_by if all_audited else '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ (register_audited_by_position if all_audited else '') or '' }}</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ signatories.noted_by_position or '' }}</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+    </tr>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function submitWithReason(formId, inputId, confirmMessage) {
+  var reason = prompt('Reason (required):');
+  if (reason === null) return false;
+  reason = reason.trim();
+  if (!reason) { alert('A reason is required.'); return false; }
+  if (!confirm(confirmMessage)) return false;
+  document.getElementById(inputId).value = reason;
+  document.getElementById(formId).submit();
+  return false;
+}
+</script>
+{% if pending_check_count > 0 %}
+<script>
+(function () {
+  var form = document.getElementById('registerCheckForm');
+  if (!form) return;
+  form.addEventListener('submit', function (e) {
+    if (!window.confirm('Check and confirm all {{ pending_check_count }} pending claim(s) on this register, exactly as submitted?')) {
+      e.preventDefault();
+    }
+  });
+})();
+</script>
+{% endif %}
+{% if pending_count > 0 %}
+<script>
+(function () {
+  var form = document.getElementById('registerAuditForm');
+  if (!form) return;
+  form.addEventListener('submit', function (e) {
+    if (!window.confirm('Audit and approve all {{ pending_count }} pending claim(s) on this register, exactly as submitted?')) {
+      e.preventDefault();
+    }
+  });
+})();
+</script>
+{% endif %}
+<script>
+(function () {
+  var selectAll = document.getElementById('batchRowSelectAll');
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.batch-row-check'));
+  var deleteBtn = document.getElementById('bulkDeleteBtn');
+  var revertBtn = document.getElementById('bulkRevertBtn');
+  var deleteCountEl = document.getElementById('bulkDeleteCount');
+  var revertCountEl = document.getElementById('bulkRevertCount');
+  var bulkForm = document.getElementById('batchBulkActionForm');
+  var reasonInput = document.getElementById('bulkActionReason');
+  if (!checks.length) return;
+
+  function refresh() {
+    var deletable = checks.filter(function (c) { return c.checked && (c.dataset.status === 'submitted' || c.dataset.status === 'checked'); }).length;
+    var revertable = checks.filter(function (c) { return c.checked && (c.dataset.status === 'audited' || c.dataset.status === 'checked'); }).length;
+    if (deleteCountEl) deleteCountEl.textContent = deletable;
+    if (revertCountEl) revertCountEl.textContent = revertable;
+    if (deleteBtn) deleteBtn.disabled = deletable === 0;
+    if (revertBtn) revertBtn.disabled = revertable === 0;
+    if (selectAll) {
+      var checkedCount = checks.filter(function (c) { return c.checked; }).length;
+      selectAll.checked = checkedCount > 0 && checkedCount === checks.length;
+    }
+  }
+
+  if (selectAll) {
+    selectAll.addEventListener('change', function () {
+      checks.forEach(function (c) { c.checked = selectAll.checked; });
+      refresh();
+    });
+  }
+  checks.forEach(function (c) { c.addEventListener('change', refresh); });
+  refresh();
+
+  if (bulkForm && reasonInput) {
+    bulkForm.addEventListener('submit', function (e) {
+      var submitter = e.submitter;
+      var isDelete = submitter && submitter.id === 'bulkDeleteBtn';
+      var count = isDelete
+        ? checks.filter(function (c) { return c.checked && c.dataset.status === 'submitted'; }).length
+        : checks.filter(function (c) { return c.checked && c.dataset.status === 'audited'; }).length;
+      if (count === 0) { e.preventDefault(); return; }
+
+      var reason = prompt('Reason (required):');
+      if (reason === null) { e.preventDefault(); return; }
+      reason = reason.trim();
+      if (!reason) { alert('A reason is required.'); e.preventDefault(); return; }
+
+      var verb = isDelete ? 'delete' : 'revert to unaudited';
+      if (!confirm('Are you sure you want to ' + verb + ' ' + count + ' selected claim(s)? This cannot be undone.')) {
+        e.preventDefault();
+        return;
+      }
+      reasonInput.value = reason;
+    });
+  }
+})();
+</script>
+{% endblock %}

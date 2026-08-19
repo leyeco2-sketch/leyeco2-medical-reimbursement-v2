@@ -1,0 +1,323 @@
+body {
+  background-color: #f5f6f8;
+}
+
+/* Prescription item tables: headers stay on one line so they're never
+   cramped. Every field is fixed-width except Particulars (the one field
+   whose content -- a medicine/test name -- genuinely varies enough to need
+   room to grow, see autoSizeInput() in workspace.html). Not resizable by
+   drag; that broke the layout when tried. */
+#rxExistingItemsTable th,
+#rxItemsTable th {
+  white-space: nowrap;
+}
+#rxExistingItemsTable input,
+#rxItemsTable input {
+  min-width: 4ch;
+}
+/* The min-width rule above is meant for text/number inputs -- a checkbox
+   (Senior/PWD Discount) would otherwise get stretched or squeezed by it, so
+   it's given an explicit fixed size instead of relying on its (inconsistent
+   across renderers) native intrinsic size. */
+#rxItemsTable input[type="checkbox"] {
+  min-width: 16px;
+  width: 16px;
+  height: 16px;
+}
+/* These fields are "fixed" in the sense that they never auto-grow while
+   typing (unlike Particulars) -- but they fill whatever width their column
+   ends up at (width: 100%, Bootstrap's own default for .form-control),
+   rather than a width narrower than the header, which left the box looking
+   stranded in a sea of dead space on wide-header columns like "Prescribed
+   Period (days)" or "Maximum Benefit". box-sizing: border-box (Bootstrap's
+   global default) so width:100% fills the cell exactly with no overflow.
+   min-width is the floor that guarantees the box is never so narrow its
+   own content (e.g. a 9-digit comma-formatted amount) gets clipped -- each
+   value includes margin for the box's own padding/border, since those now
+   eat into the min-width budget instead of sitting outside it. */
+.rx-dosage-input,
+.rx-unit-input,
+.rx-period-input,
+.rx-invoice-input,
+.rx-brand-input,
+.rx-amount-input,
+.rx-qty-input {
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+.rx-dosage-input {
+  min-width: 9ch !important;
+}
+.rx-unit-input {
+  min-width: 13ch !important;
+}
+.rx-period-input {
+  min-width: 9ch !important;
+}
+.rx-invoice-input {
+  min-width: 15ch !important;
+}
+.rx-brand-input {
+  min-width: 15ch !important;
+}
+.rx-amount-input {
+  min-width: 15ch !important;
+}
+.rx-qty-input {
+  min-width: 8ch !important;
+}
+.rx-dosage-input::-webkit-outer-spin-button,
+.rx-dosage-input::-webkit-inner-spin-button,
+.rx-period-input::-webkit-outer-spin-button,
+.rx-period-input::-webkit-inner-spin-button,
+.rx-qty-input::-webkit-outer-spin-button,
+.rx-qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.rx-dosage-input,
+.rx-period-input,
+.rx-qty-input {
+  -moz-appearance: textfield;
+}
+/* Maximum Benefit is a read-only computed cell (not an input), on both
+   prescription item tables -- sized the same way as the fixed-width input
+   boxes beside it so it doesn't wrap or jitter the row height. */
+.rx-max-benefit-cell {
+  white-space: nowrap;
+  min-width: 12ch;
+}
+/* Totals box under each table: Less Discount is entered once, aggregated
+   against the sum of all row Amounts, then grossed up -- see
+   recomputeNewItemsTotals()/recomputeExistingItemsTotals() in
+   workspace.html. Same content-box treatment so its digits don't clip. */
+.rx-discount-total-input {
+  box-sizing: content-box !important;
+}
+.card {
+  margin-bottom: 1rem;
+}
+.table-over-limit {
+  background-color: #fff3cd;
+}
+.navbar-nav .nav-link {
+  font-weight: 600;
+}
+.navbar-nav .nav-link.active,
+.navbar-nav .nav-link:hover {
+  color: #fff;
+}
+.nav-tabs .nav-link {
+  font-weight: 600;
+}
+h3, h5.card-title {
+  font-weight: 700;
+}
+
+/* Printable Dental & Optical reimbursement form */
+.print-sheet {
+  background: #fff;
+  padding: 2rem;
+  border: 1px solid #dee2e6;
+  border-radius: .25rem;
+  max-width: 850px;
+  margin: 0 auto;
+}
+/* Forms flagged landscape (see @page landscape below) also get a wider
+   on-screen preview -- the 850px cap above is sized for portrait, so
+   without this override the page looked just as narrow on screen even
+   though it would already print landscape correctly. */
+.print-sheet.print-landscape {
+  max-width: 1100px;
+}
+/* Same reasoning as print-landscape above, but for the Employee Benefit
+   Summary Report -- see print-legal-landscape below -- which pivots every
+   benefit type into its own column group and needs a wider sheet than a
+   normal landscape form to keep that many columns readable. */
+.print-sheet.print-legal-landscape {
+  max-width: 1300px;
+}
+.print-table th, .print-table td {
+  vertical-align: top;
+}
+.print-table th {
+  text-align: center;
+}
+.print-line {
+  border-bottom: 1px solid #333;
+  min-height: 1.6rem;
+  margin-bottom: .5rem;
+}
+/* The payroll form's per-benefit tables and its Grand Total row are
+   separate <table> elements (so each benefit's rows stay together
+   without an oversized single table) -- table-layout: fixed plus a
+   shared colgroup (see payroll_colgroup() in payroll_print.html) forces
+   every one of them to use identical column widths, so the Grand Total
+   row lines up under the same headers as the tables above it instead of
+   drifting based on its own content/font size. */
+.payroll-fixed-table {
+  table-layout: fixed;
+}
+.payroll-fixed-table td, .payroll-fixed-table th {
+  overflow-wrap: break-word;
+}
+.signatory-name {
+  text-decoration: underline;
+  font-weight: 600;
+}
+/* An Employee Name cell in a register-style print table (many rows/columns,
+   Employee is just one of them) should never wrap to a second line -- that
+   reads as unfinished/cramped. Most of these tables auto-size their columns
+   to content and have no trouble. The one exception is the payroll form's
+   fixed-percentage colgroup (table-layout: fixed, see payroll_colgroup() in
+   payroll_print.html), where an extreme-but-real name (a hyphenated married
+   surname plus several given names, e.g. "VILLANUEVA-DELA CRUZ, MARIA
+   CRISTINA JOSEFA S.") can outgrow even its widened 32% column -- the same
+   shrink used below for the sign-off row's signatory names handles it here
+   too. Single-employee forms (the Optical & Dental / Medical / Hospital
+   forms) already give the name a wide 30-40% column and don't need this. */
+.employee-name-cell {
+  white-space: nowrap;
+}
+/* Needs to out-specificity the @media print ".print-table th, .print-table
+   td" font-size rule below (two classes here vs. one class + element there),
+   otherwise the print stylesheet silently wins and this is a no-op. */
+.print-table td.employee-name-cell {
+  font-size: .8em;
+}
+/* The payroll form's sign-off row packs four signatories into narrow
+   columns (vs. the usual two) -- shrink and wrap the name so a long one
+   (e.g. "MENDOZA, JHUN ARADEL O") never overflows its cell. */
+.payroll-signoff .signatory-name {
+  font-size: .85em;
+  line-height: 1.15;
+  display: inline-block;
+  word-break: break-word;
+}
+.audit-stamp {
+  position: absolute;
+  top: 1rem;
+  right: 1.5rem;
+  border: 4px solid;
+  border-radius: 10px;
+  padding: .4rem 1rem;
+  font-weight: 800;
+  font-size: 1.1rem;
+  text-align: center;
+  transform: rotate(-12deg);
+  opacity: 0.85;
+  letter-spacing: 1px;
+}
+.audit-stamp-audited {
+  color: #1e7e34;
+  border-color: #1e7e34;
+}
+.audit-stamp-pending {
+  color: #c0392b;
+  border-color: #c0392b;
+}
+.audit-stamp-detail {
+  font-size: .65rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Short bondpaper = 8.5in x 11in (Letter) */
+@page {
+  size: letter;
+  margin: 0.4in;
+}
+/* Medical Reimbursement Form prints landscape -- its itemized medicines/lab
+   tests table has too many columns (Particulars through Gross Benefit) to
+   read comfortably in portrait. Other printable forms (Optical & Dental,
+   the payroll register) stay portrait, the default above -- opted in per
+   page via the "print-landscape" class on .print-sheet. */
+@page landscape {
+  size: letter landscape;
+  margin: 0.4in;
+}
+.print-landscape {
+  page: landscape;
+}
+/* Employee Benefit Summary Report -- Legal/Folio size (8.5in x 13in),
+   landscape, opted in via "print-legal-landscape" on .print-sheet. This
+   report pivots every active benefit type into its own 3- or 4-column
+   group, so even at Legal-landscape's ~12.7in usable width it needs the
+   tighter .benefit-summary-table font/padding below (see @media print) to
+   keep every column on one physical sheet at a readable size. */
+@page legal-landscape {
+  size: 8.5in 13in landscape;
+  margin: 0.3in;
+}
+.print-legal-landscape {
+  page: legal-landscape;
+}
+
+@media print {
+  nav, .no-print, .alert, footer {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+    font-size: 10.5px;
+  }
+  .print-sheet {
+    border: none;
+    padding: 0;
+    max-width: 100%;
+  }
+  .container {
+    margin: 0;
+    max-width: 100%;
+  }
+
+  .print-sheet h4 {
+    font-size: 1.05rem;
+    margin-bottom: .25rem !important;
+  }
+  .print-sheet h6 {
+    font-size: .8rem;
+    margin-bottom: .2rem !important;
+  }
+  .print-sheet p {
+    margin-bottom: .3rem !important;
+  }
+  .print-sheet hr {
+    margin: .3rem 0;
+  }
+  .print-sheet img {
+    height: 45px !important;
+  }
+  .print-table {
+    margin-bottom: .4rem !important;
+  }
+  .print-table th, .print-table td {
+    padding: .18rem .35rem;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  /* Employee Benefit Summary Report's two pivoted tables -- every active
+     benefit type contributes 3-4 columns each, so this overrides
+     .print-table's own padding/font tighter still (not a change to
+     .print-table itself, which every other print form also uses) to keep
+     the whole thing on one Legal-landscape sheet at a still-readable size. */
+  .benefit-summary-table th, .benefit-summary-table td {
+    padding: .08rem .12rem;
+    font-size: 8.5px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .print-line {
+    min-height: 1rem;
+    margin-bottom: .25rem;
+  }
+  .audit-stamp {
+    padding: .25rem .7rem;
+    font-size: .8rem;
+    top: .25rem;
+    right: .5rem;
+  }
+  .audit-stamp-detail {
+    font-size: .55rem;
+  }
+}

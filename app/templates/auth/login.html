@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Log In{% endblock %}
+{% block content %}
+<div class="row justify-content-center mt-5">
+  <div class="col-md-5">
+    <div class="card shadow-sm">
+      <div class="card-body">
+        <div class="text-center mb-3">
+          <img src="{{ url_for('static', filename='img/leyeco2_logo.png') }}" alt="LEYECO II" height="110">
+        </div>
+        <h3 class="card-title mb-4 text-center fw-bold">LEYECO II Medical Reimbursement System</h3>
+        <form method="post" action="{{ url_for('auth.login') }}">
+          {{ login_form.hidden_tag() }}
+          <input type="hidden" name="form_name" value="login">
+          <div class="mb-3">
+            {{ login_form.username.label(class="form-label") }}
+            {{ login_form.username(class="form-control", autofocus=true) }}
+          </div>
+          <div class="mb-3">
+            {{ login_form.password.label(class="form-label") }}
+            {{ login_form.password(class="form-control") }}
+          </div>
+          <button type="submit" class="btn btn-primary w-100 fw-bold"><i class="bi bi-box-arrow-in-right me-1"></i>Log In</button>
+        </form>
+        <div class="text-center mt-3">
+          <span>Not yet registered?</span>
+          <button type="button" class="btn btn-link fw-bold" data-bs-toggle="modal" data-bs-target="#registerModal"><i class="bi bi-person-plus-fill"></i> Register</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade {{ 'show' if open_register_modal else '' }}" id="registerModal" tabindex="-1"
+     {% if open_register_modal %}style="display:block;background:rgba(0,0,0,.5);"{% endif %}>
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('auth.login') }}">
+        {{ register_form.hidden_tag() }}
+        <input type="hidden" name="form_name" value="register">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-person-plus-fill me-2"></i>Register New User</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="text-muted small">Your account will need Admin approval before you can log in.</p>
+          <div class="mb-2">
+            {{ register_form.surname.label(class="form-label") }}
+            {{ register_form.surname(class="form-control text-uppercase") }}
+            {% for e in register_form.surname.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ register_form.first_name.label(class="form-label") }}
+            {{ register_form.first_name(class="form-control text-uppercase") }}
+            {% for e in register_form.first_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ register_form.middle_name.label(class="form-label") }}
+            {{ register_form.middle_name(class="form-control text-uppercase") }}
+            {% for e in register_form.middle_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ register_form.position.label(class="form-label") }}
+            {{ register_form.position(class="form-control text-uppercase") }}
+          </div>
+          <div class="mb-2">
+            {{ register_form.department.label(class="form-label") }}
+            {{ register_form.department(class="form-control text-uppercase") }}
+          </div>
+          <div class="mb-2">
+            {{ register_form.role.label(class="form-label") }}
+            {{ register_form.role(class="form-select") }}
+          </div>
+          <div class="mb-2">
+            {{ register_form.username.label(class="form-label") }}
+            {{ register_form.username(class="form-control") }}
+            {% for e in register_form.username.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ register_form.password.label(class="form-label") }}
+            {{ register_form.password(class="form-control") }}
+            {% for e in register_form.password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ register_form.confirm_password.label(class="form-label") }}
+            {{ register_form.confirm_password(class="form-control") }}
+            {% for e in register_form.confirm_password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-send-check-fill me-1"></i>Submit Registration</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Adjustment Batch #{{ batch.id }} - Adjustment Payroll{% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.adjustment_batch_detail', batch_id=batch.id) }}"><i class="bi bi-arrow-left"></i> Back to Adjustment Batch</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet position-relative">
+
+  {% if batch.status != 'draft' %}
+  <div class="audit-stamp audit-stamp-audited">
+    PAID
+    <div class="audit-stamp-detail">
+      {{ batch.paid_by.full_name if batch.paid_by else '' }}<br>
+      {{ batch.paid_at.strftime('%Y-%m-%d') if batch.paid_at else '' }}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">ADJUSTMENT PAYROLL FORM</h4>
+  <p class="text-center small text-muted mb-2">Correcting entries for claims whose frozen tax/benefit figures diverged from the de-minimis/ceiling allocation after a later cancellation or correction elsewhere -- see each row's reason. Original claim figures are never rewritten; these entries settle the difference.</p>
+  <div class="text-center mb-3">
+    <strong>Adjustment Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
+    <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
+  </div>
+  <hr>
+
+  {% set ns = namespace(total=0) %}
+  <div class="table-responsive mb-3">
+  <table class="table table-bordered table-sm print-table">
+    <thead>
+      <tr>
+        <th>Employee Name</th>
+        <th>Claim Control No.</th>
+        <th>Reason for Adjustment</th>
+        <th class="text-end">Amount</th>
+        <th>Type</th>
+        <th>Employee Signature</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for a in batch.adjustments %}
+      {% set ns.total = ns.total + (a.adjustment_amount|float) %}
+      <tr style="height:2.5rem;">
+        <td class="employee-name-cell">{{ a.employee.full_name }}</td>
+        <td>{{ a.claim.form_number or ('#' ~ a.claim_id) }}</td>
+        <td class="small">{{ a.reason }}</td>
+        <td class="text-end fw-bold">{{ a.adjustment_amount|abs|money }}</td>
+        <td>{{ 'Reimbursable Benefit' if a.adjustment_amount > 0 else 'Chargeable to Employee' if a.adjustment_amount < 0 else '—' }}</td>
+        <td>&nbsp;</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-muted text-center">No adjustment entries on this batch.</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td colspan="3">NET TOTAL</td>
+        <td class="text-end">{{ ns.total|money }}</td>
+        <td colspan="2">{{ 'Additional amount due, net' if ns.total > 0 else 'Amount recoverable, net' if ns.total < 0 else '' }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  </div>
+
+  <hr>
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr>
+      <th style="width:34%">Prepared By (Admin / Tax Compliance Officer):</th>
+      <th style="width:33%">Noted By:</th>
+      <th style="width:33%">Received Payment / Acknowledged:</th>
+    </tr>
+    <tr>
+      <td class="text-center">
+        <br><br>
+        <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
+        <span class="small">&nbsp;</span>
+      </td>
+      <td class="text-center">
+        <br><br>
+        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
+      </td>
+      <td class="text-center">
+        <br><br>
+        <span class="signatory-name">{{ batch.paid_by.full_name if batch.paid_by else '__________________________' }}</span><br>
+        <span class="small">&nbsp;</span>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

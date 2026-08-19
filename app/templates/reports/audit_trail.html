@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Audit Trail Report{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="fw-bold"><i class="bi bi-clock-history me-2"></i>Audit Trail Report</h3>
+  <a class="btn btn-outline-secondary btn-sm"
+     href="{{ url_for('reports.audit_trail_csv', start_date=start_date, end_date=end_date) }}"><i class="bi bi-download"></i> Export CSV</a>
+</div>
+
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-auto">
+    <label class="form-label mb-0">From</label>
+    <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date }}">
+  </div>
+  <div class="col-auto">
+    <label class="form-label mb-0">To</label>
+    <input type="date" name="end_date" class="form-control form-control-sm" value="{{ end_date }}">
+  </div>
+  <div class="col-auto">
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.audit_trail') }}">Clear</a>
+  </div>
+</form>
+
+<table class="table table-bordered table-sm bg-white">
+  <thead>
+    <tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th><th>Details</th></tr>
+  </thead>
+  <tbody>
+  {% for e in events %}
+    <tr>
+      <td class="text-nowrap">{{ e.timestamp.strftime('%Y-%m-%d %H:%M') if e.timestamp else '' }}</td>
+      <td>{{ e.actor }}</td>
+      <td><span class="badge bg-secondary">{{ e.actor_role }}</span></td>
+      <td>
+        <span class="badge {{ 'bg-warning text-dark' if e.category == 'correction' else 'bg-info text-dark' if e.category == 'user' else 'bg-light text-dark border' }}">
+          {{ e.action }}
+        </span>
+      </td>
+      <td>{{ e.entity }}</td>
+      <td>{{ e.details }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="text-muted text-center">No audit trail events in this range.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

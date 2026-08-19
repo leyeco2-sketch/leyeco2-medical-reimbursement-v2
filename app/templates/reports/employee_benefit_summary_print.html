@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Employee Benefit Summary Report - {{ month_names[month - 1] }} {{ year }}{% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary', year=year, month=month) }}"><i class="bi bi-arrow-left"></i> Back to Report</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet print-legal-landscape position-relative">
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">EMPLOYEE BENEFIT SUMMARY REPORT</h4>
+  <div class="text-center mb-2">
+    <strong>Benefit Year:</strong> {{ year }} &nbsp;&nbsp;&nbsp;
+    <strong>Period:</strong> {{ month_names[month - 1] }} {{ year }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Printed:</strong> {{ moment_now if moment_now else '' }}
+  </div>
+
+  {% if not config %}
+  <p class="text-danger">No Benefit Amounts configured for {{ year }}.</p>
+  {% elif not employee_rows %}
+  <p class="text-muted">No claims on file for {{ year }}.</p>
+  {% else %}
+
+  <h6 class="fw-bold mb-1">SECTION 1 &mdash; ANNUAL CLAIMED / BALANCE / TAX SNAPSHOT</h6>
+  <table class="table table-bordered table-sm print-table benefit-summary-table">
+    <thead>
+      <tr class="text-center">
+        <th rowspan="2" style="width:11%">Employee</th>
+        {% for t in active_types %}
+          {% if t.value in shared_group_types %}
+          <th colspan="2">{{ t.label }}</th>
+          {% else %}
+          <th colspan="{{ 2 if t.ceiling is none else 3 }}">{{ t.label }}{{ ' (Ceiling ' ~ (t.ceiling|money) ~ ')' if t.ceiling is not none else ' (No Ceiling)' }}</th>
+          {% endif %}
+        {% endfor %}
+        {% if shared_ceiling is not none %}
+        <th colspan="3">Total Medical, Hospital &amp; HMO Premium (Ceiling {{ shared_ceiling|money }})</th>
+        {% endif %}
+      </tr>
+      <tr class="text-center">
+        {% for t in active_types %}
+          {% if t.value in shared_group_types %}
+          <th>Benefit</th><th>Tax</th>
+          {% else %}
+          <th>Claimed</th>{% if t.ceiling is not none %}<th>Balance</th>{% endif %}<th>Tax</th>
+          {% endif %}
+        {% endfor %}
+        {% if shared_ceiling is not none %}
+        <th>Benefit</th><th>Ceiling</th><th>Tax</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in employee_rows %}
+      <tr>
+        <td>{{ row.employee.full_name }}</td>
+        {% for t in active_types %}
+          {% set m = row.by_type.get(t.value) %}
+          {% if t.value in shared_group_types %}
+            {% if m %}
+            <td class="text-end">{{ m.claimed|money }}</td>
+            <td class="text-end">{{ m.tax|money }}</td>
+            {% else %}
+            <td colspan="2" class="text-center text-muted">—</td>
+            {% endif %}
+          {% elif m %}
+          <td class="text-end">{{ m.claimed|money }}</td>
+          {% if t.ceiling is not none %}<td class="text-end">{{ m.remaining_balance|money if m.remaining_balance is not none else '—' }}</td>{% endif %}
+          <td class="text-end">{{ m.tax|money }}</td>
+          {% else %}
+          <td colspan="{{ 2 if t.ceiling is none else 3 }}" class="text-center text-muted">—</td>
+          {% endif %}
+        {% endfor %}
+        {% if shared_ceiling is not none %}
+        <td class="text-end">{{ row.shared_group.benefit|money }}</td>
+        <td class="text-end">{{ shared_ceiling|money }}</td>
+        <td class="text-end">{{ row.shared_group.tax|money }}</td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td>TOTAL</td>
+        {% for t in active_types %}
+          {% set gt = grand_total.get(t.value, {}) %}
+          {% if t.value in shared_group_types %}
+          <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
+          <td class="text-end">{{ gt.tax|default(0)|money }}</td>
+          {% else %}
+          <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
+          {% if t.ceiling is not none %}<td></td>{% endif %}
+          <td class="text-end">{{ gt.tax|default(0)|money }}</td>
+          {% endif %}
+        {% endfor %}
+        {% if shared_ceiling is not none %}
+          {% set sg_total = grand_total.get('_shared_group', {}) %}
+        <td class="text-end">{{ sg_total.benefit|default(0)|money }}</td>
+        <td></td>
+        <td class="text-end">{{ sg_total.tax|default(0)|money }}</td>
+        {% endif %}
+      </tr>
+    </tfoot>
+  </table>
+
+  <h6 class="fw-bold mb-1 mt-2">SECTION 2 &mdash; {{ month_names[month - 1]|upper }} AND YEAR-TO-DATE ACTIVITY (ALL BENEFITS COMBINED)</h6>
+  <table class="table table-bordered table-sm print-table benefit-summary-table" style="width:60%;">
+    <thead>
+      <tr class="text-center">
+        <th rowspan="2">Employee</th>
+        <th colspan="2">{{ month_names[month - 1] }}</th>
+        <th colspan="2">Year to Date</th>
+      </tr>
+      <tr class="text-center">
+        <th>Total Benefit Claimed</th><th>Total Tax Charged</th>
+        <th>Total Benefit Claimed</th><th>Total Tax Charged</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in employee_rows %}
+      <tr>
+        <td>{{ row.employee.full_name }}</td>
+        <td class="text-end">{{ row.overall.month_benefit|money }}</td>
+        <td class="text-end">{{ row.overall.month_tax|money }}</td>
+        <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>
+        <td class="text-end">{{ row.overall.ytd_tax|money }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      {% set overall_total = grand_total.get('_overall', {}) %}
+      <tr class="fw-bold table-active">
+        <td>TOTAL</td>
+        <td class="text-end">{{ overall_total.month_benefit|default(0)|money }}</td>
+        <td class="text-end">{{ overall_total.month_tax|default(0)|money }}</td>
+        <td class="text-end">{{ overall_total.ytd_benefit|default(0)|money }}</td>
+        <td class="text-end">{{ overall_total.ytd_tax|default(0)|money }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="row mt-3">
+    <div class="col-4 text-center">
+      <br>
+      <span class="signatory-name">{{ signatories.prepared_by_name or '__________________________' }}</span><br>
+      <span class="small">{{ signatories.prepared_by_position or 'Prepared By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span><br>
+      <span class="small">{{ signatories.checked_by_position or 'Checked By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+      <span class="small">{{ signatories.noted_by_position or 'Noted By' }}</span>
+    </div>
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}

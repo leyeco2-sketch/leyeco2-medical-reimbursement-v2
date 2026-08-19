@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}Audit Claim #{{ claim.id }}{% endblock %}
+
+{% macro audit_form_card(c, f, show_csrf=True) %}
+<div class="card mb-3">
+  <div class="card-body">
+      {% if show_csrf %}{{ f.hidden_tag() }}{% endif %}
+      <div class="mb-2">
+        {{ f.benefit_type.label(class="form-label") }}
+        {{ f.benefit_type(class="form-select") }}
+      </div>
+      <div class="mb-2">
+        {{ f.amount_claimed.label(class="form-label") }}
+        {{ f.amount_claimed(class="form-control") }}
+        {% for e in f.amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+      </div>
+      <div class="mb-2">
+        {{ f.claim_year.label(class="form-label") }}
+        {{ f.claim_year(class="form-control") }}
+        {% for e in f.claim_year.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+        <div class="form-text">
+          The benefit year. Set earlier than the current year (Optical/Dental/Medical/Hospital only)
+          to charge this claim to that prior year's ceiling and pool; it can never be later than the
+          current year. Reported in: {{ c.reporting_year }}.
+        </div>
+      </div>
+
+      {% if c.benefit_type == 'medical' %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-file-earmark-medical me-1"></i>Doctor's Prescription</h6>
+          {% if c.prescription_charges %}
+          {% set rx = c.prescription_charges[0].prescription_item.prescription %}
+          <table class="table table-sm mb-2">
+            <tr><th style="width:35%">Control No.</th><td>{{ rx.control_number or '—' }}</td></tr>
+            <tr><th>Doctor's Name</th><td>{{ rx.doctor_name }}</td></tr>
+            <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
+          </table>
+          <div class="table-responsive">
+          <table class="table table-sm table-bordered mb-2">
+            <thead>
+              <tr>
+                <th>Particulars</th><th>Dosage/Day</th><th>Period</th><th>Maint.?</th>
+                <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
+                <th>Invoice</th><th>Brand</th><th class="text-end">Amount</th><th class="text-end">Discount</th>
+                <th class="text-end">Net</th><th class="text-end">Tax</th><th class="text-end">Gross Benefit</th>
+              </tr>
+            </thead>
+            <tbody>
+            {% for charge in c.prescription_charges %}
+            {% set item = charge.prescription_item %}
+            <tr>
+              <td>{{ item.particulars }}</td>
+              <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
+              <td class="small">{{ item.prescribed_period_days ~ ' days' if item.prescribed_period_days else '—' }}</td>
+              <td>{{ 'Yes' if item.is_maintenance else 'No' }}</td>
+              <td class="text-end">{{ charge.quantity_claimed if charge.quantity_claimed is not none else '—' }}</td>
+              <td class="text-end">
+                {% if item.max_quantity is not none %}
+                {{ '%.2f'|format(item.max_quantity) }} / {{ '%.2f'|format(item.availed_quantity) }} / {{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)
+                {% else %}No limit{% endif %}
+              </td>
+              <td>{{ charge.invoice_number or '—' }}{% if charge.invoice_date %}<br><span class="small text-muted">{{ charge.invoice_date.strftime('%Y-%m-%d') }}</span>{% endif %}</td>
+              <td>{{ charge.brand or '—' }}</td>
+              <td class="text-end">{{ charge.amount|money }}</td>
+              <td class="text-end">{{ charge.discount|money }}</td>
+              <td class="text-end">{{ charge.net_amount|money }}</td>
+              <td class="text-end">{{ charge.tax|money }}</td>
+              <td class="text-end fw-bold">{{ charge.gross_benefit|money }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          </div>
+          {% if rx.document_filename %}
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_prescription', prescription_id=rx.id) }}">
+            <i class="bi bi-download"></i> Download Prescription
+          </a>
+          {% endif %}
+          {% else %}
+          <p class="text-danger small mb-0"><i class="bi bi-exclamation-triangle-fill"></i> No prescription on file for this claim.</p>
+          {% endif %}
+          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+          <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
+            <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
+            <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
+            <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if c.benefit_type == 'hospital' %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-hospital me-1"></i>Hospitalization Details</h6>
+          <table class="table table-sm mb-2">
+            <tr><th style="width:35%">Name of Patient</th><td>{{ c.patient_name or '—' }}</td></tr>
+            <tr><th>Date of Claim</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
+            <tr><th>Name of Hospital</th><td>{{ c.provider_name or '—' }}</td></tr>
+            <tr><th>Date of Admission</th><td>{{ c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—' }}</td></tr>
+            <tr><th>Date of Discharge</th><td>{{ c.date_of_discharge.strftime('%Y-%m-%d') if c.date_of_discharge else '—' }}</td></tr>
+            <tr><th>Cash Advance(s) Used</th>
+              <td>
+                {% if c.cash_advance_charges %}
+                  {% for charge in c.cash_advance_charges %}
+                    CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}
+                  {% endfor %}
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+            {% if c.cash_advance_charges and c.cash_adjustment is not none %}
+            <tr><th>Adjustment (Final Net &minus; Cash Advanced)</th>
+              <td class="{{ 'text-danger' if c.cash_adjustment < 0 else 'text-success' if c.cash_adjustment > 0 else '' }}">
+                {{ c.cash_adjustment|money }}
+                {{ '(recover from employee)' if c.cash_adjustment < 0 else '(additional payment due)' if c.cash_adjustment > 0 else '(none -- fully reconciled)' }}
+                <span class="text-muted small">-- as currently computed, if approved as-is</span>
+              </td>
+            </tr>
+            {% endif %}
+          </table>
+
+          <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
+          {% if c.hospital_charges %}
+          <div class="table-responsive mb-2">
+            <table class="table table-sm table-bordered mb-0">
+              <thead><tr><th>Date</th><th>Invoice Number</th><th>Particulars</th><th class="text-end">Amount of Claim</th></tr></thead>
+              <tbody>
+              {% for charge in c.hospital_charges %}
+                <tr>
+                  <td>{{ charge.date.strftime('%Y-%m-%d') if charge.date else '—' }}</td>
+                  <td>{{ charge.invoice_number or '—' }}</td>
+                  <td>{{ charge.particulars }}</td>
+                  <td class="text-end">{{ charge.amount|money }}</td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-muted small mb-2">No itemized charges on file for this claim.</p>
+          {% endif %}
+          <div class="d-flex justify-content-end">
+            <table class="table table-sm mb-0" style="width:280px;">
+              <tr><th>Total Claim</th><td class="text-end">{{ c.invoice_amount|money if c.invoice_amount is not none else '—' }}</td></tr>
+              {% if c.tax_snapshot %}
+              <tr><th>Available</th><td class="text-end">{{ (c.tax_snapshot.ceiling_available_before / (1 + c.employee.tax_rate|float))|money if c.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
+              <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold">{{ c.tax_snapshot.net_reimbursable|money }}</td></tr>
+              <tr><th>Tax</th><td class="text-end">{{ c.tax_snapshot.tax_amount|money }}</td></tr>
+              <tr class="table-active"><th>Total Benefit Claimed</th><td class="text-end fw-bold">{{ c.tax_snapshot.allowable_claim|money }}</td></tr>
+              {% endif %}
+            </table>
+          </div>
+          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+          <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
+            <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
+            <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
+            <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if c.benefit_type not in ['medical_allowance', 'hmo_premium'] %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-paperclip me-1"></i>Supporting Documents</h6>
+          {% if c.documents %}
+          <ul class="list-group mb-2">
+            {% for d in c.documents %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              {{ d.filename }}
+              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_document', doc_id=d.id) }}">Download</a>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="text-muted small">No files uploaded by the Preparer.</p>
+          {% endif %}
+          <div class="form-check mb-1">
+            {{ f.has_requisition_voucher(class="form-check-input") }}
+            {{ f.has_requisition_voucher.label(class="form-check-label") }}
+          </div>
+          <div class="form-check mb-1">
+            {{ f.has_supporting_invoice(class="form-check-input") }}
+            {{ f.has_supporting_invoice.label(class="form-check-label") }}
+          </div>
+          <div class="form-check mb-1">
+            {{ f.has_other_documents(class="form-check-input") }}
+            {{ f.has_other_documents.label(class="form-check-label") }}
+          </div>
+          <div class="mb-2" style="max-width:320px;">
+            {{ f.other_documents_description(class="form-control form-control-sm", placeholder="Please specify") }}
+          </div>
+          <div class="form-text">Confirm these are attached (physically or on file) before approving. This reflects on the printed form.</div>
+          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+          <table class="table table-sm mb-0 mt-2">
+            <tr><th style="width:60%">{{ c.benefit_type_enum.value.title() }} Ceiling Available Before This Claim</th><td class="text-end">{{ c.tax_snapshot.ceiling_available_before|money }}</td></tr>
+            <tr class="table-active"><th>{{ c.benefit_type_enum.value.title() }} Ceiling Available After This Claim</th><td class="text-end fw-bold">{{ c.tax_snapshot.ceiling_available_after|money }}</td></tr>
+          </table>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="mb-3">
+        {{ f.correction_reason.label(class="form-label") }}
+        {{ f.correction_reason(class="form-control", rows="2") }}
+      </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<h3 class="fw-bold"><i class="bi bi-clipboard-check-fill me-2"></i>
+  {% if linked_claim %}Audit Optical &amp; Dental Claim{% else %}Audit Claim #{{ claim.id }}{% endif %}
+  &mdash; {{ claim.employee.full_name }}
+</h3>
+<p class="text-muted">Correct any field directly if needed. A reason is required for any change; leave everything as-is and submit to simply approve.</p>
+
+{% if linked_claim %}
+<p class="text-muted small mb-2"><i class="bi bi-link-45deg"></i> Filed together under one control number -- reviewing and approving one side approves both.</p>
+{% endif %}
+
+<form method="post" action="{{ url_for('claims.audit_review', claim_id=claim.id) }}">
+{% if linked_claim %}
+<div class="row">
+  <div class="col-md-6">
+    <h6 class="fw-bold text-uppercase text-muted small">{{ claim.benefit_type_enum.value.title() }} &mdash; Claim #{{ claim.id }}</h6>
+    {{ audit_form_card(claim, form) }}
+  </div>
+  <div class="col-md-6">
+    <h6 class="fw-bold text-uppercase text-muted small">{{ linked_claim.benefit_type_enum.value.title() }} &mdash; Claim #{{ linked_claim.id }}</h6>
+    {{ audit_form_card(linked_claim, linked_form, show_csrf=False) }}
+  </div>
+</div>
+{% else %}
+{{ audit_form_card(claim, form) }}
+{% endif %}
+
+<button class="btn btn-success fw-bold" type="submit">
+  <i class="bi bi-check-circle-fill me-1"></i>
+  {% if linked_claim %}Approve Both Claims (#{{ claim.id }} &amp; #{{ linked_claim.id }}){% else %}Approve Claim #{{ claim.id }}{% endif %}
+</button>
+<a class="btn btn-secondary" href="{{ url_for('claims.index', tab='audit') }}">Cancel</a>
+</form>
+{% endblock %}

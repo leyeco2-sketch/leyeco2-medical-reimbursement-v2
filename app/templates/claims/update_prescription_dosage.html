@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Update Dosage - {{ item.prescription.control_number }}{% endblock %}
+{% block content %}
+<h3 class="fw-bold"><i class="bi bi-capsule me-2"></i>Update Dosage &mdash; {{ item.prescription.control_number }} ({{ item.prescription.employee.full_name }})</h3>
+<p class="text-muted">
+  A dosage change is a change in estimate for the item's whole period, not a top-up on what's already
+  been claimed: the new Max Limit = old dosage &times; days already elapsed up to the effective date,
+  plus new dosage &times; days still remaining in the period ({{ item.period_end.strftime('%Y-%m-%d') if item.period_end else 'no end date set' }}).
+  What's actually been claimed ({{ '%.2f'|format(item.availed_quantity) }} {{ item.max_quantity_unit or item.dosage_unit }}(s)) doesn't factor into this
+  calculation. A reason is required.
+</p>
+
+<div class="row">
+  <div class="col-md-6">
+    <div class="card mb-3">
+      <div class="card-body">
+        <h6 class="card-title fw-bold">Current</h6>
+        <table class="table table-sm mb-0">
+          <tr><th>Particulars</th><td>{{ item.particulars }}</td></tr>
+          <tr><th>Prescription Registered</th><td>{{ item.prescription.created_at.strftime('%Y-%m-%d') if item.prescription.created_at else '—' }}</td></tr>
+          <tr><th>Last Dosage Update</th><td>{{ latest_update_at.strftime('%Y-%m-%d') if latest_update_at else 'No updates yet' }}</td></tr>
+          <tr>
+            <th>Prescribed Period</th>
+            <td>
+              {% if item.prescribed_period_days %}
+                {{ item.prescribed_period_days }} days{{ ' (capped at 90 for maintenance)' if item.is_maintenance and item.prescribed_period_days > 90 else '' }}
+                {% if item.period_end %}({{ item.prescription.date_issued.strftime('%Y-%m-%d') }} to {{ item.period_end.strftime('%Y-%m-%d') }}){% endif %}
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          <tr><th>Dosage</th><td>{{ item.dosage_per_day }} {{ item.dosage_unit }}(s) / day</td></tr>
+          <tr><th>Max Limit</th><td>{{ '%.2f'|format(item.max_quantity) }} {{ item.max_quantity_unit }}(s)</td></tr>
+          <tr><th>Availed</th><td>{{ '%.2f'|format(item.availed_quantity) }} {{ item.max_quantity_unit }}(s)</td></tr>
+          <tr><th>Available</th><td>{{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)</td></tr>
+        </table>
+      </div>
+    </div>
+
+    {% if item.corrections %}
+    <div class="card">
+      <div class="card-body">
+        <h6 class="card-title fw-bold">Dosage Change History</h6>
+        <div class="table-responsive">
+        <table class="table table-sm small mb-0">
+          <thead><tr><th>When</th><th>Effective</th><th>Old</th><th>New</th><th>Old Max</th><th>New Max</th><th>Computation</th><th>Reason</th><th>By</th><th></th></tr></thead>
+          <tbody>
+          {% for corr in item.corrections %}
+            {% set bd = correction_breakdowns.get(corr.id) %}
+            <tr>
+              <td>{{ corr.corrected_at.strftime('%Y-%m-%d') if corr.corrected_at else '' }}</td>
+              <td>{{ corr.effective_date.strftime('%Y-%m-%d') if corr.effective_date else '—' }}</td>
+              <td>{{ corr.old_dosage_per_day }} {{ corr.old_dosage_unit }}(s)/day</td>
+              <td>{{ corr.new_dosage_per_day }} {{ corr.new_dosage_unit }}(s)/day</td>
+              <td>{{ '%.2f'|format(corr.old_max_quantity) }}</td>
+              <td>{{ '%.2f'|format(corr.new_max_quantity) }}</td>
+              <td class="text-nowrap">
+                {% if bd %}
+                ({{ bd.old_daily }} &times; {{ bd.days_elapsed }}d) + ({{ bd.new_daily }} &times; {{ bd.days_remaining }}d)<br>
+                = {{ '%.2f'|format(bd.elapsed_allowance) }} + {{ '%.2f'|format(bd.remaining_allowance) }} = {{ '%.2f'|format(bd.computed_total) }}
+                {% if not bd.matches_stored %}
+                <br><span class="text-danger">Doesn't match New Max ({{ '%.2f'|format(corr.new_max_quantity) }}) -- logged under an earlier formula.</span>
+                {% endif %}
+                {% else %}
+                <span class="text-muted">No Effective Date on file</span>
+                {% endif %}
+              </td>
+              <td>{{ corr.reason }}</td>
+              <td>{{ corr.corrected_by.full_name }}</td>
+              <td>
+                {% if corr.is_deleted %}
+                <span class="badge bg-danger" title="Deleted {{ corr.deleted_at.strftime('%Y-%m-%d') if corr.deleted_at else '' }} by {{ corr.deleted_by.full_name if corr.deleted_by else '' }}: {{ corr.delete_reason }}">Deleted</span>
+                {% else %}
+                <form method="post" action="{{ url_for('claims.delete_prescription_correction', correction_id=corr.id) }}" id="deleteCorrForm{{ corr.id }}" class="d-inline">
+                  {{ delete_form.hidden_tag() }}
+                  <input type="hidden" name="delete_reason" id="deleteCorrReason{{ corr.id }}">
+                  <button type="button" class="btn btn-sm btn-outline-danger"
+                          onclick="submitWithReason('deleteCorrForm{{ corr.id }}','deleteCorrReason{{ corr.id }}','Delete this Dosage Change History entry?')">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body">
+        <form method="post">
+          {{ form.hidden_tag() }}
+          <div class="mb-2">
+            {{ form.dosage_per_day.label(class="form-label") }}
+            {{ form.dosage_per_day(class="form-control") }}
+            {% for e in form.dosage_per_day.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.dosage_unit.label(class="form-label") }}
+            {{ form.dosage_unit(class="form-control") }}
+            {% for e in form.dosage_unit.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.effective_date.label(class="form-label") }}
+            {{ form.effective_date(class="form-control") }}
+            <div class="form-text">{{ form.effective_date.description }}</div>
+            {% for e in form.effective_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.reason.label(class="form-label") }}
+            {{ form.reason(class="form-control", rows="3") }}
+            {% for e in form.reason.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <button class="btn btn-primary fw-bold" type="submit"><i class="bi bi-save-fill me-1"></i>Save Dosage Change</button>
+          <a class="btn btn-secondary" href="{{ url_for('employees.detail', employee_id=item.prescription.employee_id) }}">Cancel</a>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function submitWithReason(formId, inputId, confirmMessage) {
+  var reason = prompt('Reason (required):');
+  if (reason === null) return false;
+  reason = reason.trim();
+  if (!reason) { alert('A reason is required.'); return false; }
+  if (!confirm(confirmMessage)) return false;
+  document.getElementById(inputId).value = reason;
+  document.getElementById(formId).submit();
+  return false;
+}
+</script>
+{% endblock %}

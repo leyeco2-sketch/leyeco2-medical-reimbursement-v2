@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}{{ employee.full_name }} - Ledger{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h3 class="fw-bold"><i class="bi bi-person-badge-fill me-2"></i>{{ employee.full_name }}</h3>
+    <div class="text-muted">{{ employee.position }} &middot; {{ employee.department }} &middot; Tax rate {{ '%.2f'|format(employee.tax_rate * 100) }}% &middot; Enrolled {{ employee.date_of_enrollment }}</div>
+  </div>
+  <form method="get" class="d-flex align-items-center">
+    <label class="me-2 mb-0">Year</label>
+    <select name="year" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+      {% for y in claim_years %}
+        <option value="{{ y }}" {{ 'selected' if y == year else '' }}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</div>
+
+{% if not config %}
+<div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
+{% else %}
+<div class="card mb-3">
+  <div class="card-body">
+    <h5 class="card-title fw-bold"><i class="bi bi-piggy-bank-fill me-2"></i>De-minimis Pool ({{ year }})</h5>
+    <p class="mb-0">Ceiling: <strong>{{ ledger.summary.deminimis_pool_ceiling|money }}</strong>
+      &middot; Remaining: <strong>{{ ledger.summary.deminimis_pool_remaining|money }}</strong></p>
+  </div>
+</div>
+
+<h5 class="fw-bold"><i class="bi bi-table me-2"></i>Benefit Totals &amp; Available Balance</h5>
+<table class="table table-bordered bg-white">
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Ceiling</th><th>Available</th></tr></thead>
+  <tbody>
+  {% for value, row in ledger.by_type.items() %}
+    <tr>
+      <td>{{ row.get('label', value) }}</td>
+      <td>{{ row.count }}</td>
+      <td>{{ row.ceiling_consumed|money }}</td>
+      <td>{{ row.tax|money }}</td>
+      <td>{{ row.net|money }}</td>
+      <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
+      <td>{{ row.available|money if row.available is not none else '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h5 class="fw-bold mt-4"><i class="bi bi-clock-history me-2"></i>Claim History ({{ year }})</h5>
+<table class="table table-bordered bg-white">
+  <thead><tr><th>Date</th><th>Benefit</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for c in history %}
+    <tr>
+      <td>{{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td>
+      <td>{{ c.benefit_type_enum.value.replace('_',' ').title() }}</td>
+      <td>{{ c.claim_year }}
+        {% if c.is_prior_year_charge %}<span class="badge bg-warning text-dark">Prior Year</span>{% endif %}
+      </td>
+      <td>{{ c.amount_claimed|money }}</td>
+      <td>{{ c.net_reimbursable|money }}</td>
+      <td><span class="badge bg-secondary">{{ c.status }}</span></td>
+      <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="text-muted text-center">No claims for {{ year }}.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h5 class="fw-bold mt-4"><i class="bi bi-capsule me-2"></i>Prescription Registry</h5>
+<p class="text-muted small">
+  Every Medical claim is charged against a prescription item here. Max Limit is computed from dosage
+  per day &times; prescribed period (capped at 90 days for maintenance medicine), not a peso amount --
+  units like teaspoon are auto-converted to ml. A Preparer filing a new Medical claim can charge it to
+  any item still showing a positive Available balance (a plain lab test with no dosage has no limit at all).
+</p>
+<div class="table-responsive">
+<table class="table table-bordered bg-white">
+  <thead>
+    <tr>
+      <th>Control No.</th>
+      <th>Doctor's Name</th>
+      <th>Date Issued</th>
+      <th>Items</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for rx, items in prescription_groups %}
+    {% set any_over_limit = items|selectattr('available_quantity', 'ne', none)|selectattr('available_quantity', 'le', 0)|list %}
+    <tr class="{{ 'table-warning' if any_over_limit }}">
+      <td>{{ rx.control_number or '—' }}</td>
+      <td>{{ rx.doctor_name }}</td>
+      <td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td>
+      <td>{{ items|length }} medicine{{ 's' if items|length != 1 }} / lab test{{ 's' if items|length != 1 }}</td>
+      <td>
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#rxItems{{ rx.id }}">
+          <i class="bi bi-pencil-square"></i> Edit Prescription
+        </button>
+      </td>
+    </tr>
+    <tr class="collapse" id="rxItems{{ rx.id }}">
+      <td colspan="5" class="p-0">
+        <table class="table table-sm table-bordered mb-0">
+          <thead>
+            <tr>
+              <th>Particulars</th>
+              <th>Dosage / Day</th>
+              <th>Prescribed Period</th>
+              <th>Maintenance?</th>
+              <th class="text-end">Max / Limit</th>
+              <th class="text-end">Availed / Claimed</th>
+              <th class="text-end">Available / Remaining</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for item in items %}
+            <tr class="{{ 'table-warning' if item.available_quantity is not none and item.available_quantity <= 0 }}">
+              <td>{{ item.particulars }}</td>
+              <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
+              <td class="small">
+                {% if item.prescribed_period_days %}
+                  {{ item.prescribed_period_days }} days
+                  {% if item.period_end %}({{ rx.date_issued.strftime('%Y-%m-%d') }} to {{ item.period_end.strftime('%Y-%m-%d') }}){% endif %}
+                {% else %}—{% endif %}
+              </td>
+              <td>{{ 'Yes' if item.is_maintenance else 'No' }}</td>
+              <td class="text-end">{{ ('%.2f'|format(item.max_quantity) ~ ' ' ~ item.max_quantity_unit ~ '(s)') if item.max_quantity is not none else 'No limit' }}</td>
+              <td class="text-end">{{ '%.2f'|format(item.availed_quantity) }} {{ item.max_quantity_unit or item.dosage_unit or '' }}(s)</td>
+              <td class="text-end fw-bold {{ 'text-danger' if item.available_quantity is not none and item.available_quantity <= 0 else 'text-success' }}">
+                {{ ('%.2f'|format(item.available_quantity) ~ ' ' ~ item.max_quantity_unit ~ '(s)') if item.available_quantity is not none else 'N/A' }}
+              </td>
+              <td>
+                {% if item.max_quantity is not none %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.update_prescription_dosage', item_id=item.id) }}">
+                  <i class="bi bi-pencil-square"></i> Edit Dosage
+                </a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="text-muted text-center">No prescriptions on file for this employee.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Payroll Batch #{{ batch.id }} - Reimbursement Form{% endblock %}
+
+{% macro payroll_colgroup() %}
+<colgroup>
+  <col style="width:32%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:13%">
+</colgroup>
+{% endmacro %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.payroll_detail', batch_id=batch.id) }}"><i class="bi bi-arrow-left"></i> Back to Payroll Batch</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet position-relative">
+
+  {% if batch.status != 'draft' %}
+  <div class="audit-stamp audit-stamp-audited">
+    PAID
+    <div class="audit-stamp-detail">
+      {{ batch.paid_by.full_name if batch.paid_by else '' }}<br>
+      {{ batch.paid_at.strftime('%Y-%m-%d') if batch.paid_at else '' }}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">PAYROLL REIMBURSEMENT FORM</h4>
+  <div class="text-center mb-3">
+    <strong>Payroll Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
+    <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
+  </div>
+  <hr>
+
+  {% for section in sections %}
+  <h6 class="fw-bold text-uppercase">{{ section.label }}</h6>
+  <div class="table-responsive mb-3">
+  <table class="table table-bordered table-sm print-table payroll-fixed-table">
+    {{ payroll_colgroup() }}
+    <thead>
+      <tr>
+        <th>Employee Name</th>
+        <th class="text-end">Benefit</th>
+        <th class="text-end">Non-Taxable</th>
+        <th class="text-end">Taxable</th>
+        <th class="text-end">Tax</th>
+        <th class="text-end">Net Pay</th>
+        <th>Employee Signature</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in section.rows %}
+      <tr style="height:2.5rem;">
+        <td class="employee-name-cell">{{ row.employee.full_name }}</td>
+        <td class="text-end">{{ row.benefit|money }}</td>
+        <td class="text-end">{{ row.nontaxable|money }}</td>
+        <td class="text-end">{{ row.taxable|money }}</td>
+        <td class="text-end">{{ row.tax|money }}</td>
+        <td class="text-end">{{ row.net|money }}</td>
+        <td>&nbsp;</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td>SUBTOTAL &mdash; {{ section.label }}</td>
+        <td class="text-end">{{ section.subtotal.benefit|money }}</td>
+        <td class="text-end">{{ section.subtotal.nontaxable|money }}</td>
+        <td class="text-end">{{ section.subtotal.taxable|money }}</td>
+        <td class="text-end">{{ section.subtotal.tax|money }}</td>
+        <td class="text-end">{{ section.subtotal.net|money }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+  </div>
+  {% else %}
+  <p class="text-muted text-center">No claims on this payroll batch.</p>
+  {% endfor %}
+
+  {% if sections %}
+  <table class="table table-bordered table-sm print-table payroll-fixed-table">
+    {{ payroll_colgroup() }}
+    <tr class="fw-bold table-active">
+      <td>GRAND TOTAL &mdash; ALL BENEFITS</td>
+      <td class="text-end">{{ grand_total.benefit|money }}</td>
+      <td class="text-end">{{ grand_total.nontaxable|money }}</td>
+      <td class="text-end">{{ grand_total.taxable|money }}</td>
+      <td class="text-end">{{ grand_total.tax|money }}</td>
+      <td class="text-end">{{ grand_total.net|money }}</td>
+      <td></td>
+    </tr>
+  </table>
+  {% endif %}
+
+  <hr>
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table payroll-signoff">
+    <tr>
+      <th style="width:25%">Prepared By:</th>
+      <th style="width:25%">Checked By:</th>
+      <th style="width:25%">Noted By:</th>
+      <th style="width:25%">Received Payment (Accounting):</th>
+    </tr>
+    <tr>
+      <td class="text-center">
+        <br>
+        <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
+        <span class="small">&nbsp;</span>
+      </td>
+      <td class="text-center">
+        <br>
+        <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span><br>
+        <span class="small">{{ signatories.checked_by_position or '&nbsp;'|safe }}</span>
+      </td>
+      <td class="text-center">
+        <br>
+        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
+      </td>
+      <td class="text-center">
+        <br>
+        <span class="signatory-name">{{ batch.paid_by.full_name if batch.paid_by else '__________________________' }}</span><br>
+        <span class="small">&nbsp;</span>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

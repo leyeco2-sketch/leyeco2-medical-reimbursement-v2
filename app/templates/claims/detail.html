@@ -1,0 +1,354 @@
+{% extends "base.html" %}
+{% block title %}Claim #{{ claim.id }}{% endblock %}
+
+{% macro claim_cards(c) %}
+<div class="row mb-3">
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Claim Details</h5>
+        <table class="table table-sm">
+          <tr><th>Benefit Type</th><td>{{ c.benefit_type_enum.value.replace('_',' ').title() }}</td></tr>
+          <tr><th>Benefit Claim Control No.</th><td>{{ c.form_number or '—' }}</td></tr>
+          <tr><th>Claim Year (Benefit Year)</th><td>{{ c.claim_year }}</td></tr>
+          <tr><th>Reported In</th><td>{{ c.reporting_year }}</td></tr>
+          {% if c.is_prior_year_charge %}
+          <tr><th>Chargeable to Prior Year</th><td>YES <span class="text-muted small">(ceiling/pool checked against {{ c.claim_year }}, not {{ c.reporting_year }})</span></td></tr>
+          {% endif %}
+          <tr><th>Gross Amount Claimed</th><td>{{ c.amount_claimed|money }}</td></tr>
+          <tr><th>Status</th><td><span class="badge {{ 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td></tr>
+          <tr><th>Prepared By</th><td>{{ c.prepared_by.full_name }} on {{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td></tr>
+          {% if c.checked_by %}
+          <tr><th>Checked By</th><td>{{ c.checked_by.full_name }} on {{ c.checked_at.strftime('%Y-%m-%d') if c.checked_at else '' }}</td></tr>
+          {% endif %}
+          {% if c.audited_by %}
+          <tr><th>Audited By</th><td>{{ c.audited_by.full_name }} on {{ c.audited_at.strftime('%Y-%m-%d') if c.audited_at else '' }}</td></tr>
+          {% endif %}
+        </table>
+      </div>
+    </div>
+
+    {% if c.benefit_type in ['optical', 'dental'] and c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">{{ c.benefit_type_enum.value.title() }} Ceiling &mdash; For Audit Reference</h5>
+        <table class="table table-sm mb-0">
+          <tr><th style="width:60%">Available Before This Claim</th><td class="text-end">{{ c.tax_snapshot.ceiling_available_before|money }}</td></tr>
+          <tr class="table-active"><th>Available After This Claim</th><td class="text-end fw-bold">{{ c.tax_snapshot.ceiling_available_after|money }}</td></tr>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if c.benefit_type == 'hospital' %}
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Hospitalization Details</h5>
+        <table class="table table-sm mb-2">
+          <tr><th style="width:40%">Name of Patient</th><td>{{ c.patient_name or '—' }}</td></tr>
+          <tr><th>Date of Claim</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
+          <tr><th>Name of Hospital</th><td>{{ c.provider_name or '—' }}</td></tr>
+          <tr><th>Date of Admission</th><td>{{ c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—' }}</td></tr>
+          <tr><th>Date of Discharge</th><td>{{ c.date_of_discharge.strftime('%Y-%m-%d') if c.date_of_discharge else '—' }}</td></tr>
+          <tr><th>Cash Advance(s) Used</th>
+            <td>
+              {% if c.cash_advance_charges %}
+                {% for charge in c.cash_advance_charges %}
+                  CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}
+                {% endfor %}
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% if c.cash_advance_charges %}
+          <tr><th>Adjustment (Final Net &minus; Cash Advanced)</th>
+            {% if c.is_audited and c.cash_adjustment is not none %}
+            <td class="{{ 'text-danger' if c.cash_adjustment < 0 else 'text-success' if c.cash_adjustment > 0 else '' }}">
+              {{ c.cash_adjustment|money }}
+              {{ '(recover from employee)' if c.cash_adjustment < 0 else '(additional payment due)' if c.cash_adjustment > 0 else '(none -- fully reconciled)' }}
+            </td>
+            {% else %}
+            <td class="text-muted small">Pending audit</td>
+            {% endif %}
+          </tr>
+          {% endif %}
+        </table>
+
+        <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
+        {% if c.hospital_charges %}
+        <div class="table-responsive mb-2">
+          <table class="table table-sm table-bordered mb-0">
+            <thead><tr><th>Date</th><th>Invoice Number</th><th>Particulars</th><th class="text-end">Amount of Claim</th></tr></thead>
+            <tbody>
+            {% for charge in c.hospital_charges %}
+              <tr>
+                <td>{{ charge.date.strftime('%Y-%m-%d') if charge.date else '—' }}</td>
+                <td>{{ charge.invoice_number or '—' }}</td>
+                <td>{{ charge.particulars }}</td>
+                <td class="text-end">{{ charge.amount|money }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-muted small mb-2">No itemized charges on file for this claim.</p>
+        {% endif %}
+        <div class="d-flex justify-content-end">
+          <table class="table table-sm mb-0" style="width:280px;">
+            <tr><th>Total Claim</th><td class="text-end">{{ c.invoice_amount|money if c.invoice_amount is not none else '—' }}</td></tr>
+            {% if c.tax_snapshot %}
+            <tr><th>Available</th><td class="text-end">{{ (c.tax_snapshot.ceiling_available_before / (1 + c.employee.tax_rate|float))|money if c.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
+            <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold">{{ c.tax_snapshot.net_reimbursable|money }}</td></tr>
+            <tr><th>Tax</th><td class="text-end">{{ c.tax_snapshot.tax_amount|money }}</td></tr>
+            <tr class="table-active"><th>Total Benefit Claimed</th><td class="text-end fw-bold">{{ c.tax_snapshot.allowable_claim|money }}</td></tr>
+            {% endif %}
+          </table>
+        </div>
+        {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+        <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
+          <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
+          <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
+          <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if c.benefit_type == 'medical' %}
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Doctor's Prescription</h5>
+        {% if c.prescription_charges %}
+        {% set rx = c.prescription_charges[0].prescription_item.prescription %}
+        <table class="table table-sm mb-2">
+          <tr><th style="width:40%">Control No.</th><td>{{ rx.control_number or '—' }}</td></tr>
+          <tr><th>Doctor's Name</th><td>{{ rx.doctor_name }}</td></tr>
+          <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
+        </table>
+        <div class="table-responsive">
+        <table class="table table-sm table-bordered">
+          <thead>
+            <tr>
+              <th>Particulars</th><th>Dosage/Day</th><th>Period</th><th>Maint.?</th>
+              <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
+              <th>Invoice</th><th>Brand</th><th class="text-end">Amount</th><th class="text-end">Discount</th>
+              <th class="text-end">Net</th><th class="text-end">Tax</th><th class="text-end">Gross Benefit</th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for charge in c.prescription_charges %}
+          {% set item = charge.prescription_item %}
+          <tr>
+            <td>{{ item.particulars }}</td>
+            <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
+            <td class="small">{{ item.prescribed_period_days ~ ' days' if item.prescribed_period_days else '—' }}</td>
+            <td>{{ 'Yes' if item.is_maintenance else 'No' }}</td>
+            <td class="text-end">{{ charge.quantity_claimed if charge.quantity_claimed is not none else '—' }}</td>
+            <td class="text-end">
+              {% if item.max_quantity is not none %}
+              {{ '%.2f'|format(item.max_quantity) }} / {{ '%.2f'|format(item.availed_quantity) }} / {{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)
+              {% else %}No limit{% endif %}
+            </td>
+            <td>{{ charge.invoice_number or '—' }}{% if charge.invoice_date %}<br><span class="small text-muted">{{ charge.invoice_date.strftime('%Y-%m-%d') }}</span>{% endif %}</td>
+            <td>{{ charge.brand or '—' }}</td>
+            <td class="text-end">{{ charge.amount|money }}</td>
+            <td class="text-end">{{ charge.discount|money }}</td>
+            <td class="text-end">{{ charge.net_amount|money }}</td>
+            <td class="text-end">{{ charge.tax|money }}</td>
+            <td class="text-end fw-bold">{{ charge.gross_benefit|money }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        {% if rx.document_filename %}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_prescription', prescription_id=rx.id) }}">
+          <i class="bi bi-download"></i> Download Prescription ({{ rx.document_filename }})
+        </a>
+        {% endif %}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('employees.detail', employee_id=rx.employee_id) }}">
+          <i class="bi bi-list-ul"></i> View Full Registry
+        </a>
+        {% else %}
+        <p class="text-danger mb-0"><i class="bi bi-exclamation-triangle-fill"></i> No prescription on file for this claim.</p>
+        {% endif %}
+        {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
+        <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
+          <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
+          <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
+          <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Supporting Documents</h5>
+        {% if c.documents %}
+        <ul class="list-group">
+          {% for d in c.documents %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            {{ d.filename }}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_document', doc_id=d.id) }}">Download</a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-muted mb-0">No documents uploaded.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Tax Computation</h5>
+        {% if c.tax_snapshot %}
+          {% set snap = c.tax_snapshot %}
+          {% if c.benefit_type == 'hospital' %}
+          <p class="text-muted small">See the breakdown in the Hospitalization Details card above.</p>
+          <div class="d-flex justify-content-between align-items-center">
+            <span>Amount Actually Reimbursed (confirmed)</span>
+            <strong>{{ c.confirmed_reimbursed_amount|money if c.confirmed_reimbursed_amount is not none else 'Not confirmed' }}</strong>
+          </div>
+          <a class="btn btn-outline-secondary btn-sm mt-2" href="{{ url_for('claims.voucher', claim_id=c.id) }}" target="_blank">
+            <i class="bi bi-file-earmark-text"></i> Signature Voucher
+          </a>
+          {% elif snap.display_mode == 'gross' %}
+          <table class="table table-sm">
+            <tr><th>Gross Claim</th><td>{{ snap.gross_claimed|money }}</td></tr>
+            <tr><th>Excess Over Ceiling (not reimbursed)</th><td>{{ snap.excess_over_ceiling|money }}</td></tr>
+            <tr><th>Non-Taxable Benefit (de-minimis)</th><td>{{ snap.nontaxable_portion|money }}</td></tr>
+            <tr><th>Tax Deducted</th><td>{{ snap.tax_amount|money }}</td></tr>
+            <tr class="table-active"><th>Net Reimbursable</th><td><strong>{{ snap.net_reimbursable|money }}</strong></td></tr>
+          </table>
+          {% else %}
+          <table class="table table-sm">
+            <tr class="table-active"><th>Net Reimbursable (tax already deducted)</th><td><strong>{{ snap.net_reimbursable|money }}</strong></td></tr>
+            <tr><th>Allowable Claim (after ceiling)</th><td>{{ snap.allowable_claim|money }}</td></tr>
+            <tr><th>Excess Over Ceiling (not reimbursed)</th><td>{{ snap.excess_over_ceiling|money }}</td></tr>
+            <tr><th>Non-Taxable Benefit (de-minimis)</th><td>{{ snap.nontaxable_portion|money }}</td></tr>
+            <tr><th>Tax Portion</th><td>{{ snap.tax_amount|money }}</td></tr>
+          </table>
+          {% endif %}
+        {% else %}
+        <p class="text-muted mb-0">Not yet computed.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Correction History</h5>
+        {% if c.corrections %}
+        <table class="table table-sm">
+          <thead><tr><th>Field</th><th>Old</th><th>New</th><th>Reason</th><th>By</th></tr></thead>
+          <tbody>
+          {% for corr in c.corrections %}
+            <tr>
+              <td>{{ corr.field_changed }}</td>
+              <td>{{ corr.old_value }}</td>
+              <td>{{ corr.new_value }}</td>
+              <td>{{ corr.reason }}</td>
+              <td>{{ corr.corrected_by.full_name }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="text-muted mb-0">No corrections recorded.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="fw-bold"><i class="bi bi-file-earmark-text-fill me-2"></i>
+    {% if linked_claim %}Optical &amp; Dental Claim{% else %}Claim #{{ claim.id }}{% endif %}
+    &mdash; {{ claim.employee.full_name }}
+  </h3>
+  <div>
+    {% if claim.benefit_type in ['optical', 'dental', 'medical'] %}
+      <a class="btn btn-outline-primary btn-sm fw-bold" href="{{ url_for('claims.print_form', claim_id=claim.id) }}" target="_blank"><i class="bi bi-printer-fill"></i> Print Form</a>
+    {% endif %}
+    {% if current_user.role in ['checker', 'admin'] and claim.status == 'submitted' %}
+      <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.checker_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Check / Correct</a>
+    {% endif %}
+    {% if current_user.role in ['audit', 'admin'] and claim.status == 'checked' %}
+      <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Audit / Correct</a>
+    {% endif %}
+    {% if current_user.role == 'admin' and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
+      <a class="btn btn-outline-dark btn-sm fw-bold" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill"></i> Admin Edit</a>
+    {% endif %}
+    {% if current_user.role == 'admin' and claim.status in ['payroll_generated', 'paid', 'closed'] %}
+      <span class="badge bg-dark fw-bold"><i class="bi bi-lock-fill"></i> Figures Locked</span>
+    {% endif %}
+    {% if claim.status == 'audited' and current_user.role in ['audit', 'admin'] %}
+      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm" class="d-inline">
+        <input type="hidden" name="reason" id="revertClaimReason">
+        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
+                onclick="submitWithReason('revertClaimForm','revertClaimReason','Revert this claim to unaudited? It will go back to the Audit Queue.')">
+          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unaudited
+        </button>
+      </form>
+    {% endif %}
+    {% if claim.status == 'checked' and current_user.role in ['checker', 'admin'] %}
+      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertCheckedClaimForm" class="d-inline">
+        <input type="hidden" name="reason" id="revertCheckedClaimReason">
+        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
+                onclick="submitWithReason('revertCheckedClaimForm','revertCheckedClaimReason','Revert this claim to unchecked? It will go back to the Checker Queue.')">
+          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unchecked
+        </button>
+      </form>
+    {% endif %}
+    {% if claim.status in ['submitted', 'checked'] and (current_user.role == 'admin' or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+      <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=claim.id) }}" id="deleteClaimForm" class="d-inline">
+        <input type="hidden" name="reason" id="deleteClaimReason">
+        <button type="button" class="btn btn-outline-danger btn-sm fw-bold"
+                onclick="submitWithReason('deleteClaimForm','deleteClaimReason','Delete Claim #{{ claim.id }}? This removes it from the workflow; it cannot be undone.')">
+          <i class="bi bi-trash-fill"></i> Delete Claim
+        </button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if claim.is_cancelled %}
+<div class="alert alert-danger">
+  <strong>This claim was deleted</strong> by {{ claim.cancelled_by.full_name if claim.cancelled_by else 'unknown' }}
+  on {{ claim.cancelled_at.strftime('%Y-%m-%d') if claim.cancelled_at else '' }}.
+  Reason: {{ claim.cancel_reason }}
+</div>
+{% endif %}
+
+{% if linked_claim %}
+<h5 class="fw-bold text-uppercase text-muted small"><i class="bi bi-eyeglasses me-1"></i>{{ claim.benefit_type_enum.value.title() }} &mdash; Claim #{{ claim.id }}</h5>
+{{ claim_cards(claim) }}
+<h5 class="fw-bold text-uppercase text-muted small"><i class="bi bi-emoji-smile me-1"></i>{{ linked_claim.benefit_type_enum.value.title() }} &mdash; Claim #{{ linked_claim.id }}</h5>
+{{ claim_cards(linked_claim) }}
+{% else %}
+{{ claim_cards(claim) }}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function submitWithReason(formId, inputId, confirmMessage) {
+  var reason = prompt('Reason (required):');
+  if (reason === null) return false;
+  reason = reason.trim();
+  if (!reason) { alert('A reason is required.'); return false; }
+  if (!confirm(confirmMessage)) return false;
+  document.getElementById(inputId).value = reason;
+  document.getElementById(formId).submit();
+  return false;
+}
+</script>
+{% endblock %}

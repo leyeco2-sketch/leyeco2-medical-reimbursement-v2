@@ -1,0 +1,139 @@
+from datetime import datetime
+
+from flask import Blueprint, render_template, request
+from flask_login import login_required, current_user
+
+from app.models import (
+    Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
+    BenefitAdjustment, AdjustmentStatus,
+)
+from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps, HARD_LOCKED_STATUSES
+from app.utils import current_year
+
+dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
+
+
+@dashboard_bp.route("/")
+@login_required
+def index():
+    year = request.args.get("year", type=int) or current_year()
+    # Claims are grouped here by the year they were actually filed (reporting
+    # year), not by claim_year (the benefit year) -- a claim filed late against
+    # a prior year's ceiling still shows up under the year it was filed.
+    # Cancelled (deleted) claims are excluded from totals entirely.
+    claims = Claim.query.filter(
+        Claim.prepared_at >= datetime(year, 1, 1),
+        Claim.prepared_at < datetime(year + 1, 1, 1),
+        Claim.status != ClaimStatus.CANCELLED.value,
+    ).all()
+
+    totals = {}
+    for value, label in BenefitType.choices():
+        totals[value] = {"label": label, "gross": 0.0, "net": 0.0, "count": 0}
+
+    for c in claims:
+        gross = float(c.amount_claimed)
+        snap = c.tax_snapshot
+        net = snap["net_reimbursable"] if snap else 0.0
+        row = totals[c.benefit_type]
+        row["gross"] += gross
+        row["net"] += net
+        row["count"] += 1
+
+    # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
+    # that got capped at the ceiling" (that's the ceiling working as
+    # intended, not an error) but genuine overpayment: an employee whose
+    # AGGREGATE ceiling-consumed total for a category actually exceeds that
+    # category's ceiling. Under the normal posting-order engine this can't
+    # happen for a fresh claim (it's always capped at whatever room is left)
+    # -- it only shows up when a LOCKED (audited/paid) claim's frozen
+    # tax_snapshot predates a since-fixed computation bug, or was hand-
+    # overridden by Admin Edit, so it's a real audit flag, not routine
+    # capping. Checked against claim_year (effective ceiling year), which
+    # may differ from the reporting-year claims list used for the totals
+    # table above.
+    over_limit = []
+    config = BenefitConfig.query.filter_by(effective_year=year).first()
+    if config:
+        employee_ids_this_year = {
+            c.employee_id for c in Claim.query.filter(
+                Claim.claim_year == year, Claim.status != ClaimStatus.CANCELLED.value,
+            ).all()
+        }
+        category_labels = {"optical": "Optical", "dental": "Dental", "shared": "Medical/Hospital/HMO (shared)"}
+        for employee_id in employee_ids_this_year:
+            claim = Claim.query.filter_by(employee_id=employee_id).first()
+            employee = claim.employee if claim else None
+            if not employee:
+                continue
+            summary = ledger_summary_for_employee(employee, year, config)["summary"]
+            breaches = []
+            for key, ceiling_key, label in (
+                ("optical_used", "optical_ceiling", category_labels["optical"]),
+                ("dental_used", "dental_ceiling", category_labels["dental"]),
+                ("shared_used", "shared_ceiling", category_labels["shared"]),
+            ):
+                over = summary[key] - summary[ceiling_key]
+                if over > 0.005:
+                    breaches.append({"label": label, "excess": over})
+            if breaches:
+                affected_claims = [
+                    c for c in Claim.query.filter(
+                        Claim.employee_id == employee_id, Claim.claim_year == year,
+                        Claim.status != ClaimStatus.CANCELLED.value,
+                    ).all()
+                    if (
+                        (c.benefit_type == "optical" and category_labels["optical"] in [b["label"] for b in breaches])
+                        or (c.benefit_type == "dental" and category_labels["dental"] in [b["label"] for b in breaches])
+                        or (c.benefit_type in ("medical", "hospital", "hmo_premium") and category_labels["shared"] in [b["label"] for b in breaches])
+                    )
+                ]
+                over_limit.append({
+                    "employee": employee,
+                    "excess": sum(b["excess"] for b in breaches),
+                    "breaches": breaches,
+                    "claims": affected_claims,
+                })
+    over_limit.sort(key=lambda e: e["excess"], reverse=True)
+
+    all_years = sorted({c.reporting_year for c in Claim.query.all()}, reverse=True)
+    if year not in all_years:
+        all_years.insert(0, year)
+
+    # "Needs Attention" queue counts -- not year-scoped (a claim sitting in
+    # the Audit Queue or ready for Payroll needs action regardless of which
+    # year's totals happen to be selected above), and only shown to the
+    # role that would actually act on each one, same gating as the tabs on
+    # the Claims Workspace itself.
+    needs_attention = {}
+    if current_user.role in (Role.CHECKER.value, Role.ADMIN.value):
+        needs_attention["checker_queue_count"] = Claim.query.filter_by(status=ClaimStatus.SUBMITTED.value).count()
+    if current_user.role in (Role.AUDIT.value, Role.ADMIN.value):
+        needs_attention["audit_queue_count"] = Claim.query.filter_by(status=ClaimStatus.CHECKED.value).count()
+        needs_attention["pending_liquidation_count"] = CashAdvance.query.filter_by(
+            status=CashAdvanceStatus.PENDING_LIQUIDATION.value
+        ).count()
+    if current_user.role in (Role.ACCOUNTING.value, Role.ADMIN.value):
+        needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
+    if current_user.role == Role.ADMIN.value:
+        already_booked_ids = {
+            a.claim_id for a in BenefitAdjustment.query.filter(
+                BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
+            ).all()
+        }
+        # Matches claims.routes._build_workspace_context's Adjustments tab:
+        # only claims payroll has already locked have no path to fix a gap
+        # other than a booked adjustment, so only those count here.
+        needs_attention["adjustment_gaps_count"] = len([
+            g for g in detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
+            if g["claim"].status in HARD_LOCKED_STATUSES
+        ])
+
+    return render_template(
+        "dashboard/index.html",
+        totals=totals,
+        over_limit=over_limit,
+        year=year,
+        years=all_years,
+        needs_attention=needs_attention,
+    )

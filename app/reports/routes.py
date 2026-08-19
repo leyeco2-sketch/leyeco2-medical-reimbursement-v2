@@ -1,0 +1,340 @@
+import calendar
+import csv
+import io
+from datetime import datetime
+
+from flask import Blueprint, render_template, request, Response
+from flask_login import login_required
+
+from app.models import Role, Employee, BenefitConfig, BenefitType, ClaimStatus, FormSignatories, FormSignatoryCategory
+from app.utils import roles_required, current_year
+from app.audit_trail import build_audit_trail
+from app.tax import ledger_summary_for_employee
+
+reports_bp = Blueprint("reports", __name__, url_prefix="/reports")
+
+MONTH_NAMES = [calendar.month_name[i] for i in range(1, 13)]
+
+# Per-benefit-type sub-metrics shown as columns, split into the two blocks the
+# printable form lays out as separate tables so each one stays narrow enough
+# to actually fit a physical sheet -- see employee_benefit_summary_print.html.
+SNAPSHOT_METRICS = ("claimed", "remaining_balance", "tax")
+PERIOD_METRICS = ("month_benefit", "month_tax", "ytd_benefit", "ytd_tax")
+
+# Medical, Hospital, and HMO Premium draw on ONE combined reimbursement
+# ceiling (app/tax.py's SHARED_GROUP) -- unlike Optical/Dental (each with
+# their own ceiling) or Medical Allowance (no ceiling at all), a per-type
+# "Remaining Balance" for any one of these three is not independently
+# meaningful, since capping happens against the shared pool in posting
+# order regardless of which of the three actually consumed it. So this
+# trio gets its own Benefit/Tax-only column pair each, plus ONE combined
+# summary block (Total Benefit / Total Ceiling / Total Tax) instead of a
+# per-type Remaining Balance -- see the Section 1 tables below.
+SHARED_GROUP_TYPES = ("medical", "hospital", "hmo_premium")
+
+
+def _parse_date(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _build_employee_benefit_matrix(year, month):
+    """Pivoted version of the benefit summary: one row per employee, with
+    each benefit type that had any non-cancelled activity in `year` (across
+    ALL employees) becoming its own column group -- rather than one row per
+    (employee, benefit type). Only benefit types actually used this year
+    become columns at all, so an office that never touches e.g. HMO Premium
+    doesn't carry a permanently-empty column.
+
+    Claimed/Remaining Balance/Tax are the whole-year snapshot (same figures
+    as the Employee Ledger, via ledger_summary_for_employee's frozen
+    per-claim tax_snapshot data); Ceiling is constant per benefit type/year
+    (a policy figure, not employee-specific) so it's returned once per
+    active type rather than repeated on every row. Month/Year-to-Date
+    figures are summed straight from each claim's own frozen tax_snapshot,
+    filtered by the calendar month it was actually filed in (prepared_at) --
+    'To Date' means January through the selected month, inclusive.
+
+    Returns (active_types, employee_rows, grand_total, config, shared_ceiling):
+    - active_types: ordered list of {value, label, ceiling} dicts, in the
+      app's usual benefit-priority order. Medical Allowance has no ceiling
+      of its own in this model (ceiling is None), so it carries no
+      Remaining Balance at all -- callers should skip that column for any
+      type where ceiling is None rather than showing an always-empty one.
+    - employee_rows: list of {employee, by_type: {value: {metric: number}},
+      overall: {period metric: number}, shared_group: {benefit, tax}} -- a
+      benefit type absent from an employee's by_type dict means no activity
+      for them that year, render as an em dash. `overall` is the Month/
+      Tax/YTD figures summed ACROSS every benefit type for that employee;
+      `shared_group` is just Medical+Hospital+HMO Premium's Benefit/Tax
+      combined (see SHARED_GROUP_TYPES above).
+    - grand_total: {value: {metric: sum}} across all employees, plus an
+      "_overall" key summing every type together per metric (matches each
+      row's own `overall`, just company-wide), and a "_shared_group" key
+      matching each row's own `shared_group`, company-wide.
+    - shared_ceiling: the one combined Medical+Hospital+HMO Premium ceiling
+      for this year (config.shared_medical_hospital_hmo_ceiling), or None
+      if none of the three had any activity this year at all.
+    """
+    config = BenefitConfig.query.filter_by(effective_year=year).first()
+    if not config:
+        return [], [], {}, config, None
+
+    employees = Employee.query.order_by(Employee.surname, Employee.first_name).all()
+    labels = dict(BenefitType.choices())
+    active_type_values = set()
+    employee_rows = []
+
+    for employee in employees:
+        summary = ledger_summary_for_employee(employee, year, config)
+        by_type_summary = summary["by_type"]
+        year_claims = [
+            c for c in employee.claims
+            if c.reporting_year == year and c.status != ClaimStatus.CANCELLED.value and c.prepared_at
+        ]
+
+        employee_by_type = {}
+        for bt in BenefitType:
+            type_row = by_type_summary[bt.value]
+            if type_row["count"] == 0:
+                continue
+            active_type_values.add(bt.value)
+
+            month_benefit = month_tax = 0.0
+            ytd_benefit = ytd_tax = 0.0
+            for c in year_claims:
+                if c.benefit_type != bt.value:
+                    continue
+                snap = c.tax_snapshot or {}
+                net = snap.get("net_reimbursable", 0.0)
+                tax = snap.get("tax_amount", 0.0)
+                if c.prepared_at.month == month:
+                    month_benefit += net
+                    month_tax += tax
+                if c.prepared_at.month <= month:
+                    ytd_benefit += net
+                    ytd_tax += tax
+
+            employee_by_type[bt.value] = {
+                "claim_count": type_row["count"],
+                "claimed": type_row["ceiling_consumed"],
+                "remaining_balance": type_row["available"],
+                "tax": type_row["tax"],
+                "month_benefit": month_benefit,
+                "month_tax": month_tax,
+                "ytd_benefit": ytd_benefit,
+                "ytd_tax": ytd_tax,
+            }
+
+        if employee_by_type:
+            overall = {m: sum((v.get(m) or 0.0) for v in employee_by_type.values()) for m in PERIOD_METRICS}
+            shared_group = {
+                "benefit": sum(employee_by_type[bt]["claimed"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
+                "tax": sum(employee_by_type[bt]["tax"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
+            }
+            employee_rows.append({
+                "employee": employee, "by_type": employee_by_type, "overall": overall, "shared_group": shared_group,
+            })
+
+    # Ceiling is a policy figure straight off BenefitConfig, not
+    # employee-specific -- same mapping tax.py's ledger_summary_for_employee
+    # uses internally, computed once here rather than per employee.
+    type_ceilings = {
+        BenefitType.OPTICAL.value: config.optical_ceiling,
+        BenefitType.DENTAL.value: config.dental_ceiling,
+        BenefitType.MEDICAL.value: config.shared_medical_hospital_hmo_ceiling,
+        BenefitType.HOSPITAL.value: config.shared_medical_hospital_hmo_ceiling,
+        BenefitType.HMO_PREMIUM.value: config.shared_medical_hospital_hmo_ceiling,
+    }
+    active_types = [
+        {"value": bt.value, "label": labels[bt.value], "ceiling": type_ceilings.get(bt.value)}
+        for bt in BenefitType if bt.value in active_type_values
+    ]
+
+    all_metrics = SNAPSHOT_METRICS + PERIOD_METRICS
+    grand_total = {t["value"]: {m: 0.0 for m in all_metrics} for t in active_types}
+    grand_total["_overall"] = {m: 0.0 for m in all_metrics}
+    grand_total["_shared_group"] = {"benefit": 0.0, "tax": 0.0}
+    for row in employee_rows:
+        for bt_value, metrics in row["by_type"].items():
+            for m in all_metrics:
+                val = metrics.get(m) or 0.0
+                grand_total[bt_value][m] += val
+                grand_total["_overall"][m] += val
+        grand_total["_shared_group"]["benefit"] += row["shared_group"]["benefit"]
+        grand_total["_shared_group"]["tax"] += row["shared_group"]["tax"]
+
+    shared_active = any(t["value"] in SHARED_GROUP_TYPES for t in active_types)
+    shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling) if shared_active else None
+
+    return active_types, employee_rows, grand_total, config, shared_ceiling
+
+
+@reports_bp.route("/audit-trail")
+@login_required
+@roles_required(Role.ADMIN.value, Role.AUDIT.value)
+def audit_trail():
+    start_date = _parse_date(request.args.get("start_date"))
+    end_date = _parse_date(request.args.get("end_date"))
+    events = build_audit_trail(start_date, end_date)
+    return render_template(
+        "reports/audit_trail.html", events=events,
+        start_date=request.args.get("start_date", ""),
+        end_date=request.args.get("end_date", ""),
+    )
+
+
+@reports_bp.route("/audit-trail/csv")
+@login_required
+@roles_required(Role.ADMIN.value, Role.AUDIT.value)
+def audit_trail_csv():
+    start_date = _parse_date(request.args.get("start_date"))
+    end_date = _parse_date(request.args.get("end_date"))
+    events = build_audit_trail(start_date, end_date)
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Timestamp", "Actor", "Role", "Action", "Entity", "Details"])
+    for e in events:
+        writer.writerow([
+            e["timestamp"].strftime("%Y-%m-%d %H:%M:%S") if e["timestamp"] else "",
+            e["actor"], e["actor_role"], e["action"], e["entity"], e["details"],
+        ])
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=audit_trail.csv"},
+    )
+
+
+def _report_year_month():
+    year = request.args.get("year", type=int) or current_year()
+    month = request.args.get("month", type=int) or datetime.utcnow().month
+    if month not in range(1, 13):
+        month = datetime.utcnow().month
+    return year, month
+
+
+@reports_bp.route("/employee-benefits")
+@login_required
+@roles_required(Role.ADMIN.value, Role.ACCOUNTING.value, Role.AUDIT.value)
+def employee_benefit_summary():
+    year, month = _report_year_month()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    return render_template(
+        "reports/employee_benefit_summary.html",
+        active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
+        shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
+        year=year, month=month, month_names=MONTH_NAMES,
+    )
+
+
+@reports_bp.route("/employee-benefits/print")
+@login_required
+@roles_required(Role.ADMIN.value, Role.ACCOUNTING.value, Role.AUDIT.value)
+def employee_benefit_summary_print():
+    year, month = _report_year_month()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
+    return render_template(
+        "reports/employee_benefit_summary_print.html",
+        active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
+        shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
+        year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+    )
+
+
+@reports_bp.route("/employee-benefits/csv")
+@login_required
+@roles_required(Role.ADMIN.value, Role.ACCOUNTING.value, Role.AUDIT.value)
+def employee_benefit_summary_csv():
+    year, month = _report_year_month()
+    active_types, employee_rows, grand_total, _config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    month_label = MONTH_NAMES[month - 1]
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+
+    header = ["Employee"]
+    for t in active_types:
+        if t["value"] in SHARED_GROUP_TYPES:
+            # Medical/Hospital/HMO Premium share one ceiling -- a per-type
+            # Remaining Balance isn't independently meaningful, so this
+            # trio gets Benefit/Tax only; the shared ceiling and combined
+            # totals are appended once after the whole type loop instead.
+            header.append(f"{t['label']} - Benefit")
+            header.append(f"{t['label']} - Tax")
+            continue
+        ceiling_note = f" (Ceiling {t['ceiling']})" if t["ceiling"] is not None else " (No Ceiling)"
+        base = t["label"] + ceiling_note
+        header.append(f"{base} - Claimed")
+        if t["ceiling"] is not None:
+            header.append(f"{base} - Remaining Balance")
+        header.append(f"{base} - Tax")
+    if shared_ceiling is not None:
+        header += [
+            "Total Medical and Hospital Reimbursement and HMO Premium - Benefit",
+            "Total Ceiling", "Total Tax",
+        ]
+    header += [
+        f"{month_label} Total Benefit Claimed", f"{month_label} Total Tax Charged",
+        "Year to Date Total Benefit Claimed", "Year to Date Total Tax Charged",
+    ]
+    writer.writerow(header)
+
+    for row in employee_rows:
+        line = [row["employee"].full_name]
+        for t in active_types:
+            m = row["by_type"].get(t["value"])
+            if t["value"] in SHARED_GROUP_TYPES:
+                line.append(m["claimed"] if m else "")
+                line.append(m["tax"] if m else "")
+                continue
+            if not m:
+                line.append("")
+                if t["ceiling"] is not None:
+                    line.append("")
+                line.append("")
+                continue
+            line.append(m["claimed"])
+            if t["ceiling"] is not None:
+                line.append(m["remaining_balance"] if m["remaining_balance"] is not None else "")
+            line.append(m["tax"])
+        if shared_ceiling is not None:
+            sg = row["shared_group"]
+            line += [sg["benefit"], shared_ceiling, sg["tax"]]
+        overall = row["overall"]
+        line += [overall["month_benefit"], overall["month_tax"], overall["ytd_benefit"], overall["ytd_tax"]]
+        writer.writerow(line)
+
+    total_line = ["GRAND TOTAL"]
+    for t in active_types:
+        gt = grand_total.get(t["value"], {})
+        if t["value"] in SHARED_GROUP_TYPES:
+            total_line.append(gt.get("claimed", 0))
+            total_line.append(gt.get("tax", 0))
+            continue
+        total_line.append(gt.get("claimed", 0))
+        if t["ceiling"] is not None:
+            total_line.append("")
+        total_line.append(gt.get("tax", 0))
+    if shared_ceiling is not None:
+        sg_total = grand_total.get("_shared_group", {})
+        total_line += [sg_total.get("benefit", 0), shared_ceiling, sg_total.get("tax", 0)]
+    overall_total = grand_total.get("_overall", {})
+    total_line += [
+        overall_total.get("month_benefit", 0), overall_total.get("month_tax", 0),
+        overall_total.get("ytd_benefit", 0), overall_total.get("ytd_tax", 0),
+    ]
+    writer.writerow(total_line)
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=employee_benefit_summary_{year}_{month:02d}.csv"},
+    )

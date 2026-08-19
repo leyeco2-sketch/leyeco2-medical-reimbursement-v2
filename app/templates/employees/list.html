@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Employee Ledger{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="fw-bold"><i class="bi bi-people-fill me-2"></i>Employee Ledger</h3>
+  {% if current_user.role in ['admin', 'preparer'] %}
+  <a class="btn btn-primary" href="{{ url_for('employees.new') }}"><i class="bi bi-person-plus-fill me-1"></i>Enroll Employee</a>
+  {% endif %}
+</div>
+
+{% if employees %}
+<div class="mb-3">
+  <div class="input-group" style="max-width: 400px;">
+    <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+    <input type="text" id="employeeSearch" class="form-control" placeholder="Search by name, position, or department...">
+  </div>
+</div>
+{% endif %}
+
+<table class="table table-bordered bg-white">
+  <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Tax Rate</th><th>Enrolled</th><th></th></tr></thead>
+  <tbody id="employeeTableBody">
+  {% for e in employees %}
+    <tr>
+      <td>{{ e.full_name }}</td>
+      <td>{{ e.position }}</td>
+      <td>{{ e.department }}</td>
+      <td>{{ '%.2f'|format(e.tax_rate * 100) }}%</td>
+      <td>{{ e.date_of_enrollment }}</td>
+      <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('employees.detail', employee_id=e.id) }}">View Ledger</a></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="text-muted text-center">No employees enrolled yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p id="employeeSearchNoMatch" class="text-muted text-center" style="display:none;">No employees match your search.</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var input = document.getElementById('employeeSearch');
+  if (!input) return;
+
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#employeeTableBody tr'));
+  var noMatch = document.getElementById('employeeSearchNoMatch');
+
+  input.addEventListener('input', function () {
+    var query = input.value.trim().toLowerCase();
+    var visibleCount = 0;
+    rows.forEach(function (row) {
+      var matches = row.textContent.toLowerCase().indexOf(query) !== -1;
+      row.style.display = matches ? '' : 'none';
+      if (matches) visibleCount++;
+    });
+    noMatch.style.display = visibleCount === 0 ? '' : 'none';
+  });
+})();
+</script>
+{% endblock %}

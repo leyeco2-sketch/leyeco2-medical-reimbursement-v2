@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h3 class="fw-bold mb-3"><i class="bi bi-gear-fill me-2"></i>Settings</h3>
+
+<div class="row">
+  <div class="col-md-5">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title fw-bold"><i class="bi bi-sliders me-2"></i>{{ 'Edit' if editing else 'Set' }} Benefit Amounts</h5>
+        <form method="post" action="{{ url_for('admin.edit_benefit', config_id=editing.id) if editing else url_for('admin.settings') }}">
+          {{ benefit_form.hidden_tag() }}
+          <input type="hidden" name="form_name" value="benefit">
+          {% for field in [benefit_form.effective_year, benefit_form.optical_ceiling, benefit_form.dental_ceiling,
+                            benefit_form.shared_medical_hospital_hmo_ceiling, benefit_form.deminimis_pool_ceiling] %}
+          <div class="mb-2">
+            {{ field.label(class="form-label") }}
+            {{ field(class="form-control") }}
+            {% for e in field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-save-fill me-1"></i>Save</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title fw-bold"><i class="bi bi-pen-fill me-2"></i>Print Form Signatories</h5>
+        <p class="text-muted small">
+          Registers the names printed on each kind of form's sign-off block -- a benefit claim, a payroll run, and
+          a tax adjustment are typically signed off by different people, so each has its own set below.
+          "Prepared By" and "Audited By" normally fill in automatically from the actual Preparer/Checker/Audit user
+          who handled a given claim; the names registered here are only used as a fallback on a form that
+          consolidates several claims (e.g. the Medical Allowance/HMO Premium register) when those claims were
+          prepared or audited by more than one different person -- the form still needs one name to sign it, so it
+          falls back to whoever is registered here instead of printing an ambiguous list of names.
+        </p>
+
+        <ul class="nav nav-tabs nav-tabs-sm mb-3" id="signatoriesTab" role="tablist">
+          {% for category, label, icon in [
+              ('benefit_claim', 'Benefit Claim', 'bi-file-earmark-medical'),
+              ('payroll', 'Payroll', 'bi-cash-coin'),
+              ('adjustment', 'Adjustment', 'bi-arrow-left-right'),
+          ] %}
+          <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold {{ 'active' if loop.first }}" id="sig-{{ category }}-tab"
+                    data-bs-toggle="tab" data-bs-target="#sig-{{ category }}-pane" type="button" role="tab">
+              <i class="bi {{ icon }} me-1"></i>{{ label }}
+            </button>
+          </li>
+          {% endfor %}
+        </ul>
+
+        <div class="tab-content" id="signatoriesTabContent">
+          {% for category, label, description in [
+              ('benefit_claim', 'Benefit Claim Forms', 'Optical &amp; Dental, Medical, and Cash Advance Liquidation forms.'),
+              ('payroll', 'Payroll Forms', 'The Payroll Batch form and the Medical Allowance / HMO Premium register.'),
+              ('adjustment', 'Adjustment Forms', 'The Adjustment Payroll form.'),
+          ] %}
+          {% set form = signatories_forms[category] %}
+          <div class="tab-pane fade {{ 'show active' if loop.first }}" id="sig-{{ category }}-pane" role="tabpanel">
+            <p class="text-muted small mb-2">{{ description|safe }}</p>
+            <form method="post" action="{{ url_for('admin.settings') }}">
+              {{ form.hidden_tag() }}
+              <input type="hidden" name="form_name" value="signatories">
+              <input type="hidden" name="signatories_category" value="{{ category }}">
+              <div class="mb-2">
+                {{ form.prepared_by_name.label(class="form-label") }}
+                {{ form.prepared_by_name(class="form-control text-uppercase") }}
+                {% for e in form.prepared_by_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                <div class="form-text">Fallback only -- used when a consolidated form's claims had more than one actual preparer.</div>
+              </div>
+              <div class="mb-2">
+                {{ form.prepared_by_position.label(class="form-label") }}
+                {{ form.prepared_by_position(class="form-control text-uppercase") }}
+              </div>
+              <div class="mb-2">
+                {{ form.checked_by_name.label(class="form-label") }}
+                {{ form.checked_by_name(class="form-control text-uppercase") }}
+                {% for e in form.checked_by_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+              </div>
+              <div class="mb-2">
+                {{ form.checked_by_position.label(class="form-label") }}
+                {{ form.checked_by_position(class="form-control text-uppercase") }}
+              </div>
+              <div class="mb-2">
+                {{ form.audited_by_name.label(class="form-label") }}
+                {{ form.audited_by_name(class="form-control text-uppercase") }}
+                {% for e in form.audited_by_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                <div class="form-text">Fallback only -- used when a consolidated form's claims had more than one actual auditor.</div>
+              </div>
+              <div class="mb-2">
+                {{ form.audited_by_position.label(class="form-label") }}
+                {{ form.audited_by_position(class="form-control text-uppercase") }}
+              </div>
+              <div class="mb-2">
+                {{ form.noted_by_name.label(class="form-label") }}
+                {{ form.noted_by_name(class="form-control text-uppercase") }}
+              </div>
+              <div class="mb-2">
+                {{ form.noted_by_position.label(class="form-label") }}
+                {{ form.noted_by_position(class="form-control text-uppercase") }}
+              </div>
+              <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-save-fill me-1"></i>Save {{ label }} Signatories</button>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-7">
+    <h5 class="fw-bold"><i class="bi bi-calendar3 me-2"></i>Configured Years</h5>
+    <table class="table table-bordered bg-white table-sm">
+      <thead><tr><th>Year</th><th>Optical</th><th>Dental</th><th>Shared Med/Hosp/HMO</th><th>De-minimis Pool</th><th></th></tr></thead>
+      <tbody>
+      {% for c in configs %}
+        <tr>
+          <td>{{ c.effective_year }}</td>
+          <td>{{ c.optical_ceiling|money }}</td>
+          <td>{{ c.dental_ceiling|money }}</td>
+          <td>{{ c.shared_medical_hospital_hmo_ceiling|money }}</td>
+          <td>{{ c.deminimis_pool_ceiling|money }}</td>
+          <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.edit_benefit', config_id=c.id) }}">Edit</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

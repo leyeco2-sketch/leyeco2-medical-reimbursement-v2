@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Reimbursement Voucher - {{ claim.form_number }}{% endblock %}
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.detail', claim_id=claim.id) }}"><i class="bi bi-arrow-left"></i> Back to Claim</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet position-relative">
+
+  {% if claim.is_cancelled %}
+  <div class="audit-stamp audit-stamp-pending">
+    DELETED / VOID
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">REIMBURSEMENT VOUCHER</h4>
+  <div class="text-center mb-3">
+    <strong>Claim Control No.:</strong> {{ claim.form_number }} &nbsp;&nbsp;&nbsp;
+    <strong>Date:</strong> {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '' }}
+  </div>
+  <hr>
+
+  <table class="table table-bordered table-sm print-table">
+    <tr><th style="width:30%">Employee Name</th><td>{{ claim.employee.full_name }}</td></tr>
+    <tr><th>Position / Department</th><td>{{ claim.employee.position }} &middot; {{ claim.employee.department }}</td></tr>
+  </table>
+
+  <h6 class="fw-bold mt-3">HOSPITALIZATION DETAILS</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr><th style="width:30%">Name of Patient</th><td>{{ claim.patient_name or '—' }}</td></tr>
+    <tr><th>Date of Claim</th><td>{{ claim.service_date.strftime('%Y-%m-%d') if claim.service_date else '—' }}</td></tr>
+    <tr><th>Name of Hospital</th><td>{{ claim.provider_name or '—' }}</td></tr>
+    <tr><th>Date of Admission</th><td>{{ claim.date_of_admission.strftime('%Y-%m-%d') if claim.date_of_admission else '—' }}</td></tr>
+    <tr><th>Date of Discharge</th><td>{{ claim.date_of_discharge.strftime('%Y-%m-%d') if claim.date_of_discharge else '—' }}</td></tr>
+    <tr><th>Cash Advance Used</th>
+      <td>
+        {% if claim.cash_advance_charges %}
+          {% for charge in claim.cash_advance_charges %}
+            CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}
+          {% endfor %}
+        {% else %}—{% endif %}
+      </td>
+    </tr>
+  </table>
+
+  <h6 class="fw-bold">TABLE OF CLAIMS</h6>
+  {% if claim.hospital_charges %}
+  <table class="table table-bordered table-sm print-table">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Invoice Number</th>
+        <th>Particulars</th>
+        <th class="text-end">Amount of Claim</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for charge in claim.hospital_charges %}
+      <tr>
+        <td>{{ charge.date.strftime('%Y-%m-%d') if charge.date else '—' }}</td>
+        <td>{{ charge.invoice_number or '—' }}</td>
+        <td>{{ charge.particulars }}</td>
+        <td class="text-end">{{ charge.amount|money }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td colspan="3">TOTAL CLAIM</td>
+        <td class="text-end">{{ claim.invoice_amount|money if claim.invoice_amount is not none else '' }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <p class="text-muted small mb-2">No itemized charges on file for this claim.</p>
+  {% endif %}
+
+  <table class="table table-bordered table-sm print-table text-end mt-3">
+    <tr><th class="text-start" style="width:70%">Available Benefit Before This Claim</th><td>{{ (claim.tax_snapshot.ceiling_available_before / (1 + claim.employee.tax_rate|float))|money if claim.tax_snapshot and claim.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
+    <tr><th class="text-start">Available Benefit After This Claim</th><td>{{ (claim.tax_snapshot.ceiling_available_after / (1 + claim.employee.tax_rate|float))|money if claim.tax_snapshot and claim.tax_snapshot.ceiling_available_after is not none else '—' }}</td></tr>
+    <tr class="table-active"><th class="text-start fw-bold">Amount Reimbursed</th><td class="fw-bold fs-5">{{ (claim.confirmed_reimbursed_amount if claim.confirmed_reimbursed_amount is not none else claim.net_reimbursable)|money }}</td></tr>
+  </table>
+
+  <p class="small text-muted">By signing below, the Preparer certifies this amount was computed correctly and the Employee acknowledges receiving it in full.</p>
+  <hr>
+
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr>
+      <th style="width:50%">Prepared / Disbursed By:</th>
+      <th style="width:50%">Received By (Employee):</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ claim.prepared_by.full_name }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ claim.prepared_by.position }}</span>
+          <span>Date: {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '__________' }}</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ claim.employee.full_name }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>Signature over printed name</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

@@ -12,11 +12,15 @@ def create_app(config_class=Config):
 
     # Vercel's filesystem is read-only outside /tmp -- these directories are
     # only needed for local-disk uploads / local SQLite, neither of which is
-    # used in that environment (see app/storage.py and DATABASE_URL).
-    if not os.environ.get("BLOB_READ_WRITE_TOKEN"):
+    # ever used on Vercel regardless of whether Blob/Postgres happen to be
+    # configured yet (see app/storage.py and DATABASE_URL). Vercel sets the
+    # VERCEL env var in every deployment, so this is the one true signal --
+    # BLOB_READ_WRITE_TOKEN alone isn't, since it can be added after the
+    # first deploy.
+    if not os.environ.get("VERCEL"):
         os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
-    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:///"):
-        os.makedirs(os.path.dirname(app.config["SQLALCHEMY_DATABASE_URI"].replace("sqlite:///", "")), exist_ok=True)
+        if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:///"):
+            os.makedirs(os.path.dirname(app.config["SQLALCHEMY_DATABASE_URI"].replace("sqlite:///", "")), exist_ok=True)
 
     db.init_app(app)
     login_manager.init_app(app)

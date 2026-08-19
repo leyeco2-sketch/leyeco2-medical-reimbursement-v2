@@ -1,0 +1,59 @@
+name: Daily database backup
+
+on:
+  schedule:
+    # 18:00 UTC = 02:00 Asia/Manila -- off-hours, well after any end-of-day use.
+    - cron: "0 18 * * *"
+  workflow_dispatch: {}  # lets you trigger a backup manually from the Actions tab
+
+permissions:
+  contents: write  # needed to commit the encrypted dump to the backups branch
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets are set
+        run: |
+          if [ -z "${{ secrets.DATABASE_URL }}" ] || [ -z "${{ secrets.BACKUP_PASSPHRASE }}" ]; then
+            echo "::error::DATABASE_URL and/or BACKUP_PASSPHRASE repo secrets are not set. See README for setup."
+            exit 1
+          fi
+
+      - name: Checkout backups branch
+        uses: actions/checkout@v4
+        with:
+          ref: backups
+          fetch-depth: 1
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client gnupg
+
+      - name: Dump and encrypt the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p backups
+          STAMP=$(date -u +%Y-%m-%d)
+          pg_dump "$DATABASE_URL" -Fc -f "/tmp/leyeco2-$STAMP.dump"
+          gpg --batch --yes --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 \
+            -o "backups/leyeco2-$STAMP.dump.gpg" "/tmp/leyeco2-$STAMP.dump"
+          rm -f "/tmp/leyeco2-$STAMP.dump"
+
+      - name: Prune backups older than 90 days
+        run: |
+          find backups -name '*.dump.gpg' -mtime +90 -print -delete
+
+      - name: Commit and push
+        run: |
+          git config user.name "backup-bot"
+          git config user.email "actions@github.com"
+          git add backups/
+          if git diff --cached --quiet; then
+            echo "Nothing changed (backup identical to last run or already ran today)."
+          else
+            git commit -m "Backup $(date -u +%Y-%m-%d)"
+            git push origin backups
+          fi

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ employee.full_name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Edit {{ employee.full_name }}</h5>
+        <p class="text-muted small">
+          Changes here (including Tax Rate) only apply going forward -- every claim already on file keeps
+          its originally computed figures untouched.
+        </p>
+        {% if duplicates %}
+        <div class="alert alert-warning">
+          <strong><i class="bi bi-exclamation-triangle-fill me-1"></i>Possible duplicate.</strong>
+          Another active employee with this exact name already exists:
+          <ul class="mb-0 mt-1">
+            {% for d in duplicates %}
+            <li><a href="{{ url_for('employees.detail', employee_id=d.id) }}" target="_blank">{{ d.full_name }}</a>
+              &mdash; {{ d.position }}, {{ d.department }} (enrolled {{ d.date_of_enrollment }})</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+        <form method="post">
+          {{ form.hidden_tag() }}
+          {% for field in [form.surname, form.first_name, form.middle_initial, form.position, form.department, form.tax_rate, form.date_of_enrollment] %}
+          <div class="mb-2">
+            {{ field.label(class="form-label") }}
+            {{ field(class="form-control text-uppercase" if field.name in ["surname", "first_name", "middle_initial", "position", "department"] else "form-control") }}
+            {% for e in field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          {% if duplicates %}
+          <input type="hidden" name="confirm_duplicate" value="1">
+          <button class="btn btn-warning w-100 mt-2 fw-bold" type="submit"><i class="bi bi-exclamation-triangle-fill me-1"></i>Yes, Save Anyway</button>
+          {% else %}
+          <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-check-circle-fill me-1"></i>Save Changes</button>
+          {% endif %}
+          <a href="{{ url_for('employees.detail', employee_id=employee.id) }}" class="btn btn-outline-secondary w-100 mt-2">Cancel</a>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

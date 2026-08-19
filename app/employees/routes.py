@@ -21,13 +21,15 @@ def index():
     return render_template("employees/list.html", employees=employees)
 
 
-def _find_possible_duplicates(form):
+def _find_possible_duplicates(form, exclude_id=None):
     """Same person, name-matched (surname/first name/middle initial are
     already uppercased by the form) -- the only identity this system tracks
     for an employee. Retired employees are excluded: re-enrolling someone
-    who left and came back isn't a duplicate, it's normal."""
+    who left and came back isn't a duplicate, it's normal. exclude_id skips
+    the record being edited itself, so editing an employee without changing
+    their name doesn't flag them as a duplicate of themselves."""
     middle_initial = form.middle_initial.data or ""
-    return Employee.query.filter(
+    query = Employee.query.filter(
         Employee.retired_at.is_(None),
         Employee.surname == form.surname.data,
         Employee.first_name == form.first_name.data,
@@ -35,7 +37,10 @@ def _find_possible_duplicates(form):
         # a NULL the same way in case a row ever got there some other way.
         or_(Employee.middle_initial == middle_initial, Employee.middle_initial.is_(None)) if not middle_initial
         else Employee.middle_initial == middle_initial,
-    ).all()
+    )
+    if exclude_id is not None:
+        query = query.filter(Employee.id != exclude_id)
+    return query.all()
 
 
 @employees_bp.route("/new", methods=["GET", "POST"])
@@ -60,6 +65,37 @@ def new():
             flash(f"{employee.full_name} enrolled.", "success")
             return redirect(url_for("employees.detail", employee_id=employee.id))
     return render_template("employees/new.html", form=form, duplicates=duplicates)
+
+
+@employees_bp.route("/<int:employee_id>/edit", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def edit(employee_id):
+    employee = db.session.get(Employee, employee_id)
+    if not employee:
+        flash("Employee not found.", "danger")
+        return redirect(url_for("employees.index"))
+
+    form = EmployeeForm(obj=employee)
+    duplicates = []
+    if form.validate_on_submit():
+        duplicates = _find_possible_duplicates(form, exclude_id=employee.id)
+        if duplicates and request.form.get("confirm_duplicate") != "1":
+            flash(
+                "Another active employee with this exact name already exists -- check the list below. "
+                "If this is genuinely correct, submit again to save anyway.",
+                "warning",
+            )
+        else:
+            # A rate/name/position change here never touches any existing
+            # claim's frozen tax_snapshot -- see app/tax.py's freeze policy.
+            # It only changes what recalc_employee_year uses for this
+            # employee's next NEW claim onward.
+            form.populate_obj(employee)
+            db.session.commit()
+            flash(f"{employee.full_name}'s record was updated.", "success")
+            return redirect(url_for("employees.detail", employee_id=employee.id))
+    return render_template("employees/edit.html", form=form, employee=employee, duplicates=duplicates)
 
 
 @employees_bp.route("/<int:employee_id>/retire", methods=["POST"])

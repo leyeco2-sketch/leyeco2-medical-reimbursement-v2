@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}First-Time Setup{% endblock %}
+{% block content %}
+<div class="row justify-content-center mt-5">
+  <div class="col-md-6">
+    <div class="card shadow-sm">
+      <div class="card-body">
+        <div class="text-center mb-3">
+          <img src="{{ url_for('static', filename='img/leyeco2_logo.png') }}" alt="LEYECO II" height="110">
+        </div>
+        <h3 class="card-title mb-2 text-center fw-bold">First-Time Setup</h3>
+        <p class="text-muted small text-center mb-4">
+          This creates the database tables and your Admin account. It only works once --
+          run it now, then remove the SETUP_TOKEN environment variable in Vercel afterward.
+        </p>
+        <form method="post" action="{{ url_for('auth.setup') }}">
+          {{ form.hidden_tag() }}
+          <input type="hidden" name="token" value="{{ token }}">
+          <div class="mb-2">
+            {{ form.surname.label(class="form-label") }}
+            {{ form.surname(class="form-control text-uppercase") }}
+            {% for e in form.surname.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.first_name.label(class="form-label") }}
+            {{ form.first_name(class="form-control text-uppercase") }}
+            {% for e in form.first_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.middle_name.label(class="form-label") }}
+            {{ form.middle_name(class="form-control text-uppercase") }}
+          </div>
+          <div class="mb-2">
+            {{ form.position.label(class="form-label") }}
+            {{ form.position(class="form-control text-uppercase") }}
+            {% for e in form.position.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.department.label(class="form-label") }}
+            {{ form.department(class="form-control text-uppercase") }}
+            {% for e in form.department.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.username.label(class="form-label") }}
+            {{ form.username(class="form-control") }}
+            {% for e in form.username.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.password.label(class="form-label") }}
+            {{ form.password(class="form-control") }}
+            {% for e in form.password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.confirm_password.label(class="form-label") }}
+            {{ form.confirm_password(class="form-control") }}
+            {% for e in form.confirm_password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <button type="submit" class="btn btn-primary w-100 fw-bold">
+            <i class="bi bi-shield-check me-1"></i>Create Admin Account
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

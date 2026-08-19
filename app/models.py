@@ -173,7 +173,16 @@ class Employee(db.Model):
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    created_by = db.relationship("User")
+    # Retiring is the safe way to remove an employee from active use --
+    # blocks them from being picked on any new claim while leaving every
+    # historical claim/ledger figure untouched and reversible. Permanent
+    # deletion (see employees.delete) is only offered when there's no
+    # history to lose in the first place.
+    retired_at = db.Column(db.DateTime, nullable=True)
+    retired_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+
+    created_by = db.relationship("User", foreign_keys=[created_by_id])
+    retired_by = db.relationship("User", foreign_keys=[retired_by_id])
     claims = db.relationship("Claim", back_populates="employee", order_by="Claim.prepared_at")
 
     @property
@@ -181,6 +190,10 @@ class Employee(db.Model):
         if self.middle_initial:
             return f"{self.surname}, {self.first_name} {self.middle_initial.rstrip('.')}."
         return f"{self.surname}, {self.first_name}"
+
+    @property
+    def is_retired(self):
+        return self.retired_at is not None
 
     def __repr__(self):
         return f"<Employee {self.full_name}>"

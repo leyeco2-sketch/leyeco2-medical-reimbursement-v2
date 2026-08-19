@@ -18,19 +18,20 @@
 {% endif %}
 
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Tax Rate</th><th>Enrolled</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Tax Rate</th><th>Enrolled</th><th>Status</th><th></th></tr></thead>
   <tbody id="employeeTableBody">
   {% for e in employees %}
-    <tr>
+    <tr class="{{ 'text-muted' if e.is_retired else '' }}">
       <td>{{ e.full_name }}</td>
       <td>{{ e.position }}</td>
       <td>{{ e.department }}</td>
       <td>{{ '%.2f'|format(e.tax_rate * 100) }}%</td>
       <td>{{ e.date_of_enrollment }}</td>
+      <td>{% if e.is_retired %}<span class="badge bg-secondary">Retired</span>{% else %}<span class="badge bg-success">Active</span>{% endif %}</td>
       <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('employees.detail', employee_id=e.id) }}">View Ledger</a></td>
     </tr>
   {% else %}
-    <tr><td colspan="6" class="text-muted text-center">No employees enrolled yet.</td></tr>
+    <tr><td colspan="7" class="text-muted text-center">No employees enrolled yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>

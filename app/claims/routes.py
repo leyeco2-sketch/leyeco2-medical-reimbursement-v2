@@ -408,7 +408,8 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     }
 
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value):
-        all_employees = Employee.query.order_by(Employee.surname, Employee.first_name).all()
+        all_employees = Employee.query.filter(Employee.retired_at.is_(None)) \
+            .order_by(Employee.surname, Employee.first_name).all()
         context["all_employees"] = all_employees
         # For the New Claim form's live Gross Benefit preview only -- the
         # server always recomputes authoritatively from this same rate at
@@ -564,7 +565,8 @@ def new():
 
     form = ClaimForm()
     form.employee_id.choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                                 Employee.query.order_by(Employee.surname, Employee.first_name).all()]
+                                 Employee.query.filter(Employee.retired_at.is_(None))
+                                 .order_by(Employee.surname, Employee.first_name).all()]
     if not form.employee_id.choices:
         flash("Enroll at least one employee before creating a claim.", "warning")
         return redirect(url_for("employees.new"))
@@ -1177,7 +1179,8 @@ def new_optical_dental():
     de-minimis pool computation exactly as it always has."""
     form = OpticalDentalForm()
     employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                         Employee.query.order_by(Employee.surname, Employee.first_name).all()]
+                         Employee.query.filter(Employee.retired_at.is_(None))
+                         .order_by(Employee.surname, Employee.first_name).all()]
     form.employee_id.choices = employee_choices
     if not employee_choices:
         flash("Enroll at least one employee before creating a claim.", "warning")

@@ -1,8 +1,12 @@
+from datetime import datetime
+
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_login import login_required, current_user
 
+from sqlalchemy import or_
+
 from app.extensions import db
-from app.models import Employee, BenefitConfig, Role, Prescription
+from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment
 from app.employees.forms import EmployeeForm
 from app.utils import roles_required, current_year
 from app.tax import ledger_summary_for_employee
@@ -17,19 +21,113 @@ def index():
     return render_template("employees/list.html", employees=employees)
 
 
+def _find_possible_duplicates(form):
+    """Same person, name-matched (surname/first name/middle initial are
+    already uppercased by the form) -- the only identity this system tracks
+    for an employee. Retired employees are excluded: re-enrolling someone
+    who left and came back isn't a duplicate, it's normal."""
+    middle_initial = form.middle_initial.data or ""
+    return Employee.query.filter(
+        Employee.retired_at.is_(None),
+        Employee.surname == form.surname.data,
+        Employee.first_name == form.first_name.data,
+        # Stored as "" for "no middle initial" (see EmployeeForm), but treat
+        # a NULL the same way in case a row ever got there some other way.
+        or_(Employee.middle_initial == middle_initial, Employee.middle_initial.is_(None)) if not middle_initial
+        else Employee.middle_initial == middle_initial,
+    ).all()
+
+
 @employees_bp.route("/new", methods=["GET", "POST"])
 @login_required
 @roles_required(Role.ADMIN.value, Role.PREPARER.value)
 def new():
     form = EmployeeForm()
+    duplicates = []
     if form.validate_on_submit():
-        employee = Employee(created_by_id=current_user.id)
-        form.populate_obj(employee)
-        db.session.add(employee)
-        db.session.commit()
-        flash(f"{employee.full_name} enrolled.", "success")
+        duplicates = _find_possible_duplicates(form)
+        if duplicates and request.form.get("confirm_duplicate") != "1":
+            flash(
+                "An active employee with this exact name is already enrolled -- check the list below. "
+                "If this is genuinely a different person, submit again to enroll anyway.",
+                "warning",
+            )
+        else:
+            employee = Employee(created_by_id=current_user.id)
+            form.populate_obj(employee)
+            db.session.add(employee)
+            db.session.commit()
+            flash(f"{employee.full_name} enrolled.", "success")
+            return redirect(url_for("employees.detail", employee_id=employee.id))
+    return render_template("employees/new.html", form=form, duplicates=duplicates)
+
+
+@employees_bp.route("/<int:employee_id>/retire", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def retire(employee_id):
+    employee = db.session.get(Employee, employee_id)
+    if not employee:
+        flash("Employee not found.", "danger")
+        return redirect(url_for("employees.index"))
+    employee.retired_at = datetime.utcnow()
+    employee.retired_by_id = current_user.id
+    db.session.commit()
+    flash(f"{employee.full_name} has been retired. Their history stays intact, but they can no longer be selected on new claims.", "success")
+    return redirect(url_for("employees.detail", employee_id=employee.id))
+
+
+@employees_bp.route("/<int:employee_id>/reactivate", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def reactivate(employee_id):
+    employee = db.session.get(Employee, employee_id)
+    if not employee:
+        flash("Employee not found.", "danger")
+        return redirect(url_for("employees.index"))
+    employee.retired_at = None
+    employee.retired_by_id = None
+    db.session.commit()
+    flash(f"{employee.full_name} has been reactivated.", "success")
+    return redirect(url_for("employees.detail", employee_id=employee.id))
+
+
+def _employee_history_counts(employee):
+    """(claim_count, rx_count, adjustment_count) -- any of these being
+    nonzero means permanently deleting this employee would corrupt
+    historical records (see the 20 FK references onto employees.id), so
+    delete() must refuse and detail.html must not even offer the button."""
+    return (
+        len(employee.claims),
+        Prescription.query.filter_by(employee_id=employee.id).count(),
+        BenefitAdjustment.query.filter_by(employee_id=employee.id).count(),
+    )
+
+
+@employees_bp.route("/<int:employee_id>/delete", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def delete(employee_id):
+    employee = db.session.get(Employee, employee_id)
+    if not employee:
+        flash("Employee not found.", "danger")
+        return redirect(url_for("employees.index"))
+
+    claim_count, rx_count, adjustment_count = _employee_history_counts(employee)
+    if claim_count or rx_count or adjustment_count:
+        flash(
+            f"{employee.full_name} can't be permanently deleted -- they have {claim_count} claim(s) on file, "
+            "which would corrupt those historical records. Retire them instead to block future use while "
+            "keeping their history intact.",
+            "danger",
+        )
         return redirect(url_for("employees.detail", employee_id=employee.id))
-    return render_template("employees/new.html", form=form)
+
+    name = employee.full_name
+    db.session.delete(employee)
+    db.session.commit()
+    flash(f"{name} was permanently deleted (had no claims on file).", "success")
+    return redirect(url_for("employees.index"))
 
 
 @employees_bp.route("/<int:employee_id>")
@@ -66,6 +164,7 @@ def detail(employee_id):
         .all()
     )
     prescription_groups = [(rx, rx.items) for rx in prescriptions if rx.items]
+    can_delete = not any(_employee_history_counts(employee))
 
     return render_template(
         "employees/detail.html",
@@ -76,4 +175,5 @@ def detail(employee_id):
         history=history,
         config=config,
         prescription_groups=prescription_groups,
+        can_delete=can_delete,
     )

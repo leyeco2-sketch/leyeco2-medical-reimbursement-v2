@@ -26,6 +26,9 @@ def create_app(config_class=Config):
     login_manager.init_app(app)
     migrate.init_app(app, db)
 
+    from app.schema_sync import ensure_schema
+    ensure_schema(app, db)
+
     from app.models import User, UserStatus
     from flask_login import current_user
 

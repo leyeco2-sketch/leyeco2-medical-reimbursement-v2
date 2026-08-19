@@ -3,17 +3,50 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
-    <h3 class="fw-bold"><i class="bi bi-person-badge-fill me-2"></i>{{ employee.full_name }}</h3>
+    <h3 class="fw-bold">
+      <i class="bi bi-person-badge-fill me-2"></i>{{ employee.full_name }}
+      {% if employee.is_retired %}<span class="badge bg-secondary align-middle">Retired</span>{% endif %}
+    </h3>
     <div class="text-muted">{{ employee.position }} &middot; {{ employee.department }} &middot; Tax rate {{ '%.2f'|format(employee.tax_rate * 100) }}% &middot; Enrolled {{ employee.date_of_enrollment }}</div>
+    {% if employee.is_retired %}
+    <div class="text-muted small">Retired {{ employee.retired_at.strftime('%Y-%m-%d') if employee.retired_at else '' }}{% if employee.retired_by %} by {{ employee.retired_by.full_name }}{% endif %}</div>
+    {% endif %}
   </div>
-  <form method="get" class="d-flex align-items-center">
-    <label class="me-2 mb-0">Year</label>
-    <select name="year" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
-      {% for y in claim_years %}
-        <option value="{{ y }}" {{ 'selected' if y == year else '' }}>{{ y }}</option>
-      {% endfor %}
-    </select>
-  </form>
+  <div class="d-flex align-items-center gap-2">
+    {% if current_user.role == 'admin' %}
+      {% if employee.is_retired %}
+      <form method="post" action="{{ url_for('employees.reactivate', employee_id=employee.id) }}" id="reactivateForm" class="mb-0">
+        <button type="button" class="btn btn-outline-success btn-sm fw-bold"
+                onclick="if (confirm('Reactivate {{ employee.full_name }}? They will become selectable on new claims again.')) { document.getElementById('reactivateForm').submit(); }">
+          <i class="bi bi-arrow-counterclockwise"></i> Reactivate
+        </button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('employees.retire', employee_id=employee.id) }}" id="retireForm" class="mb-0">
+        <button type="button" class="btn btn-outline-warning btn-sm fw-bold"
+                onclick="if (confirm('Retire {{ employee.full_name }}? They will no longer be selectable on new claims. Their history stays intact and this can be undone.')) { document.getElementById('retireForm').submit(); }">
+          <i class="bi bi-person-dash-fill"></i> Retire
+        </button>
+      </form>
+      {% endif %}
+      {% if can_delete %}
+      <form method="post" action="{{ url_for('employees.delete', employee_id=employee.id) }}" id="deleteEmployeeForm" class="mb-0">
+        <button type="button" class="btn btn-outline-danger btn-sm fw-bold"
+                onclick="if (confirm('Permanently delete {{ employee.full_name }}? They have no claims on file, so this is safe, but it cannot be undone.')) { document.getElementById('deleteEmployeeForm').submit(); }">
+          <i class="bi bi-trash-fill"></i> Delete
+        </button>
+      </form>
+      {% endif %}
+    {% endif %}
+    <form method="get" class="d-flex align-items-center mb-0">
+      <label class="me-2 mb-0">Year</label>
+      <select name="year" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+        {% for y in claim_years %}
+          <option value="{{ y }}" {{ 'selected' if y == year else '' }}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
 </div>
 
 {% if not config %}

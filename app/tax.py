@@ -389,7 +389,7 @@ def ledger_summary_for_employee(employee, claim_year, config):
     return {"by_type": by_type, "summary": summary}
 
 
-def recalc_employee_year(employee, effective_year, config, force_claim_ids=None):
+def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None):
     """DB-facing helper: recompute and write tax_snapshot onto every unlocked
     Claim whose claim_year (benefit year) matches -- i.e. every claim that
     actually draws on this year's ceilings/pool, regardless of which calendar
@@ -418,19 +418,35 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None)
     have a snapshot -- used by the checker/audit/admin-edit routes for the
     one claim currently being directly, deliberately corrected right now, so
     its own just-made correction is reflected before it freezes again.
+
+    preloaded_claims: skips the expire-and-lazy-load below in favor of this
+    employee's slice of a batch-fetched claims list, for callers processing
+    many employees in one request (e.g. the Medical Allowance/HMO Premium
+    batch route) -- one query for everyone instead of one per employee,
+    which on Vercel's per-request network latency to Neon is the difference
+    between seconds and minutes for a 100+-employee batch. Caller is
+    responsible for making sure it's actually fresh (includes anything just
+    flushed this same request).
     """
     force_claim_ids = force_claim_ids or set()
-    # employee.claims may already be cached from an earlier read this same
-    # request (e.g. a ceiling-availability check run before a new claim was
-    # created) -- expire it so this always sees any claim(s) just flushed,
-    # rather than silently omitting them from the recompute.
-    session = object_session(employee)
-    if session is not None:
-        session.expire(employee, ["claims"])
-    claims = [
-        c for c in employee.claims
-        if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
-    ]
+    if preloaded_claims is not None:
+        claims = [
+            c for c in preloaded_claims
+            if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
+        ]
+    else:
+        # employee.claims may already be cached from an earlier read this
+        # same request (e.g. a ceiling-availability check run before a new
+        # claim was created) -- expire it so this always sees any claim(s)
+        # just flushed, rather than silently omitting them from the
+        # recompute.
+        session = object_session(employee)
+        if session is not None:
+            session.expire(employee, ["claims"])
+        claims = [
+            c for c in employee.claims
+            if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
+        ]
     if not claims:
         return None
 

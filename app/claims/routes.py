@@ -1625,9 +1625,27 @@ def new_recurring_benefit_batch():
     created_ids = [claim.id for claim in new_claims]
     _mark("flushed")
 
-    for i, employee in enumerate(affected_employees.values()):
-        recalc_employee_year(employee, claim_year, config)
-        _mark(f"recalc_done employee#{i} id={employee.id}")
+    # One query for every affected employee's claims instead of one per
+    # employee (recalc_employee_year's default path lazy-loads
+    # employee.claims itself) -- this was the actual bottleneck: each
+    # per-employee round trip only takes a few hundred ms, but that's ~50s+
+    # across 100+ employees, which is what was hitting Vercel's 60s limit.
+    all_claims = (
+        Claim.query
+        .filter(Claim.employee_id.in_(affected_employees.keys()), Claim.status != ClaimStatus.CANCELLED.value)
+        .all()
+    )
+    claims_by_employee = {}
+    for c in all_claims:
+        claims_by_employee.setdefault(c.employee_id, []).append(c)
+    _mark(f"claims_prefetched (n={len(all_claims)})")
+
+    for employee in affected_employees.values():
+        recalc_employee_year(
+            employee, claim_year, config,
+            preloaded_claims=claims_by_employee.get(employee.id, []),
+        )
+    _mark("recalc_done_all")
 
     db.session.commit()
     _mark("committed")

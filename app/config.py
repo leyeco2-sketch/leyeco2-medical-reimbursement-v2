@@ -15,6 +15,19 @@ class Config:
         "DATABASE_URL", f"sqlite:///{os.path.join(INSTANCE_DIR, 'reimbursement.db')}"
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Neon (and serverless Postgres generally) suspends idle connections on
+    # its own schedule -- without this, a Vercel function reusing a warm
+    # instance (Fluid compute) can hand SQLAlchemy a connection Neon has
+    # already closed, surfacing as "SSL connection has been closed
+    # unexpectedly". pool_pre_ping tests each pooled connection with a
+    # cheap query before handing it to a request and transparently opens a
+    # fresh one if it's gone stale; pool_recycle proactively retires
+    # connections before they're likely to go stale in the first place.
+    # Harmless no-ops against local SQLite.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_recycle": 280,
+    }
     UPLOAD_DIR = os.environ.get("UPLOAD_DIR", os.path.join(INSTANCE_DIR, "uploads"))
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MB per upload request
     ALLOWED_UPLOAD_EXTENSIONS = {"pdf", "png", "jpg", "jpeg", "gif", "doc", "docx", "xls", "xlsx"}

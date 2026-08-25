@@ -1,4 +1,4 @@
-"""Tiny additive-only schema sync, run once per app boot (see create_app()).
+"""Tiny additive-only schema sync.
 
 There's no Alembic migration history in this project -- schema changes have
 always been applied as direct ALTER TABLE statements against the local dev
@@ -6,10 +6,19 @@ database. That doesn't reach the production Neon database, whose
 credentials are deliberately never shared with the dev/session tooling.
 This closes that gap: each entry below is checked against whatever
 database is actually connected (SQLite locally, Postgres in production)
-and added if missing, so a new column shows up automatically on the next
-deploy without anyone needing direct database access. Every entry must
-stay purely additive (new nullable column) -- never edit or remove a past
-entry once it's shipped, since that history doubles as the changelog.
+and added if missing.
+
+IMPORTANT: this must be triggered DELIBERATELY -- via `flask sync-schema`
+locally, or the Admin-only /admin/sync-schema route in production -- never
+automatically on every app boot. It used to run inside create_app(), which
+added a mandatory extra database round-trip to every single cold start
+forever (not just the one time it was actually needed) and caused a real
+production outage when that round-trip hung. See git history for that
+incident before reintroducing anything like it.
+
+Every entry must stay purely additive (new nullable column) -- never edit
+or remove a past entry once it's shipped, since that history doubles as
+the changelog.
 """
 from sqlalchemy import inspect, text
 
@@ -22,13 +31,13 @@ ADDITIVE_COLUMNS = [
 
 
 def ensure_schema(app, db):
+    """Returns the list of (table, column) actually added, empty if already
+    up to date."""
     with app.app_context():
-        try:
-            inspector = inspect(db.engine)
-            existing_tables = set(inspector.get_table_names())
-        except Exception:
-            return  # no database reachable yet -- nothing to sync
+        inspector = inspect(db.engine)
+        existing_tables = set(inspector.get_table_names())
 
+        added = []
         with db.engine.begin() as conn:
             for table, column, ddl_type in ADDITIVE_COLUMNS:
                 if table not in existing_tables:
@@ -37,3 +46,5 @@ def ensure_schema(app, db):
                 if column in columns:
                     continue
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
+                added.append((table, column))
+        return added

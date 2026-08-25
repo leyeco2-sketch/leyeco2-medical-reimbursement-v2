@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import Blueprint, render_template, redirect, url_for, flash, request
+from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
 from flask_login import login_required, current_user
 
 from app.extensions import db
@@ -9,6 +9,25 @@ from app.admin.forms import BenefitConfigForm, SignatoriesForm
 from app.utils import roles_required, current_year
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@admin_bp.route("/sync-schema", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def sync_schema():
+    """Applies any pending entries in app/schema_sync.py's ADDITIVE_COLUMNS
+    list to whatever database is connected. Deliberately a manual,
+    Admin-triggered action rather than something that runs on every app
+    boot -- see schema_sync.py's docstring for why that used to be the case
+    and caused an outage. Click this only when told a deploy added a new
+    entry there; it's a no-op otherwise."""
+    from app.schema_sync import ensure_schema
+    added = ensure_schema(current_app, db)
+    if added:
+        flash("Schema updated: " + ", ".join(f"{t}.{c}" for t, c in added), "success")
+    else:
+        flash("Already up to date -- nothing to add.", "info")
+    return redirect(url_for("admin.users"))
 
 
 @admin_bp.route("/users")

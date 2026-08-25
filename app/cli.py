@@ -42,3 +42,17 @@ def register(app):
         db.session.add(user)
         db.session.commit()
         click.echo(f"Admin '{username}' created and approved.")
+
+    @app.cli.command("sync-schema")
+    def sync_schema():
+        """Applies any additive columns listed in app/schema_sync.py that
+        aren't already present on the connected database. Deliberately NOT
+        run automatically on app boot (see admin/routes.py's sync_schema
+        route for why) -- run this by hand against local dev, or via that
+        Admin-only route in production, whenever a new entry is added."""
+        from app.schema_sync import ensure_schema
+        added = ensure_schema(app, db)
+        if added:
+            click.echo("Added: " + ", ".join(f"{t}.{c}" for t, c in added))
+        else:
+            click.echo("Already up to date -- nothing to add.")

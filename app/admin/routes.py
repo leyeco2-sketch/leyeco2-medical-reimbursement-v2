@@ -1,14 +1,142 @@
+import json
 from datetime import datetime
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
 from flask_login import login_required, current_user
 
 from app.extensions import db
-from app.models import User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory
-from app.admin.forms import BenefitConfigForm, SignatoriesForm
+from app.models import User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory, \
+    Claim, ClaimStatus, Employee, BenefitType
+from app.admin.forms import BenefitConfigForm, SignatoriesForm, BeginningClaimsImportForm
+from app.admin.beginning_claims_import import parse_and_validate
 from app.utils import roles_required, current_year
+from app.tax import recalc_employee_year
+from app.form_numbering import assign_form_number
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@admin_bp.route("/import-beginning-claims", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def import_beginning_claims():
+    """Step 1 of 2: upload an Excel/CSV of pre-system-migration totals (one
+    row per employee per benefit type -- see beginning_claims_import.py's
+    docstring for the expected columns), matches each row to an active
+    employee, and shows a preview. Nothing is written to the database here
+    -- see import_beginning_claims_confirm for that."""
+    form = BeginningClaimsImportForm()
+    if form.validate_on_submit():
+        rows, missing = parse_and_validate(form.file.data, form.claim_year.data)
+        if missing:
+            flash(
+                "The file is missing required column(s): " + ", ".join(missing) +
+                ". Expected columns: Surname, First Name, Middle Initial (optional), Benefit Type, Amount.",
+                "danger",
+            )
+            return render_template("admin/import_beginning_claims.html", form=form)
+        if not rows:
+            flash("No data rows found in that file.", "warning")
+            return render_template("admin/import_beginning_claims.html", form=form)
+
+        valid_rows = [r for r in rows if r.is_valid]
+        payload = json.dumps([
+            {"employee_id": r.employee.id, "benefit_type": r.benefit_type, "amount": r.amount}
+            for r in valid_rows
+        ])
+        return render_template(
+            "admin/import_beginning_claims_preview.html",
+            rows=rows, valid_count=len(valid_rows),
+            claim_year=form.claim_year.data, as_of_date=form.as_of_date.data,
+            payload=payload,
+        )
+    return render_template("admin/import_beginning_claims.html", form=form)
+
+
+@admin_bp.route("/import-beginning-claims/confirm", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def import_beginning_claims_confirm():
+    """Step 2: actually creates the claims from the preview step's payload.
+    Each becomes a real Claim, dated as of the chosen cutover date, status
+    PAID (hard-locked -- these represent money already disbursed before the
+    system existed, so nothing about them should ever change again)."""
+    claim_year = request.form.get("claim_year", type=int)
+    as_of_date = request.form.get("as_of_date")
+    try:
+        rows = json.loads(request.form.get("payload", "[]"))
+    except (ValueError, TypeError):
+        rows = []
+    if not claim_year or not as_of_date or not rows:
+        flash("Nothing to import -- start over.", "warning")
+        return redirect(url_for("admin.import_beginning_claims"))
+
+    as_of = datetime.strptime(as_of_date, "%Y-%m-%d")
+    config = BenefitConfig.query.filter_by(effective_year=claim_year).first()
+    if not config:
+        flash(f"Benefit amounts are not configured for {claim_year} -- set them under Settings first.", "danger")
+        return redirect(url_for("admin.import_beginning_claims"))
+
+    employee_ids = {r["employee_id"] for r in rows}
+    employees_by_id = {e.id: e for e in Employee.query.filter(Employee.id.in_(employee_ids)).all()}
+
+    new_claims = []
+    affected_employees = {}
+    for r in rows:
+        employee = employees_by_id.get(r["employee_id"])
+        if not employee:
+            continue
+        claim = Claim(
+            employee_id=employee.id,
+            benefit_type=r["benefit_type"],
+            claim_year=claim_year,
+            amount_claimed=r["amount"],
+            prepared_by_id=current_user.id,
+            prepared_at=as_of,
+            checked_by_id=current_user.id,
+            checked_at=as_of,
+            audited_by_id=current_user.id,
+            audited_at=as_of,
+            # Starts SUBMITTED, not PAID -- a HARD_LOCKED_STATUSES claim
+            # (see app/tax.py's freeze policy) is always treated as already
+            # having a real tax_snapshot to replay, never something to
+            # compute fresh. Jumping straight to PAID here would permanently
+            # skip its one and only computation. Bumped to PAID below, after
+            # recalc has actually given it a snapshot.
+            status=ClaimStatus.SUBMITTED.value,
+        )
+        db.session.add(claim)
+        new_claims.append(claim)
+        affected_employees[employee.id] = employee
+
+    db.session.flush()
+    for claim in new_claims:
+        assign_form_number(claim)
+
+    # Same batched-recalc pattern as the Medical Allowance/HMO Premium
+    # route: one query for every affected employee's claims instead of one
+    # per employee (see git history for why that matters at any real scale).
+    all_claims = (
+        Claim.query
+        .filter(Claim.employee_id.in_(affected_employees.keys()), Claim.status != ClaimStatus.CANCELLED.value)
+        .all()
+    )
+    claims_by_employee = {}
+    for c in all_claims:
+        claims_by_employee.setdefault(c.employee_id, []).append(c)
+
+    for employee in affected_employees.values():
+        recalc_employee_year(
+            employee, claim_year, config,
+            preloaded_claims=claims_by_employee.get(employee.id, []),
+        )
+
+    for claim in new_claims:
+        claim.status = ClaimStatus.PAID.value
+
+    db.session.commit()
+    flash(f"{len(new_claims)} beginning claim(s) imported and marked Paid as of {as_of_date}.", "success")
+    return redirect(url_for("employees.index"))
 
 
 @admin_bp.route("/sync-schema", methods=["POST"])

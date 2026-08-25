@@ -551,6 +551,12 @@ class Claim(db.Model):
 
     status = db.Column(db.String(20), nullable=False, default=ClaimStatus.SUBMITTED.value)
 
+    # Set only on claims created by admin.import_beginning_claims_confirm --
+    # one shared value per import run, so that whole run (and only that run)
+    # can be cleanly undone shortly afterward if it turns out wrong. Never
+    # set by anything else; a normal claim's is always None.
+    import_batch_id = db.Column(db.String(36), nullable=True, index=True)
+
     prepared_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     prepared_at = db.Column(db.DateTime, default=datetime.utcnow)
 

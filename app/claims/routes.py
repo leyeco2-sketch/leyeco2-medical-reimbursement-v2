@@ -1560,17 +1560,27 @@ def new_recurring_benefit_batch():
         )
         return redirect(url_for("claims.index", tab="new"))
 
-    created_ids = []
     skipped = []
-    affected_employee_ids = set()
     prepared_at = datetime.utcnow()
     # The whole batch reads as one entry everywhere it's shown (Claims, Audit
     # Queue, Payroll -- see _group_claims_for_display), so it gets ONE shared
     # control number rather than one per employee.
     batch_form_number = assign_batch_form_number(bt, prepared_at)
 
+    # One round trip for every employee in the batch instead of one per
+    # employee -- with Vercel's per-request network latency to Neon, a
+    # 10+-employee batch doing 3 round trips each (fetch, insert-flush,
+    # re-fetch) was slow enough to hit the 60s function limit even though
+    # nothing was actually stuck (see git history: this route timing out
+    # for large batches while a 1-employee batch posted fine immediately).
+    employees_by_id = {
+        e.id: e for e in Employee.query.filter(Employee.id.in_(selected_ids)).all()
+    }
+
+    new_claims = []
+    affected_employees = {}
     for employee_id in selected_ids:
-        employee = db.session.get(Employee, employee_id)
+        employee = employees_by_id.get(employee_id)
         if not employee:
             continue
 
@@ -1594,12 +1604,15 @@ def new_recurring_benefit_batch():
             form_number=batch_form_number,
         )
         db.session.add(claim)
-        db.session.flush()
-        created_ids.append(claim.id)
-        affected_employee_ids.add(employee.id)
+        new_claims.append(claim)
+        affected_employees[employee.id] = employee
 
-    for employee_id in affected_employee_ids:
-        employee = db.session.get(Employee, employee_id)
+    # One flush for the whole batch (not one per claim) so every claim.id
+    # below is assigned in a single round trip.
+    db.session.flush()
+    created_ids = [claim.id for claim in new_claims]
+
+    for employee in affected_employees.values():
         recalc_employee_year(employee, claim_year, config)
 
     db.session.commit()

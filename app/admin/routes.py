@@ -1,5 +1,4 @@
 import json
-import uuid
 from datetime import datetime
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
@@ -7,7 +6,7 @@ from flask_login import login_required, current_user
 
 from app.extensions import db
 from app.models import User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory, \
-    Claim, ClaimStatus, Employee, BenefitType, ClaimCorrection, BenefitAdjustment
+    Claim, ClaimStatus, Employee, BenefitType
 from app.admin.forms import BenefitConfigForm, SignatoriesForm, BeginningClaimsImportForm
 from app.admin.beginning_claims_import import parse_and_validate
 from app.utils import roles_required, current_year
@@ -81,11 +80,6 @@ def import_beginning_claims_confirm():
     employee_ids = {r["employee_id"] for r in rows}
     employees_by_id = {e.id: e for e in Employee.query.filter(Employee.id.in_(employee_ids)).all()}
 
-    # Shared by every claim in this one import run, and only this run -- see
-    # import_beginning_claims_undo, which uses it to cleanly reverse exactly
-    # this batch if it turns out wrong, without touching anything else.
-    batch_id = uuid.uuid4().hex
-
     new_claims = []
     affected_employees = {}
     for r in rows:
@@ -103,7 +97,6 @@ def import_beginning_claims_confirm():
             checked_at=as_of,
             audited_by_id=current_user.id,
             audited_at=as_of,
-            import_batch_id=batch_id,
             # Starts SUBMITTED, not PAID -- a HARD_LOCKED_STATUSES claim
             # (see app/tax.py's freeze policy) is always treated as already
             # having a real tax_snapshot to replay, never something to
@@ -143,80 +136,6 @@ def import_beginning_claims_confirm():
 
     db.session.commit()
     flash(f"{len(new_claims)} beginning claim(s) imported and marked Paid as of {as_of_date}.", "success")
-    return redirect(url_for("admin.import_beginning_claims_result", batch_id=batch_id))
-
-
-@admin_bp.route("/import-beginning-claims/result/<batch_id>")
-@login_required
-@roles_required(Role.ADMIN.value)
-def import_beginning_claims_result(batch_id):
-    claims = (
-        Claim.query.filter_by(import_batch_id=batch_id)
-        .order_by(Claim.id)
-        .all()
-    )
-    if not claims:
-        flash("That import batch was not found (or has already been undone).", "warning")
-        return redirect(url_for("employees.index"))
-    return render_template(
-        "admin/import_beginning_claims_result.html", claims=claims, batch_id=batch_id,
-        benefit_type_labels=dict(BenefitType.choices()),
-    )
-
-
-@admin_bp.route("/import-beginning-claims/undo/<batch_id>", methods=["POST"])
-@login_required
-@roles_required(Role.ADMIN.value)
-def import_beginning_claims_undo(batch_id):
-    """Cleanly reverses one import run -- and only that run -- shortly after
-    it happened, before anything else has been built on top of it. Refuses
-    if any claim in the batch already has a correction or a booked
-    BenefitAdjustment against it, since those represent real work that
-    would be silently orphaned by deleting the claim out from under them."""
-    claims = Claim.query.filter_by(import_batch_id=batch_id).all()
-    if not claims:
-        flash("That import batch was not found (or has already been undone).", "warning")
-        return redirect(url_for("employees.index"))
-
-    claim_ids = [c.id for c in claims]
-    blocking_corrections = ClaimCorrection.query.filter(ClaimCorrection.claim_id.in_(claim_ids)).count()
-    blocking_adjustments = BenefitAdjustment.query.filter(BenefitAdjustment.claim_id.in_(claim_ids)).count()
-    if blocking_corrections or blocking_adjustments:
-        flash(
-            "Can't undo this import -- one or more of its claims already has a correction or a booked "
-            "adjustment against it, which would be left pointing at nothing. Reach out for a manual fix instead.",
-            "danger",
-        )
-        return redirect(url_for("admin.import_beginning_claims_result", batch_id=batch_id))
-
-    claim_year = claims[0].claim_year
-    affected_employee_ids = {c.employee_id for c in claims}
-    for c in claims:
-        db.session.delete(c)
-    db.session.flush()
-
-    # Same batched pattern as the import itself -- recompute whatever
-    # non-cancelled claims these employees still have for the year, in case
-    # any of them were counting on ceiling/pool room this batch had
-    # consumed (mirrors how a cancellation always frees room elsewhere).
-    config = BenefitConfig.query.filter_by(effective_year=claim_year).first()
-    remaining = (
-        Claim.query
-        .filter(Claim.employee_id.in_(affected_employee_ids), Claim.status != ClaimStatus.CANCELLED.value)
-        .all()
-    )
-    claims_by_employee = {}
-    for c in remaining:
-        claims_by_employee.setdefault(c.employee_id, []).append(c)
-    if config:
-        for employee in Employee.query.filter(Employee.id.in_(affected_employee_ids)).all():
-            recalc_employee_year(
-                employee, claim_year, config,
-                preloaded_claims=claims_by_employee.get(employee.id, []),
-            )
-
-    db.session.commit()
-    flash(f"Import batch undone -- {len(claims)} claim(s) permanently removed.", "success")
     return redirect(url_for("employees.index"))
 
 

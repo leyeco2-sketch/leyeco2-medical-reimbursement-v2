@@ -1565,7 +1565,17 @@ def new_recurring_benefit_batch():
     # The whole batch reads as one entry everywhere it's shown (Claims, Audit
     # Queue, Payroll -- see _group_claims_for_display), so it gets ONE shared
     # control number rather than one per employee.
+    # TEMPORARY: timing instrumentation to pin down a production-only
+    # timeout on large batches that's survived several fixes -- see
+    # https://github.com/mjhunaradel-blip/LEYECO_II_Medical_Reimbursement_Benefit
+    # commit history. Remove once resolved.
+    import time
+    _t0 = time.monotonic()
+    def _mark(label):
+        print(f"[batch-timing] {label}: {time.monotonic() - _t0:.2f}s", flush=True)
+
     batch_form_number = assign_batch_form_number(bt, prepared_at)
+    _mark("form_number_assigned")
 
     # One round trip for every employee in the batch instead of one per
     # employee -- with Vercel's per-request network latency to Neon, a
@@ -1576,6 +1586,7 @@ def new_recurring_benefit_batch():
     employees_by_id = {
         e.id: e for e in Employee.query.filter(Employee.id.in_(selected_ids)).all()
     }
+    _mark(f"employees_fetched (n={len(employees_by_id)})")
 
     new_claims = []
     affected_employees = {}
@@ -1606,16 +1617,20 @@ def new_recurring_benefit_batch():
         db.session.add(claim)
         new_claims.append(claim)
         affected_employees[employee.id] = employee
+    _mark(f"claim_objects_built (n={len(new_claims)})")
 
     # One flush for the whole batch (not one per claim) so every claim.id
     # below is assigned in a single round trip.
     db.session.flush()
     created_ids = [claim.id for claim in new_claims]
+    _mark("flushed")
 
-    for employee in affected_employees.values():
+    for i, employee in enumerate(affected_employees.values()):
         recalc_employee_year(employee, claim_year, config)
+        _mark(f"recalc_done employee#{i} id={employee.id}")
 
     db.session.commit()
+    _mark("committed")
 
     if skipped:
         flash(f"Skipped (no valid amount entered): {', '.join(skipped)}.", "warning")

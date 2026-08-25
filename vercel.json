@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "python build.py",
+  "regions": ["sin1"],
   "functions": {
     "wsgi.py": {
       "maxDuration": 60

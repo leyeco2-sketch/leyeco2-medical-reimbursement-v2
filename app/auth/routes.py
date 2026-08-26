@@ -40,6 +40,14 @@ def setup():
 
     form = SetupAdminForm()
     if form.validate_on_submit():
+        # Belt-and-suspenders: the "no user exists yet" check above already
+        # makes a collision very unlikely, but without this a race between
+        # two simultaneous first-time submissions would surface as a raw
+        # IntegrityError (User.username is unique) instead of a clean
+        # message -- same check register() already does for the same reason.
+        if User.query.filter_by(username=form.username.data.strip()).first():
+            flash("That username is already taken.", "danger")
+            return render_template("auth/setup.html", form=form, token=token)
         user = User(
             surname=form.surname.data.strip(),
             first_name=form.first_name.data.strip(),

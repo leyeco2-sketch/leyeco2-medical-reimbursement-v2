@@ -29,8 +29,7 @@ def _find_possible_duplicates(form, exclude_id=None):
     the record being edited itself, so editing an employee without changing
     their name doesn't flag them as a duplicate of themselves."""
     middle_initial = form.middle_initial.data or ""
-    query = Employee.query.filter(
-        Employee.retired_at.is_(None),
+    query = Employee.active_query().filter(
         Employee.surname == form.surname.data,
         Employee.first_name == form.first_name.data,
         # Stored as "" for "no middle initial" (see EmployeeForm), but treat
@@ -128,14 +127,19 @@ def reactivate(employee_id):
     return redirect(url_for("employees.detail", employee_id=employee.id))
 
 
-def _employee_history_counts(employee):
+def _employee_history_counts(employee, prescriptions=None):
     """(claim_count, rx_count, adjustment_count) -- any of these being
     nonzero means permanently deleting this employee would corrupt
-    historical records (see the 20 FK references onto employees.id), so
-    delete() must refuse and detail.html must not even offer the button."""
+    historical records (see the 3 FK references onto employees.id: Claim,
+    Prescription, BenefitAdjustment), so delete() must refuse and
+    detail.html must not even offer the button. Pass prescriptions (a
+    pre-fetched list) when the caller already has one -- detail() loads the
+    employee's full prescription list anyway, so re-counting it with a
+    second query would be a pure wasted round trip."""
     return (
         len(employee.claims),
-        Prescription.query.filter_by(employee_id=employee.id).count(),
+        len(prescriptions) if prescriptions is not None
+        else Prescription.query.filter_by(employee_id=employee.id).count(),
         BenefitAdjustment.query.filter_by(employee_id=employee.id).count(),
     )
 
@@ -200,7 +204,7 @@ def detail(employee_id):
         .all()
     )
     prescription_groups = [(rx, rx.items) for rx in prescriptions if rx.items]
-    can_delete = not any(_employee_history_counts(employee))
+    can_delete = not any(_employee_history_counts(employee, prescriptions=prescriptions))
 
     return render_template(
         "employees/detail.html",

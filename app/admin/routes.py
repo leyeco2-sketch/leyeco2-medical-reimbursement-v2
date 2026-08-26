@@ -44,11 +44,22 @@ def reset_claims_data():
         for rx in Prescription.query.filter(Prescription.document_filepath.isnot(None)).all():
             storage.delete(rx.document_filepath)
 
+        # Order matters: a child must be deleted before anything it holds a
+        # foreign key into, transitively. Claim itself is both a child (of
+        # PayrollBatch via payroll_batch_id, and of CashAdvance via the
+        # legacy cash_advance_id) AND a parent (of ClaimCorrection,
+        # ClaimHospitalCharge, ClaimDocument, ClaimCashAdvanceCharge,
+        # BenefitAdjustment, ClaimPrescriptionCharge) -- so it has to be
+        # deleted after all of the latter but before the former. Getting
+        # this wrong is invisible on local SQLite (FK constraints aren't
+        # enforced there by default) and only surfaces as a foreign-key
+        # violation against production Postgres.
         counts = {}
         for model in [
-            ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
-            ClaimCashAdvanceCharge, PrescriptionCorrection, PrescriptionItem, Prescription,
-            BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance, Claim,
+            ClaimCorrection, ClaimHospitalCharge, ClaimDocument, ClaimCashAdvanceCharge,
+            BenefitAdjustment, ClaimPrescriptionCharge, Claim,
+            PrescriptionCorrection, PrescriptionItem, Prescription,
+            AdjustmentBatch, PayrollBatch, CashAdvance,
         ]:
             counts[model.__name__] = model.query.delete()
 

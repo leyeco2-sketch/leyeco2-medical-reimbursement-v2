@@ -408,7 +408,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     }
 
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value):
-        all_employees = Employee.query.filter(Employee.retired_at.is_(None)) \
+        all_employees = Employee.active_query() \
             .order_by(Employee.surname, Employee.first_name).all()
         context["all_employees"] = all_employees
         # For the New Claim form's live Gross Benefit preview only -- the
@@ -565,7 +565,7 @@ def new():
 
     form = ClaimForm()
     form.employee_id.choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                                 Employee.query.filter(Employee.retired_at.is_(None))
+                                 Employee.active_query()
                                  .order_by(Employee.surname, Employee.first_name).all()]
     if not form.employee_id.choices:
         flash("Enroll at least one employee before creating a claim.", "warning")
@@ -1179,7 +1179,7 @@ def new_optical_dental():
     de-minimis pool computation exactly as it always has."""
     form = OpticalDentalForm()
     employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                         Employee.query.filter(Employee.retired_at.is_(None))
+                         Employee.active_query()
                          .order_by(Employee.surname, Employee.first_name).all()]
     form.employee_id.choices = employee_choices
     if not employee_choices:
@@ -1565,17 +1565,7 @@ def new_recurring_benefit_batch():
     # The whole batch reads as one entry everywhere it's shown (Claims, Audit
     # Queue, Payroll -- see _group_claims_for_display), so it gets ONE shared
     # control number rather than one per employee.
-    # TEMPORARY: timing instrumentation to pin down a production-only
-    # timeout on large batches that's survived several fixes -- see
-    # https://github.com/mjhunaradel-blip/LEYECO_II_Medical_Reimbursement_Benefit
-    # commit history. Remove once resolved.
-    import time
-    _t0 = time.monotonic()
-    def _mark(label):
-        print(f"[batch-timing] {label}: {time.monotonic() - _t0:.2f}s", flush=True)
-
     batch_form_number = assign_batch_form_number(bt, prepared_at)
-    _mark("form_number_assigned")
 
     # One round trip for every employee in the batch instead of one per
     # employee -- with Vercel's per-request network latency to Neon, a
@@ -1583,10 +1573,14 @@ def new_recurring_benefit_batch():
     # re-fetch) was slow enough to hit the 60s function limit even though
     # nothing was actually stuck (see git history: this route timing out
     # for large batches while a 1-employee batch posted fine immediately).
+    # Also excludes retired employees, same as every other employee picker --
+    # this route used to trust selected_employee_ids (raw POST data, not
+    # validated against a server-side choice list like a SelectField would
+    # be) with no such check, so a stale page or a race with someone
+    # retiring an employee mid-submission could create a claim for them.
     employees_by_id = {
-        e.id: e for e in Employee.query.filter(Employee.id.in_(selected_ids)).all()
+        e.id: e for e in Employee.active_query().filter(Employee.id.in_(selected_ids)).all()
     }
-    _mark(f"employees_fetched (n={len(employees_by_id)})")
 
     new_claims = []
     affected_employees = {}
@@ -1617,13 +1611,11 @@ def new_recurring_benefit_batch():
         db.session.add(claim)
         new_claims.append(claim)
         affected_employees[employee.id] = employee
-    _mark(f"claim_objects_built (n={len(new_claims)})")
 
     # One flush for the whole batch (not one per claim) so every claim.id
     # below is assigned in a single round trip.
     db.session.flush()
     created_ids = [claim.id for claim in new_claims]
-    _mark("flushed")
 
     # One query for every affected employee's claims instead of one per
     # employee (recalc_employee_year's default path lazy-loads
@@ -1638,17 +1630,14 @@ def new_recurring_benefit_batch():
     claims_by_employee = {}
     for c in all_claims:
         claims_by_employee.setdefault(c.employee_id, []).append(c)
-    _mark(f"claims_prefetched (n={len(all_claims)})")
 
     for employee in affected_employees.values():
         recalc_employee_year(
             employee, claim_year, config,
             preloaded_claims=claims_by_employee.get(employee.id, []),
         )
-    _mark("recalc_done_all")
 
     db.session.commit()
-    _mark("committed")
 
     if skipped:
         flash(f"Skipped (no valid amount entered): {', '.join(skipped)}.", "warning")
@@ -2537,12 +2526,31 @@ def bulk_cancel_claims():
         claim.tax_snapshot = None
         affected.add((claim.employee_id, claim.effective_ceiling_year))
 
+    # Same batched pattern as the Medical Allowance/HMO Premium route (see
+    # git history: an identical per-employee recalc loop there was the
+    # confirmed cause of a real production timeout once a batch reached
+    # 100+ employees) -- this route is reachable from the same "select all,
+    # delete" register, so it's exposed to the same scale.
+    affected_employee_ids = {employee_id for employee_id, _year in affected}
+    employees_by_id = {e.id: e for e in Employee.query.filter(Employee.id.in_(affected_employee_ids)).all()}
+    all_claims = (
+        Claim.query
+        .filter(Claim.employee_id.in_(affected_employee_ids), Claim.status != ClaimStatus.CANCELLED.value)
+        .all()
+    )
+    claims_by_employee = {}
+    for c in all_claims:
+        claims_by_employee.setdefault(c.employee_id, []).append(c)
+
     missing_years = set()
     for employee_id, year in affected:
-        employee = db.session.get(Employee, employee_id)
+        employee = employees_by_id.get(employee_id)
         config = _get_config(year)
         if config:
-            recalc_employee_year(employee, year, config)
+            recalc_employee_year(
+                employee, year, config,
+                preloaded_claims=claims_by_employee.get(employee_id, []),
+            )
         else:
             missing_years.add(year)
 

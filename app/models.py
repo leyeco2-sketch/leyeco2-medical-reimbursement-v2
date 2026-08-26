@@ -195,6 +195,15 @@ class Employee(db.Model):
     def is_retired(self):
         return self.retired_at is not None
 
+    @classmethod
+    def active_query(cls):
+        """Every employee-picker query (new claim, batch entry, duplicate
+        detection, ...) needs to exclude retired employees the same way --
+        route through this instead of repeating `Employee.retired_at.is_(None)`
+        by hand, which is easy to forget on a new call site (it was missed
+        once already on the recurring-benefit batch route)."""
+        return cls.query.filter(cls.retired_at.is_(None))
+
     def __repr__(self):
         return f"<Employee {self.full_name}>"
 

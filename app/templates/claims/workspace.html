@@ -123,9 +123,11 @@
           </div>
 
           <div id="singleClaimFields">
-            <div class="mb-2">
-              {{ new_claim_form.employee_id.label(class="form-label") }}
-              {{ new_claim_form.employee_id(class="form-select") }}
+            <div class="mb-2 position-relative">
+              {{ new_claim_form.employee_id.label(class="form-label", for_="employeeSearchInput") }}
+              <input type="text" class="form-control" id="employeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
+              {{ new_claim_form.employee_id(class="form-select d-none") }}
+              <div id="employeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
             </div>
             <div class="mb-2">
               {{ new_claim_form.claim_year.label(class="form-label") }}
@@ -529,9 +531,11 @@
               <p class="text-muted small">Filed together as one entry, matching the printable form. Fill in either side, or both -- if you fill in a side, it needs to be complete; a completely blank side is skipped and no claim is created for it. If both are filled in, they share one control number and display/print together.</p>
 
               <div class="row g-2 mb-2">
-                <div class="col-md-4">
-                  {{ optical_dental_form.employee_id.label(class="form-label") }}
-                  {{ optical_dental_form.employee_id(class="form-select", id="opticalDentalEmployeeSelect") }}
+                <div class="col-md-4 position-relative">
+                  {{ optical_dental_form.employee_id.label(class="form-label", for_="opticalDentalEmployeeSearchInput") }}
+                  <input type="text" class="form-control" id="opticalDentalEmployeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
+                  {{ optical_dental_form.employee_id(class="form-select d-none", id="opticalDentalEmployeeSelect") }}
+                  <div id="opticalDentalEmployeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
                   {% for e in optical_dental_form.employee_id.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                 </div>
                 <div class="col-md-4">
@@ -1144,6 +1148,70 @@
 (function () {
   var benefitSelect = document.getElementById('benefit_type');
   if (!benefitSelect) return;
+
+  // ============================================================
+  // Employee name search-as-you-type, for the single-employee pickers
+  // below (New Claim, Optical & Dental). The underlying <select> (kept in
+  // the DOM but hidden) is still what's actually submitted and still what
+  // every other piece of this page's JS reads/listens to (tax rate
+  // lookups, available-balance previews, etc.) -- picking a suggestion
+  // just sets its value and fires a real 'change' event, so none of that
+  // logic needed to change.
+  // ============================================================
+  function attachEmployeeSearch(inputId, suggestionsId, selectId) {
+    var input = document.getElementById(inputId);
+    var suggestions = document.getElementById(suggestionsId);
+    var select = document.getElementById(selectId);
+    if (!input || !suggestions || !select) return;
+
+    var options = Array.prototype.slice.call(select.options)
+      .filter(function (o) { return o.value; })
+      .map(function (o) { return { id: o.value, label: o.textContent }; });
+
+    var selected = options.filter(function (o) { return o.id === select.value; })[0];
+    if (selected) input.value = selected.label;
+
+    function hide() { suggestions.style.display = 'none'; suggestions.innerHTML = ''; }
+
+    function showMatches(query) {
+      var matches = options.filter(function (o) { return o.label.toLowerCase().indexOf(query) !== -1; });
+      if (!matches.length) { hide(); return; }
+      suggestions.innerHTML = '';
+      matches.slice(0, 25).forEach(function (o) {
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'list-group-item list-group-item-action';
+        item.textContent = o.label;
+        // mousedown (not click) fires before the input's blur handler hides
+        // the list, so the click actually lands on the button.
+        item.addEventListener('mousedown', function (e) {
+          e.preventDefault();
+          select.value = o.id;
+          input.value = o.label;
+          hide();
+          select.dispatchEvent(new Event('change'));
+        });
+        suggestions.appendChild(item);
+      });
+      suggestions.style.display = '';
+    }
+
+    input.addEventListener('input', function () {
+      select.value = '';
+      var query = input.value.trim().toLowerCase();
+      if (!query) { hide(); return; }
+      showMatches(query);
+    });
+    input.addEventListener('focus', function () {
+      if (input.value.trim()) showMatches(input.value.trim().toLowerCase());
+    });
+    input.addEventListener('blur', function () {
+      setTimeout(hide, 150);
+    });
+  }
+
+  attachEmployeeSearch('employeeSearchInput', 'employeeSearchSuggestions', 'employee_id');
+  attachEmployeeSearch('opticalDentalEmployeeSearchInput', 'opticalDentalEmployeeSearchSuggestions', 'opticalDentalEmployeeSelect');
 
   var genericFields = document.getElementById('genericFields');
   var singleClaimFields = document.getElementById('singleClaimFields');

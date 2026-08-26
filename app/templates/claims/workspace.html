@@ -560,7 +560,10 @@
                   <table class="table table-sm mb-2">
                     <tr><th>Total (Claimed)</th><td class="text-end" id="opticalBreakdownTotal">0.00</td></tr>
                     <tr><th>Available Benefit</th><td class="text-end" id="opticalBreakdownAvailable">—</td></tr>
-                    <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold" id="opticalBreakdownReimbursable">0.00</td></tr>
+                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="opticalBreakdownNontaxable">0.00</td></tr>
+                    <tr><th>Taxable Portion</th><td class="text-end" id="opticalBreakdownTaxable">0.00</td></tr>
+                    <tr><th>Tax</th><td class="text-end" id="opticalBreakdownTax">0.00</td></tr>
+                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="opticalBreakdownReimbursable">0.00</td></tr>
                   </table>
                   <div class="mb-2">
                     {{ optical_dental_form.optical_provider_name.label(class="form-label") }}
@@ -596,7 +599,10 @@
                   <table class="table table-sm mb-2">
                     <tr><th>Total (Claimed)</th><td class="text-end" id="dentalBreakdownTotal">0.00</td></tr>
                     <tr><th>Available Benefit</th><td class="text-end" id="dentalBreakdownAvailable">—</td></tr>
-                    <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold" id="dentalBreakdownReimbursable">0.00</td></tr>
+                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="dentalBreakdownNontaxable">0.00</td></tr>
+                    <tr><th>Taxable Portion</th><td class="text-end" id="dentalBreakdownTaxable">0.00</td></tr>
+                    <tr><th>Tax</th><td class="text-end" id="dentalBreakdownTax">0.00</td></tr>
+                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="dentalBreakdownReimbursable">0.00</td></tr>
                   </table>
                   <div class="mb-2">
                     {{ optical_dental_form.dental_provider_name.label(class="form-label") }}
@@ -1358,29 +1364,49 @@
 
   var opticalDentalEmployeeSelect = document.getElementById('opticalDentalEmployeeSelect');
 
-  // Total (claimed) vs Available Benefit vs Reimbursable (= min of the two,
-  // clamped to zero once available benefit is exhausted) -- live preview
-  // for Optical/Dental; the server enforces this authoritatively at
-  // submission (rejecting a side outright once its available benefit hits
-  // zero) in claims/routes.py's new_optical_dental().
-  function updateBreakdown(prefix, available) {
+  // Total (claimed) vs Available Benefit vs the full income tax computation
+  // (Non-Taxable/Taxable/Tax) vs Reimbursable (net of tax) -- live preview
+  // for Optical/Dental, mirroring app/tax.py's OPTICAL/DENTAL branch
+  // exactly: ceiling-cap the claim first (= min of total vs available,
+  // clamped to zero once available benefit is exhausted), then split that
+  // capped gross between the remaining de-minimis pool (non-taxable) and
+  // whatever's left (taxable, marked up at the employee's rate). The server
+  // enforces all of this authoritatively at submission (rejecting a side
+  // outright once its available benefit hits zero) in claims/routes.py's
+  // new_optical_dental() -- this preview is informational only.
+  function updateBreakdown(prefix, available, remainingPool, rate) {
     var amountInput = document.getElementById(prefix + 'AmountInput');
     var totalEl = document.getElementById(prefix + 'BreakdownTotal');
     var availEl = document.getElementById(prefix + 'BreakdownAvailable');
+    var nontaxableEl = document.getElementById(prefix + 'BreakdownNontaxable');
+    var taxableEl = document.getElementById(prefix + 'BreakdownTaxable');
+    var taxEl = document.getElementById(prefix + 'BreakdownTax');
     var reimbEl = document.getElementById(prefix + 'BreakdownReimbursable');
     if (!amountInput) return;
     var total = parseFloat((amountInput.value || '').replace(/,/g, '')) || 0;
     if (totalEl) totalEl.textContent = formatMoney(total);
     if (availEl) availEl.textContent = (available === null || available === undefined) ? 'Not configured' : formatMoney(available);
-    var reimbursable = (available !== null && available !== undefined && available > 0) ? Math.min(total, available) : 0;
-    if (reimbEl) reimbEl.textContent = formatMoney(reimbursable);
+    var cappedGross = (available !== null && available !== undefined && available > 0) ? Math.min(total, available) : 0;
+    var pool = Math.max(remainingPool || 0, 0);
+    var nontaxable = Math.min(cappedGross, pool);
+    var taxable = cappedGross - nontaxable;
+    var tax = round2(taxable * (rate || 0));
+    var netReimbursable = round2(cappedGross - tax);
+    if (nontaxableEl) nontaxableEl.textContent = formatMoney(nontaxable);
+    if (taxableEl) taxableEl.textContent = formatMoney(taxable);
+    if (taxEl) taxEl.textContent = formatMoney(tax);
+    if (reimbEl) reimbEl.textContent = formatMoney(netReimbursable);
   }
 
   function refreshOpticalDentalBreakdown() {
     var balances = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
       ? employeeAvailableBalances[opticalDentalEmployeeSelect.value] : null;
-    updateBreakdown('optical', balances ? balances.optical : null);
-    updateBreakdown('dental', balances ? balances.dental : null);
+    var rate = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
+      ? parseFloat(employeeTaxRates[opticalDentalEmployeeSelect.value]) : NaN;
+    if (isNaN(rate)) rate = 0;
+    var pool = balances ? balances.deminimis_pool_remaining : 0;
+    updateBreakdown('optical', balances ? balances.optical : null, pool, rate);
+    updateBreakdown('dental', balances ? balances.dental : null, pool, rate);
   }
 
   function refreshAllAvailableBalances() {

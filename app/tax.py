@@ -44,9 +44,17 @@ Model (confirmed with the user):
 - "Chargeable to a prior year" is not a benefit category of its own -- it's what
   happens when Claim.claim_year (the benefit year) is earlier than the calendar
   year the claim was actually filed in (Claim.reporting_year, from prepared_at).
-  Such a claim is still reported under the year it was filed, but its
-  ceiling/pool math runs against claim_year instead -- see
-  Claim.effective_ceiling_year and recalc_employee_year below.
+  Such a claim is still reported under the year it was filed (see
+  Claim.reporting_year), and its CEILING math runs against claim_year (see
+  Claim.effective_ceiling_year) -- but its DE-MINIMIS POOL draw runs against
+  reporting_year instead, sharing one pool, in ordinary priority order, with
+  every other claim actually filed that same calendar year regardless of which
+  claim_year each is charged to. The pool never carries a balance forward from
+  one year to the next -- what wasn't drawn on by claims filed in year N is
+  simply gone once year N+1 starts; tax treatment always follows WHEN a claim
+  is made, never which year it's charged to. See recalc_employee_year and
+  _run_pool_pass_by_reporting_year below for how the two passes are kept on
+  separate groupings.
 
 The engine recomputes the *entire* year for an employee every time it runs
 (rather than incrementally) -- but as of the freeze policy below, it only
@@ -106,50 +114,32 @@ def _chronological_key(claim):
     return (prepared_at, getattr(claim, "id", 0) or 0)
 
 
-def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
-    """Pure computation, no DB access.
+def _compute_ceiling_pass(claims, config, tax_rate, locked_ids):
+    """PASS 1 of compute_tax_for_employee_year, extracted so recalc_employee_year
+    can run it against a different claim grouping (by claim_year) than pass 2
+    (by reporting_year -- see the de-minimis-pool-follows-the-filing-year rule
+    in the module docstring). Ceiling capping, strict posting order
+    (prepared_at, then id): whatever a claim's category ceiling has room for
+    at the moment it's posted is locked in right there -- a claim filed
+    later, of any benefit type, can never reach back and shrink an earlier
+    claim's already-capped amount.
 
-    claims: iterable of objects with .id, .benefit_type, .amount_claimed, .prepared_at
-    config: object with optical_ceiling, dental_ceiling,
-            shared_medical_hospital_hmo_ceiling, deminimis_pool_ceiling
-    tax_rate: fraction, e.g. Decimal('0.20') for 20%
-    locked_ids: optional set of claim ids whose figures are already final (audited
-        or paid) and must be treated as fixed. Their existing tax_snapshot is
-        replayed to advance the running ceiling/pool totals -- so later claims
-        still see the correct remaining capacity -- but no new result is
-        produced for them, so the caller must not overwrite their stored
-        snapshot.
-
-    Runs in two passes, deliberately in different orders (see module docstring):
-
-    1. Ceiling capping, in POSTING order (prepared_at, then id). Whatever a
-       claim's category ceiling has room for at the moment it's posted is
-       locked in right there -- a claim filed later, of any benefit type,
-       can never reach back and shrink an earlier claim's already-capped
-       amount. This produces each claim's `ceiling_consumed` (its raw
-       ceiling-capped gross, in gross/tax-inclusive units).
-
-    2. De-minimis pool + tax, in benefit-TYPE-priority order (Medical
-       Allowance -> Optical & Dental -> Medical & Hospitalization -> HMO
-       Premium), using each claim's `ceiling_consumed` from pass 1 as its
-       starting point. This is the original priority waterfall, unchanged.
-
-    Returns a dict keyed by claim.id -> result dict (only for non-locked claims),
-    plus a '_summary' key.
+    Returns (ceiling_info, ceiling_used):
+    - ceiling_info: {claim.id: {"ceiling_consumed":, "ceiling_available_before":,
+      "ceiling_available_after":}} (as Decimals) for EVERY claim passed in,
+      locked or not -- a locked claim's entry replays its existing frozen
+      ceiling_consumed rather than recomputing it, exactly like before.
+    - ceiling_used: {"optical":, "dental":, "shared":} running totals this
+      whole group consumed, for the summary.
     """
-    locked_ids = locked_ids or set()
     rate = _d(tax_rate)
-
-    # ---------- Pass 1: ceiling capping, strict posting order ----------
     chronological = sorted(claims, key=_chronological_key)
     ceiling_used = {
         BenefitType.OPTICAL.value: Decimal("0"),
         BenefitType.DENTAL.value: Decimal("0"),
         "shared": Decimal("0"),
     }
-    ceiling_capped = {}
-    ceiling_before = {}
-    ceiling_after = {}
+    ceiling_info = {}
 
     for claim in chronological:
         bt = claim.benefit_type
@@ -189,9 +179,11 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
                 # shrink this ceiling consumption.
                 capped = gross if remaining_cat is None else min(gross, remaining_cat)
 
-        ceiling_capped[claim.id] = capped
-        ceiling_before[claim.id] = remaining_cat
-        ceiling_after[claim.id] = (remaining_cat - capped) if remaining_cat is not None else None
+        ceiling_info[claim.id] = {
+            "ceiling_consumed": capped,
+            "ceiling_available_before": remaining_cat,
+            "ceiling_available_after": (remaining_cat - capped) if remaining_cat is not None else None,
+        }
 
         if bt == BenefitType.OPTICAL.value:
             ceiling_used[BenefitType.OPTICAL.value] += capped
@@ -200,14 +192,32 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
         elif bt in SHARED_GROUP:
             ceiling_used["shared"] += capped
 
-    # ---------- Pass 2: de-minimis pool + tax, benefit-type priority order ----------
+    return ceiling_info, ceiling_used
+
+
+def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_ids):
+    """PASS 2 of compute_tax_for_employee_year, extracted for the same reason
+    as _compute_ceiling_pass. De-minimis pool + tax, in benefit-TYPE-priority
+    order (Medical Allowance -> Optical & Dental -> Medical & Hospitalization
+    -> HMO Premium), using each claim's ceiling_consumed from ceiling_info
+    (produced by _compute_ceiling_pass, possibly against a DIFFERENT claim
+    grouping/config than this pass's own de-minimis pool -- see
+    recalc_employee_year) as its starting point.
+
+    Returns (results, pool_summary): results is a dict keyed by claim.id ->
+    result dict, for non-locked claims only (locked ones aren't recomputed,
+    matching the caller's existing contract). pool_summary carries just the
+    pool-related summary keys; the caller merges in ceiling_used/ceiling
+    figures from _compute_ceiling_pass separately.
+    """
+    rate = _d(tax_rate)
     ordered = sorted(claims, key=_priority_key)
     remaining_pool = _d(config.deminimis_pool_ceiling)
 
     results = {}
     for claim in ordered:
         bt = claim.benefit_type
-        capped_gross = ceiling_capped[claim.id]
+        capped_gross = ceiling_info[claim.id]["ceiling_consumed"]
 
         if claim.id in locked_ids:
             # Frozen: don't recompute -- just replay its already-final pool
@@ -258,6 +268,8 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
                 reportable_claim = capped_gross
                 excess_over_ceiling = gross - reportable_claim
 
+            before = ceiling_info[claim.id]["ceiling_available_before"]
+            after = ceiling_info[claim.id]["ceiling_available_after"]
             results[claim.id] = {
                 "gross_claimed": float(gross),
                 "allowable_claim": float(reportable_claim),
@@ -278,13 +290,13 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
                 # approving this one claim without cross-checking the
                 # Employee Ledger. None for a benefit type with no ceiling
                 # of its own (Medical Allowance).
-                "ceiling_available_before": float(ceiling_before[claim.id]) if ceiling_before[claim.id] is not None else None,
-                "ceiling_available_after": float(ceiling_after[claim.id]) if ceiling_after[claim.id] is not None else None,
+                "ceiling_available_before": float(before) if before is not None else None,
+                "ceiling_available_after": float(after) if after is not None else None,
             }
 
         remaining_pool -= nontaxable
 
-    results["_summary"] = {
+    pool_summary = {
         "deminimis_pool_ceiling": float(_d(config.deminimis_pool_ceiling)),
         # Replaying a locked claim's own frozen pool draw (above) can push
         # the running total negative -- e.g. it was computed before a
@@ -295,6 +307,110 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
         # only clamps the summary figure shown to users -- it never lets a
         # negative pool silently grant more non-taxable room to anyone.
         "deminimis_pool_remaining": float(max(remaining_pool, Decimal("0"))),
+    }
+    return results, pool_summary
+
+
+def _run_pool_pass_by_reporting_year(active_claims, target_claims, ceiling_info, effective_year, config, tax_rate, target_locked_ids):
+    """Shared orchestration for recalc_employee_year (writes real snapshots)
+    and detect_adjustment_gaps (pure simulation): per the module docstring,
+    the de-minimis pool for a claim charged to claim_year effective_year is
+    actually drawn from the pool of the year the claim was FILED in
+    (reporting_year) -- not effective_year's own pool -- shared with every
+    other claim (any claim_year) filed that same calendar year, in ordinary
+    priority order.
+
+    active_claims: this employee's full non-cancelled claim list (any year),
+        used to find pool-sharing siblings outside target_claims.
+    target_claims: the claim_year == effective_year group (already ceiling-
+        capped -- ceiling_info has an entry for every one of them).
+    target_locked_ids: ids within target_claims that must NOT be freshly
+        recomputed (already frozen, or hard-locked) -- only the remaining,
+        unlocked members of target_claims actually get a fresh result.
+
+    Returns a dict keyed by claim.id -> result dict. In practice this is
+    always exactly the unlocked subset of target_claims: any OTHER claim
+    pulled in because it shares a reporting year (a different claim_year)
+    always already has its own tax_snapshot -- a claim is computed the
+    moment it's first created -- so it's always locked/replayed here, never
+    given a fresh entry.
+    """
+    from app.models import BenefitConfig
+
+    newly_unlocked = [c for c in target_claims if c.id not in target_locked_ids]
+    if not newly_unlocked:
+        return {}
+
+    results = {}
+    for reporting_year in {c.reporting_year for c in newly_unlocked}:
+        pool_group = [c for c in active_claims if c.reporting_year == reporting_year]
+        if reporting_year == effective_year:
+            pool_config = config
+        else:
+            # A prior-year charge filed in a year Admin never configured at
+            # all is an edge case that shouldn't come up in practice (it'd
+            # mean ceilings/pool were never set up for the year claims are
+            # actively being filed in) -- fall back to effective_year's own
+            # config rather than crashing the whole recompute over it.
+            pool_config = BenefitConfig.query.filter_by(effective_year=reporting_year).first() or config
+
+        this_years_unlocked_ids = {c.id for c in newly_unlocked if c.reporting_year == reporting_year}
+        pool_locked_ids = {c.id for c in pool_group if c.id not in this_years_unlocked_ids}
+
+        pool_ceiling_info = {}
+        for c in pool_group:
+            if c.id in ceiling_info:
+                pool_ceiling_info[c.id] = ceiling_info[c.id]
+            else:
+                # Not part of this claim_year's ceiling group -- a claim from
+                # a different claim_year sharing this reporting_year. Always
+                # locked (see docstring above), so only its ceiling_consumed
+                # is ever read; pulled from its own frozen snapshot instead
+                # of being recomputed here.
+                snap = c.tax_snapshot or {}
+                pool_ceiling_info[c.id] = {
+                    "ceiling_consumed": _d(snap.get("ceiling_consumed", snap.get("allowable_claim", 0))),
+                    "ceiling_available_before": None,
+                    "ceiling_available_after": None,
+                }
+
+        group_results, _pool_summary = _compute_pool_and_tax_pass(
+            pool_group, pool_ceiling_info, pool_config, tax_rate, pool_locked_ids
+        )
+        results.update(group_results)
+
+    return results
+
+
+def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
+    """Pure computation, no DB access.
+
+    claims: iterable of objects with .id, .benefit_type, .amount_claimed, .prepared_at
+    config: object with optical_ceiling, dental_ceiling,
+            shared_medical_hospital_hmo_ceiling, deminimis_pool_ceiling
+    tax_rate: fraction, e.g. Decimal('0.20') for 20%
+    locked_ids: optional set of claim ids whose figures are already final (audited
+        or paid) and must be treated as fixed. Their existing tax_snapshot is
+        replayed to advance the running ceiling/pool totals -- so later claims
+        still see the correct remaining capacity -- but no new result is
+        produced for them, so the caller must not overwrite their stored
+        snapshot.
+
+    Runs both passes (see module docstring and _compute_ceiling_pass /
+    _compute_pool_and_tax_pass) against the SAME claims/config -- correct
+    whenever every claim in the group is charged to and filed in the same
+    year, which recalc_employee_year guarantees before calling this
+    directly (see there for how a prior-year charge, where those two years
+    differ, is handled instead).
+
+    Returns a dict keyed by claim.id -> result dict (only for non-locked claims),
+    plus a '_summary' key.
+    """
+    locked_ids = locked_ids or set()
+    ceiling_info, ceiling_used = _compute_ceiling_pass(claims, config, tax_rate, locked_ids)
+    results, pool_summary = _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_ids)
+    results["_summary"] = {
+        **pool_summary,
         "optical_used": float(ceiling_used[BenefitType.OPTICAL.value]),
         "dental_used": float(ceiling_used[BenefitType.DENTAL.value]),
         "shared_used": float(ceiling_used["shared"]),
@@ -310,39 +426,57 @@ def ledger_summary_for_employee(employee, claim_year, config):
     and remaining balance, plus the overall de-minimis pool position. Does not
     persist anything.
 
-    Two different claim sets are in play here, because a claim whose benefit
-    year (claim_year) is earlier than the year it was actually filed
-    (reporting_year) is *reported* under the year it was filed but its pool
-    usage counts against the earlier benefit year:
+    Three different claim sets are in play here:
     - "reported" claims (reporting_year == claim_year) drive the per-category
       totals table, using each claim's own already-computed tax_snapshot.
     - "effective" claims (effective_ceiling_year == claim_year, which is just
-      claim_year itself) drive the pool / ceiling summary -- this is the set
-      that actually consumes claim_year's pool and category ceilings, which may
-      include claims filed in a *later* year but chargeable back to claim_year,
-      and excludes this year's own claims that are chargeable to an earlier year.
+      claim_year itself) are the set that actually consumes claim_year's
+      category CEILINGS -- may include claims filed in a *later* year but
+      chargeable back to claim_year, and excludes this year's own claims that
+      are chargeable to an earlier year. Drives optical/dental/shared_used.
+    - "reporting" claims (reporting_year == claim_year, same filter as
+      "reported" above, named separately because it's used for a different
+      purpose here) are the set that actually draws on claim_year's shared
+      DE-MINIMIS POOL -- per the module docstring, the pool follows the
+      filing year, not the charged year, so this is a different group from
+      "effective" whenever a prior-year charge is in play. Drives the pool
+      ceiling/remaining figures.
     """
     active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value]
     reported_claims = [c for c in active_claims if c.reporting_year == claim_year]
     effective_claims = [c for c in active_claims if c.effective_ceiling_year == claim_year]
+    reporting_claims = reported_claims  # same filter, see docstring -- kept as a separate name for clarity below
 
-    if effective_claims:
-        # Read-only: never force-recomputes anything, so every claim that
-        # already has a stored snapshot is simply replayed (see the freeze
-        # policy in the module docstring) -- only a brand-new, never-yet-
-        # computed claim would produce a fresh result here.
-        locked_ids = {c.id for c in effective_claims if c.tax_snapshot is not None}
-        results = compute_tax_for_employee_year(effective_claims, config, employee.tax_rate, locked_ids=locked_ids)
-        summary = results["_summary"]
-    else:
-        summary = {
-            "deminimis_pool_ceiling": float(_d(config.deminimis_pool_ceiling)),
-            "deminimis_pool_remaining": float(_d(config.deminimis_pool_ceiling)),
-            "optical_used": 0.0, "dental_used": 0.0, "shared_used": 0.0,
-            "optical_ceiling": float(_d(config.optical_ceiling)),
-            "dental_ceiling": float(_d(config.dental_ceiling)),
-            "shared_ceiling": float(_d(config.shared_medical_hospital_hmo_ceiling)),
+    # Read-only: never force-recomputes anything, so every claim that already
+    # has a stored snapshot is simply replayed (see the freeze policy in the
+    # module docstring) -- only a brand-new, never-yet-computed claim would
+    # produce a fresh (unused, since we only need pool_summary/ceiling_used
+    # here) result.
+    ceiling_locked_ids = {c.id for c in effective_claims if c.tax_snapshot is not None}
+    _ceiling_info, ceiling_used = _compute_ceiling_pass(effective_claims, config, employee.tax_rate, ceiling_locked_ids)
+
+    pool_ceiling_info = {
+        c.id: {
+            "ceiling_consumed": _d((c.tax_snapshot or {}).get("ceiling_consumed", (c.tax_snapshot or {}).get("allowable_claim", 0))),
+            "ceiling_available_before": None,
+            "ceiling_available_after": None,
         }
+        for c in reporting_claims
+    }
+    _pool_results, pool_summary = _compute_pool_and_tax_pass(
+        reporting_claims, pool_ceiling_info, config, employee.tax_rate,
+        locked_ids={c.id for c in reporting_claims},
+    )
+
+    summary = {
+        **pool_summary,
+        "optical_used": float(ceiling_used[BenefitType.OPTICAL.value]),
+        "dental_used": float(ceiling_used[BenefitType.DENTAL.value]),
+        "shared_used": float(ceiling_used["shared"]),
+        "optical_ceiling": float(_d(config.optical_ceiling)),
+        "dental_ceiling": float(_d(config.dental_ceiling)),
+        "shared_ceiling": float(_d(config.shared_medical_hospital_hmo_ceiling)),
+    }
 
     labels = dict(BenefitType.choices())
     by_type = {
@@ -389,15 +523,22 @@ def ledger_summary_for_employee(employee, claim_year, config):
     return {"by_type": by_type, "summary": summary}
 
 
-def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None):
+def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None, override_hard_lock_id=None):
     """DB-facing helper: recompute and write tax_snapshot onto every unlocked
-    Claim whose claim_year (benefit year) matches -- i.e. every claim that
-    actually draws on this year's ceilings/pool, regardless of which calendar
-    year each was actually filed in. Cancelled claims are excluded entirely,
-    freeing up the ceiling/pool space they used to occupy for whatever NEW
-    claim gets posted after them (this is the one place cancelling something
-    still has a real effect -- see the freeze policy below for what it does
-    NOT do). Does not commit -- caller controls the transaction.
+    Claim whose claim_year (benefit year) matches effective_year -- i.e. every
+    claim that actually draws on this year's category CEILINGS. Its DE-MINIMIS
+    POOL draw may instead be shared with claims of a DIFFERENT claim_year that
+    happen to have been filed the same calendar year (see the two-grouping
+    note further down) -- so this can also end up writing a fresh snapshot
+    conceptually "for" another year's pool group, though never for a claim
+    outside this claim_year. Cancelled claims are excluded entirely, freeing
+    up the ceiling/pool space they used to occupy for whatever NEW claim gets
+    posted after them (this is the one place cancelling something still has a
+    real effect -- see the freeze policy below for what it does NOT do). Does
+    not commit -- caller controls the transaction. Always returns None (no
+    caller uses the return value; a single combined summary wouldn't even
+    make sense once the pool spans a different claim grouping than the
+    ceiling -- use ledger_summary_for_employee for a display-ready summary).
 
     Freeze policy: a claim is locked the moment it has ANY stored
     tax_snapshot -- not just once it reaches AUDITED. In practice this means
@@ -419,6 +560,20 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
     one claim currently being directly, deliberately corrected right now, so
     its own just-made correction is reflected before it freezes again.
 
+    override_hard_lock_id: a single claim id that should be recomputed EVEN IF
+    its status is in HARD_LOCKED_STATUSES (payroll_generated/paid/closed) --
+    the one deliberate escape hatch from the hard lock, used ONLY by the
+    Admin-only "Force Tax Recompute" route (claims.force_tax_recompute) when a
+    correction to the tax ENGINE ITSELF (not to any claim's own data) means an
+    already-paid claim's on-file figures no longer reflect current tax rules,
+    and Admin has explicitly chosen, claim by claim, to bring it up to date.
+    Implicitly added to force_claim_ids too. Every other claim in the sweep --
+    including every other HARD_LOCKED one -- stays fully protected. Recomputing
+    a PAID claim's net_reimbursable does not by itself correct what was
+    actually disbursed; if the new figure differs from what was paid, that gap
+    still needs a BenefitAdjustment (see detect_adjustment_gaps) the same as
+    any other frozen-vs-fresh drift.
+
     preloaded_claims: skips the expire-and-lazy-load below in favor of this
     employee's slice of a batch-fetched claims list, for callers processing
     many employees in one request (e.g. the Medical Allowance/HMO Premium
@@ -426,14 +581,32 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
     which on Vercel's per-request network latency to Neon is the difference
     between seconds and minutes for a 100+-employee batch. Caller is
     responsible for making sure it's actually fresh (includes anything just
-    flushed this same request).
+    flushed this same request), and that it holds this employee's FULL
+    non-cancelled claim list (any benefit type, any claim_year) -- not just
+    the claims relevant to whatever this particular batch is submitting --
+    since the reporting-year pool pass below needs to see every pool-sharing
+    sibling, not only the ones this call's claim_year group contains. Both
+    existing preloaded_claims callers already fetch exactly that.
+
+    Two passes run against two DIFFERENT claim groupings (see module
+    docstring): CEILING is scoped to this claim_year (effective_year) group,
+    unchanged from before. The DE-MINIMIS POOL is scoped to whichever
+    calendar year each claim was actually FILED in (reporting_year) -- for
+    an ordinary same-year claim that's identical to effective_year, but a
+    claim filed this year and chargeable to an earlier claim_year draws on
+    THIS year's pool instead, shared in priority order with every other
+    claim actually filed this year (see _run_pool_pass_by_reporting_year).
+    Medical Allowance and HMO Premium can never be prior-year-charged (see
+    BenefitType.allows_prior_year_charge), so for the preloaded_claims batch
+    route reporting_year always equals effective_year and this never
+    triggers an extra DB round trip -- it's a pure in-memory filter of the
+    same preloaded list.
     """
     force_claim_ids = force_claim_ids or set()
+    if override_hard_lock_id is not None:
+        force_claim_ids = force_claim_ids | {override_hard_lock_id}
     if preloaded_claims is not None:
-        claims = [
-            c for c in preloaded_claims
-            if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
-        ]
+        source = preloaded_claims
     else:
         # employee.claims may already be cached from an earlier read this
         # same request (e.g. a ceiling-availability check run before a new
@@ -443,23 +616,26 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
         session = object_session(employee)
         if session is not None:
             session.expire(employee, ["claims"])
-        claims = [
-            c for c in employee.claims
-            if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
-        ]
+        source = employee.claims
+
+    active_claims = [c for c in source if c.status != ClaimStatus.CANCELLED.value]
+    claims = [c for c in active_claims if c.effective_ceiling_year == effective_year]
     if not claims:
         return None
 
     locked_ids = {
         c.id for c in claims
-        if c.status in HARD_LOCKED_STATUSES
+        if (c.status in HARD_LOCKED_STATUSES and c.id != override_hard_lock_id)
         or (c.tax_snapshot is not None and c.id not in force_claim_ids)
     }
-    results = compute_tax_for_employee_year(claims, config, employee.tax_rate, locked_ids=locked_ids)
+    ceiling_info, _ceiling_used = _compute_ceiling_pass(claims, config, employee.tax_rate, locked_ids)
+    pool_results = _run_pool_pass_by_reporting_year(
+        active_claims, claims, ceiling_info, effective_year, config, employee.tax_rate, locked_ids
+    )
     for claim in claims:
-        if claim.id in results:
-            claim.tax_snapshot = results[claim.id]
-    return results["_summary"]
+        if claim.id in pool_results:
+            claim.tax_snapshot = pool_results[claim.id]
+    return None
 
 
 def detect_adjustment_gaps(employee, effective_year, config):
@@ -486,15 +662,25 @@ def detect_adjustment_gaps(employee, effective_year, config):
     supporting disclosure (the withholding-tax side of the same reallocation)
     and must never be added on top of delta_net_reimbursable when booking an
     adjustment_amount.
+
+    The "freely recomputed" simulation follows the same two-grouping split as
+    recalc_employee_year: CEILING is freely recomputed within this claim_year
+    group only; the DE-MINIMIS POOL simulation additionally reaches into any
+    OTHER claim_year's claims that share a reporting_year with one of this
+    group's claims (a prior-year charge) -- but only to replay THEIR already-
+    frozen figures as fixed inputs, never to flag or recompute a gap for them
+    (they get their own turn when detect_all_adjustment_gaps loops their own
+    claim_year).
     """
-    claims = [
-        c for c in employee.claims
-        if c.effective_ceiling_year == effective_year and c.status != ClaimStatus.CANCELLED.value
-    ]
+    active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value]
+    claims = [c for c in active_claims if c.effective_ceiling_year == effective_year]
     if not claims:
         return []
 
-    fresh_results = compute_tax_for_employee_year(claims, config, employee.tax_rate, locked_ids=set())
+    ceiling_info, _ceiling_used = _compute_ceiling_pass(claims, config, employee.tax_rate, locked_ids=set())
+    fresh_results = _run_pool_pass_by_reporting_year(
+        active_claims, claims, ceiling_info, effective_year, config, employee.tax_rate, target_locked_ids=set()
+    )
 
     gaps = []
     for claim in claims:

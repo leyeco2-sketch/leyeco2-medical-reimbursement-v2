@@ -2692,6 +2692,66 @@ def admin_edit(claim_id):
     return render_template("claims/admin_edit.html", form=form, claim=claim)
 
 
+@claims_bp.route("/<int:claim_id>/force-tax-recompute", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def force_tax_recompute(claim_id):
+    """Admin-only escape hatch for when the tax ENGINE ITSELF was corrected
+    (a bug fix or rule change in app/tax.py) after this specific claim's
+    figures were already frozen -- re-runs the computation for THIS claim
+    only, under today's rules, without touching any of its actual claim data
+    (amount, benefit type, claim year, etc.). Ordinary Admin Edit already
+    does this as a side effect of saving any correction, but only for claims
+    not yet HARD_LOCKED_STATUSES; this route is the one deliberate,
+    claim-by-claim way to do the same for an already payroll_generated/paid/
+    closed claim (see recalc_employee_year's override_hard_lock_id)."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to force a tax recompute.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    config = _get_config(claim.effective_ceiling_year)
+    if not config:
+        flash(f"No Settings configured for {claim.effective_ceiling_year}; cannot recompute.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    was_hard_locked = claim.status in HARD_LOCKED_STATUSES
+    before = claim.tax_snapshot
+    before_net = before.get("net_reimbursable") if before else None
+
+    recalc_employee_year(
+        claim.employee, claim.effective_ceiling_year, config,
+        force_claim_ids={claim.id},
+        override_hard_lock_id=claim.id if was_hard_locked else None,
+    )
+
+    after = claim.tax_snapshot
+    after_net = after.get("net_reimbursable") if after else None
+
+    db.session.add(ClaimCorrection(
+        claim_id=claim.id, field_changed="tax_snapshot (net_reimbursable)",
+        old_value=str(before_net), new_value=str(after_net),
+        reason=f"[Force Tax Recompute{' -- was HARD_LOCKED' if was_hard_locked else ''}] {reason}",
+        corrected_by_id=current_user.id,
+    ))
+    db.session.commit()
+
+    if was_hard_locked and before_net is not None and after_net is not None and round(before_net, 2) != round(after_net, 2):
+        flash(
+            f"Tax recomputed. Net reimbursable changed from {before_net:,.2f} to {after_net:,.2f} on an "
+            "already-locked claim -- since this may already have been disbursed at the old figure, "
+            "book the difference as a BenefitAdjustment (Adjustments tab) if it wasn't already.",
+            "warning",
+        )
+    else:
+        flash(f"Tax recomputed for Claim #{claim.id}.", "success")
+    return redirect(url_for("claims.detail", claim_id=claim.id))
+
+
 @claims_bp.route("/payroll/generate", methods=["POST"])
 @login_required
 @roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)

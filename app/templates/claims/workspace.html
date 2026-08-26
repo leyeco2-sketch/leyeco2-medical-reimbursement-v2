@@ -563,11 +563,6 @@
                     <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold" id="opticalBreakdownReimbursable">0.00</td></tr>
                   </table>
                   <div class="mb-2">
-                    {{ optical_dental_form.optical_service_date.label(class="form-label") }}
-                    {{ optical_dental_form.optical_service_date(class="form-control") }}
-                    {% for e in optical_dental_form.optical_service_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
                     {{ optical_dental_form.optical_provider_name.label(class="form-label") }}
                     {{ optical_dental_form.optical_provider_name(class="form-control") }}
                     {% for e in optical_dental_form.optical_provider_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
@@ -603,11 +598,6 @@
                     <tr><th>Available Benefit</th><td class="text-end" id="dentalBreakdownAvailable">—</td></tr>
                     <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold" id="dentalBreakdownReimbursable">0.00</td></tr>
                   </table>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_service_date.label(class="form-label") }}
-                    {{ optical_dental_form.dental_service_date(class="form-control") }}
-                    {% for e in optical_dental_form.dental_service_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
                   <div class="mb-2">
                     {{ optical_dental_form.dental_provider_name.label(class="form-label") }}
                     {{ optical_dental_form.dental_provider_name(class="form-control") }}

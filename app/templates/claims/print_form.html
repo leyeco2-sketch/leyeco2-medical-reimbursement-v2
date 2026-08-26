@@ -51,10 +51,6 @@
       <th class="text-center">DENTAL BENEFIT</th>
     </tr>
     <tr>
-      <td><strong>Date of Purchase:</strong> {{ optical_claim.service_date.strftime('%Y-%m-%d') if optical_claim and optical_claim.service_date else '' }}</td>
-      <td><strong>Date of Service:</strong> {{ dental_claim.service_date.strftime('%Y-%m-%d') if dental_claim and dental_claim.service_date else '' }}</td>
-    </tr>
-    <tr>
       <td><strong>Optical Provider:</strong> {{ optical_claim.provider_name if optical_claim else '' }}</td>
       <td><strong>Dentist / Dental Clinic:</strong> {{ dental_claim.provider_name if dental_claim else '' }}</td>
     </tr>

@@ -101,7 +101,6 @@ class OpticalDentalForm(FlaskForm):
     documents = MultipleFileField("Supporting Documents", validators=[FileAllowed(ALLOWED)])
 
     optical_amount_claimed = DecimalField("Optical Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
-    optical_service_date = DateField("Date of Purchase", validators=[Optional()])
     optical_provider_name = StringField("Optical Provider", validators=[Optional(), Length(max=150)])
     optical_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
     optical_invoice_date = DateField("Invoice Date", validators=[Optional()])
@@ -109,7 +108,6 @@ class OpticalDentalForm(FlaskForm):
     optical_description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
 
     dental_amount_claimed = DecimalField("Dental Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
-    dental_service_date = DateField("Date of Service", validators=[Optional()])
     dental_provider_name = StringField("Dentist / Dental Clinic", validators=[Optional(), Length(max=150)])
     dental_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
     dental_invoice_date = DateField("Invoice Date", validators=[Optional()])

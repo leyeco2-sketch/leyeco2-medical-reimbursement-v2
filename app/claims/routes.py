@@ -1195,13 +1195,13 @@ def new_optical_dental():
 
     optical_desc = form.optical_description_items.data
     optical_has_data = bool(
-        form.optical_amount_claimed.data or form.optical_service_date.data or form.optical_provider_name.data
+        form.optical_amount_claimed.data or form.optical_provider_name.data
         or form.optical_invoice_number.data or form.optical_invoice_date.data or optical_desc
         or form.optical_description_other.data
     )
     dental_desc = form.dental_description_items.data
     dental_has_data = bool(
-        form.dental_amount_claimed.data or form.dental_service_date.data or form.dental_provider_name.data
+        form.dental_amount_claimed.data or form.dental_provider_name.data
         or form.dental_invoice_number.data or form.dental_invoice_date.data or dental_desc
         or form.dental_description_other.data
     )
@@ -1213,13 +1213,13 @@ def new_optical_dental():
 
     if optical_has_data:
         missing = not (
-            form.optical_amount_claimed.data and form.optical_service_date.data
+            form.optical_amount_claimed.data
             and form.optical_provider_name.data and form.optical_invoice_number.data
             and form.optical_invoice_date.data
         )
         if missing or not (optical_desc or form.optical_description_other.data):
             flash(
-                "Optical: since you started filling this in, it needs to be complete -- amount, date, "
+                "Optical: since you started filling this in, it needs to be complete -- amount, "
                 "provider, invoice number, invoice date, and at least one description item -- or leave "
                 "the whole Optical side blank instead.",
                 "danger",
@@ -1229,13 +1229,13 @@ def new_optical_dental():
 
     if dental_has_data:
         missing = not (
-            form.dental_amount_claimed.data and form.dental_service_date.data
+            form.dental_amount_claimed.data
             and form.dental_provider_name.data and form.dental_invoice_number.data
             and form.dental_invoice_date.data
         )
         if missing or not (dental_desc or form.dental_description_other.data):
             flash(
-                "Dental: since you started filling this in, it needs to be complete -- amount, date, "
+                "Dental: since you started filling this in, it needs to be complete -- amount, "
                 "provider, invoice number, invoice date, and at least one description item -- or leave "
                 "the whole Dental side blank instead.",
                 "danger",
@@ -1300,7 +1300,7 @@ def new_optical_dental():
             claim_year=form.claim_year.data, amount_claimed=form.optical_amount_claimed.data,
             prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
             form_number=shared_form_number,
-            rv_number=form.rv_number.data, service_date=form.optical_service_date.data,
+            rv_number=form.rv_number.data,
             provider_name=form.optical_provider_name.data, invoice_number=form.optical_invoice_number.data,
             invoice_date=form.optical_invoice_date.data,
             description_items=",".join(optical_desc) if optical_desc else None,
@@ -1315,7 +1315,7 @@ def new_optical_dental():
             claim_year=form.claim_year.data, amount_claimed=form.dental_amount_claimed.data,
             prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
             form_number=shared_form_number,
-            rv_number=form.rv_number.data, service_date=form.dental_service_date.data,
+            rv_number=form.rv_number.data,
             provider_name=form.dental_provider_name.data, invoice_number=form.dental_invoice_number.data,
             invoice_date=form.dental_invoice_date.data,
             description_items=",".join(dental_desc) if dental_desc else None,

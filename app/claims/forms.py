@@ -158,3 +158,20 @@ class AuditForm(FlaskForm):
     has_other_documents = BooleanField("Others")
     other_documents_description = StringField("Please specify", validators=[Optional(), Length(max=255)])
     correction_reason = TextAreaField("Reason for Correction (required if you change anything above)")
+
+
+class AdminEditForm(AuditForm):
+    """Admin Edit's own form -- everything AuditForm has (used by
+    checker_review/audit_review too, left untouched), plus the Optical &
+    Dental Reimbursement Form fields the Preparer actually filled in at
+    submission (see ClaimForm/OpticalDentalForm) but that checker/audit
+    review never exposed. The goal is for Admin Edit to present the claim
+    exactly as the Preparer originally entered it, not just the abbreviated
+    tax-relevant fields."""
+    rv_number = StringField("RV Number and Date", validators=[Optional(), Length(max=100)])
+    provider_name = StringField("Optical Provider / Dentist / Dental Clinic", validators=[Optional(), Length(max=150)])
+    invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
+    invoice_date = DateField("Invoice Date", validators=[Optional()])
+    optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
+    dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
+    description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])

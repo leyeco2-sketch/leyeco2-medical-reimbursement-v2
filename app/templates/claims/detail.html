@@ -290,15 +290,6 @@
     {% if current_user.role == 'admin' and claim.status in ['payroll_generated', 'paid', 'closed'] %}
       <span class="badge bg-dark fw-bold"><i class="bi bi-lock-fill"></i> Figures Locked</span>
     {% endif %}
-    {% if current_user.role == 'admin' %}
-      <form method="post" action="{{ url_for('claims.force_tax_recompute', claim_id=claim.id) }}" id="forceTaxRecomputeForm-{{ claim.id }}" class="d-inline">
-        <input type="hidden" name="reason" id="forceTaxRecomputeReason-{{ claim.id }}">
-        <button type="button" class="btn btn-outline-warning btn-sm fw-bold"
-                onclick="submitWithReason('forceTaxRecomputeForm-{{ claim.id }}','forceTaxRecomputeReason-{{ claim.id }}','Recompute tax for Claim #{{ claim.id }} under current tax rules? This only re-runs the calculation -- it does not change the claim\'s own data.{% if claim.status in ['payroll_generated', 'paid', 'closed'] %} This claim is HARD LOCKED (already through payroll/paid) -- overriding it may create a gap with what was actually disbursed.{% endif %}')">
-          <i class="bi bi-arrow-repeat"></i> Recompute Tax
-        </button>
-      </form>
-    {% endif %}
     {% if claim.status == 'audited' and current_user.role in ['audit', 'admin'] %}
       <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm" class="d-inline">
         <input type="hidden" name="reason" id="revertClaimReason">

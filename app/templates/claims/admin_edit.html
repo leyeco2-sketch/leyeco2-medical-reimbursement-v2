@@ -32,6 +32,49 @@
         </div>
       </div>
 
+      {% if claim.benefit_type in ['optical', 'dental'] %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-eyeglasses me-1"></i>
+            {{ 'Optical' if claim.benefit_type == 'optical' else 'Dental' }} Reimbursement Form Details
+          </h6>
+          <p class="text-muted small">Exactly what the Preparer entered on the Dental &amp; Optical Reimbursement Form.</p>
+          <div class="mb-2">
+            {{ form.rv_number.label(class="form-label") }}
+            {{ form.rv_number(class="form-control") }}
+          </div>
+          <div class="mb-2">
+            {{ form.provider_name.label(class="form-label") }}
+            {{ form.provider_name(class="form-control") }}
+          </div>
+          <div class="row g-2">
+            <div class="col-md-6">
+              {{ form.invoice_number.label(class="form-label") }}
+              {{ form.invoice_number(class="form-control") }}
+            </div>
+            <div class="col-md-6">
+              {{ form.invoice_date.label(class="form-label") }}
+              {{ form.invoice_date(class="form-control") }}
+              {% for e in form.invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+            </div>
+          </div>
+          <div class="mb-2 mt-2">
+            {% if claim.benefit_type == 'dental' %}
+              {{ form.dental_description_items.label(class="form-label d-block") }}
+              {{ form.dental_description_items() }}
+            {% else %}
+              {{ form.optical_description_items.label(class="form-label d-block") }}
+              {{ form.optical_description_items() }}
+            {% endif %}
+          </div>
+          <div class="mb-2">
+            {{ form.description_other.label(class="form-label") }}
+            {{ form.description_other(class="form-control") }}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
       {% if claim.benefit_type == 'medical' %}
       <div class="card mb-3">
         <div class="card-body">

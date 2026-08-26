@@ -523,7 +523,7 @@ def ledger_summary_for_employee(employee, claim_year, config):
     return {"by_type": by_type, "summary": summary}
 
 
-def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None, override_hard_lock_id=None):
+def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None):
     """DB-facing helper: recompute and write tax_snapshot onto every unlocked
     Claim whose claim_year (benefit year) matches effective_year -- i.e. every
     claim that actually draws on this year's category CEILINGS. Its DE-MINIMIS
@@ -560,20 +560,6 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
     one claim currently being directly, deliberately corrected right now, so
     its own just-made correction is reflected before it freezes again.
 
-    override_hard_lock_id: a single claim id that should be recomputed EVEN IF
-    its status is in HARD_LOCKED_STATUSES (payroll_generated/paid/closed) --
-    the one deliberate escape hatch from the hard lock, used ONLY by the
-    Admin-only "Force Tax Recompute" route (claims.force_tax_recompute) when a
-    correction to the tax ENGINE ITSELF (not to any claim's own data) means an
-    already-paid claim's on-file figures no longer reflect current tax rules,
-    and Admin has explicitly chosen, claim by claim, to bring it up to date.
-    Implicitly added to force_claim_ids too. Every other claim in the sweep --
-    including every other HARD_LOCKED one -- stays fully protected. Recomputing
-    a PAID claim's net_reimbursable does not by itself correct what was
-    actually disbursed; if the new figure differs from what was paid, that gap
-    still needs a BenefitAdjustment (see detect_adjustment_gaps) the same as
-    any other frozen-vs-fresh drift.
-
     preloaded_claims: skips the expire-and-lazy-load below in favor of this
     employee's slice of a batch-fetched claims list, for callers processing
     many employees in one request (e.g. the Medical Allowance/HMO Premium
@@ -603,8 +589,6 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
     same preloaded list.
     """
     force_claim_ids = force_claim_ids or set()
-    if override_hard_lock_id is not None:
-        force_claim_ids = force_claim_ids | {override_hard_lock_id}
     if preloaded_claims is not None:
         source = preloaded_claims
     else:
@@ -625,7 +609,7 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
 
     locked_ids = {
         c.id for c in claims
-        if (c.status in HARD_LOCKED_STATUSES and c.id != override_hard_lock_id)
+        if c.status in HARD_LOCKED_STATUSES
         or (c.tax_snapshot is not None and c.id not in force_claim_ids)
     }
     ceiling_info, _ceiling_used = _compute_ceiling_pass(claims, config, employee.tax_rate, locked_ids)

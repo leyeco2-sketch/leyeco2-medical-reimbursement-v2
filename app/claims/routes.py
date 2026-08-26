@@ -21,7 +21,7 @@ from app.models import (
     BenefitAdjustment, AdjustmentBatch, AdjustmentStatus,
 )
 from app.claims.forms import (
-    ClaimForm, AuditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm, OpticalDentalForm,
+    ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm, OpticalDentalForm,
     CashAdvanceForm,
 )
 from app.utils import roles_required, current_year
@@ -2094,7 +2094,7 @@ def delete_prescription_correction(correction_id):
     return redirect(url_for("claims.update_prescription_dosage", item_id=item.id))
 
 
-def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True):
+def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, include_original_fields=False):
     """Compares form values to the claim's current values, records a
     ClaimCorrection per changed field, and applies the new values. Returns the
     list of changes made.
@@ -2103,7 +2103,13 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True):
     form doesn't render cash_advanced_amount at all -- otherwise
     form.cash_advanced_amount.data would always read as None, wiping out a
     real value on every single audit of a Hospital claim. Admin Edit still
-    renders and corrects that field normally."""
+    renders and corrects that field normally.
+
+    include_original_fields=True (Admin Edit only -- checker_review/
+    audit_review use the plain AuditForm, which doesn't have these fields at
+    all) also corrects the Optical & Dental Reimbursement Form fields the
+    Preparer originally filled in: RV Number, Provider/Dentist, Invoice No.,
+    Invoice Date, Description of Purchase/Service, and Other description."""
     changes = []
 
     def check(field_name, new_value):
@@ -2134,6 +2140,27 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True):
             "cash_advanced_amount",
             form.cash_advanced_amount.data if form.benefit_type.data == BenefitType.HOSPITAL.value else None,
         )
+
+    # Optical/Dental only -- the template only renders (and the Preparer only
+    # ever fills in) these fields for those two types; Hospital reuses
+    # provider_name/service_date for its own "Name of Hospital"/"Date of
+    # Claim" via its own dedicated (unrelated) editing surface, so applying
+    # this block unconditionally would wipe those out on every Hospital save.
+    if include_original_fields and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+        check("rv_number", (form.rv_number.data or "").strip() or None)
+        check("provider_name", (form.provider_name.data or "").strip() or None)
+        check("invoice_number", (form.invoice_number.data or "").strip() or None)
+        check("invoice_date", form.invoice_date.data)
+        # Whichever checklist matches the claim's FINAL benefit type (after
+        # the benefit_type check above, in case it just changed) -- these
+        # two form fields are only ever rendered one at a time in the
+        # template (see admin_edit.html), so the other one is always empty.
+        selected_items = (
+            form.dental_description_items.data if claim.benefit_type == BenefitType.DENTAL.value
+            else form.optical_description_items.data
+        )
+        check("description_items", ",".join(selected_items) if selected_items else None)
+        check("description_other", (form.description_other.data or "").strip() or None)
 
     if changes:
         reason = (form.correction_reason.data or "").strip()
@@ -2638,7 +2665,17 @@ def admin_edit(claim_id):
         flash("This claim has already been through payroll/paid and its figures are locked -- it can no longer be edited.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
-    form = AuditForm(obj=claim)
+    form = AdminEditForm(obj=claim)
+    if request.method == "GET" and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+        # optical_description_items/dental_description_items don't map to a
+        # real Claim column by name (unlike every other field on this form),
+        # so AdminEditForm(obj=claim) above can't auto-populate them --
+        # pre-check whichever list matches this claim's actual benefit type
+        # from the comma-separated description_items column instead.
+        if claim.benefit_type == BenefitType.DENTAL.value:
+            form.dental_description_items.data = claim.description_items_list
+        else:
+            form.optical_description_items.data = claim.description_items_list
 
     if form.validate_on_submit():
         year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
@@ -2647,7 +2684,7 @@ def admin_edit(claim_id):
             return render_template("claims/admin_edit.html", form=form, claim=claim)
 
         old_effective_year = claim.effective_ceiling_year
-        changes = _apply_corrections(claim, form, current_user.id)
+        changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/admin_edit.html", form=form, claim=claim)
@@ -2690,66 +2727,6 @@ def admin_edit(claim_id):
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     return render_template("claims/admin_edit.html", form=form, claim=claim)
-
-
-@claims_bp.route("/<int:claim_id>/force-tax-recompute", methods=["POST"])
-@login_required
-@roles_required(Role.ADMIN.value)
-def force_tax_recompute(claim_id):
-    """Admin-only escape hatch for when the tax ENGINE ITSELF was corrected
-    (a bug fix or rule change in app/tax.py) after this specific claim's
-    figures were already frozen -- re-runs the computation for THIS claim
-    only, under today's rules, without touching any of its actual claim data
-    (amount, benefit type, claim year, etc.). Ordinary Admin Edit already
-    does this as a side effect of saving any correction, but only for claims
-    not yet HARD_LOCKED_STATUSES; this route is the one deliberate,
-    claim-by-claim way to do the same for an already payroll_generated/paid/
-    closed claim (see recalc_employee_year's override_hard_lock_id)."""
-    claim = db.session.get(Claim, claim_id)
-    if not claim:
-        abort(404)
-
-    reason = (request.form.get("reason") or "").strip()
-    if not reason:
-        flash("A reason is required to force a tax recompute.", "danger")
-        return redirect(url_for("claims.detail", claim_id=claim.id))
-
-    config = _get_config(claim.effective_ceiling_year)
-    if not config:
-        flash(f"No Settings configured for {claim.effective_ceiling_year}; cannot recompute.", "danger")
-        return redirect(url_for("claims.detail", claim_id=claim.id))
-
-    was_hard_locked = claim.status in HARD_LOCKED_STATUSES
-    before = claim.tax_snapshot
-    before_net = before.get("net_reimbursable") if before else None
-
-    recalc_employee_year(
-        claim.employee, claim.effective_ceiling_year, config,
-        force_claim_ids={claim.id},
-        override_hard_lock_id=claim.id if was_hard_locked else None,
-    )
-
-    after = claim.tax_snapshot
-    after_net = after.get("net_reimbursable") if after else None
-
-    db.session.add(ClaimCorrection(
-        claim_id=claim.id, field_changed="tax_snapshot (net_reimbursable)",
-        old_value=str(before_net), new_value=str(after_net),
-        reason=f"[Force Tax Recompute{' -- was HARD_LOCKED' if was_hard_locked else ''}] {reason}",
-        corrected_by_id=current_user.id,
-    ))
-    db.session.commit()
-
-    if was_hard_locked and before_net is not None and after_net is not None and round(before_net, 2) != round(after_net, 2):
-        flash(
-            f"Tax recomputed. Net reimbursable changed from {before_net:,.2f} to {after_net:,.2f} on an "
-            "already-locked claim -- since this may already have been disbursed at the old figure, "
-            "book the difference as a BenefitAdjustment (Adjustments tab) if it wasn't already.",
-            "warning",
-        )
-    else:
-        flash(f"Tax recomputed for Claim #{claim.id}.", "success")
-    return redirect(url_for("claims.detail", claim_id=claim.id))
 
 
 @claims_bp.route("/payroll/generate", methods=["POST"])

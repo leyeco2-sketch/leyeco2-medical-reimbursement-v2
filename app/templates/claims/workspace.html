@@ -1396,6 +1396,7 @@
     if (taxableEl) taxableEl.textContent = formatMoney(taxable);
     if (taxEl) taxEl.textContent = formatMoney(tax);
     if (reimbEl) reimbEl.textContent = formatMoney(netReimbursable);
+    return nontaxable;
   }
 
   function refreshOpticalDentalBreakdown() {
@@ -1405,8 +1406,15 @@
       ? parseFloat(employeeTaxRates[opticalDentalEmployeeSelect.value]) : NaN;
     if (isNaN(rate)) rate = 0;
     var pool = balances ? balances.deminimis_pool_remaining : 0;
-    updateBreakdown('optical', balances ? balances.optical : null, pool, rate);
-    updateBreakdown('dental', balances ? balances.dental : null, pool, rate);
+    // Optical and Dental share ONE pool, not one each -- the server (see
+    // app/tax.py's priority-ordered pool pass) processes both claims from
+    // this same combined submission against a single running total, and
+    // since they tie in priority and share one prepared_at, Optical (built
+    // first in new_optical_dental()) is always processed first. Mirror that
+    // here by decrementing the pool between the two calls instead of
+    // handing each the full remaining amount.
+    var opticalNontaxable = updateBreakdown('optical', balances ? balances.optical : null, pool, rate);
+    updateBreakdown('dental', balances ? balances.dental : null, pool - opticalNontaxable, rate);
   }
 
   function refreshAllAvailableBalances() {

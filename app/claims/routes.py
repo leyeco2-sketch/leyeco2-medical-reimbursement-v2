@@ -2111,6 +2111,12 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
     Preparer originally filled in: RV Number, Provider/Dentist, Invoice No.,
     Invoice Date, Description of Purchase/Service, and Other description."""
     changes = []
+    # Captured BEFORE benefit_type is possibly changed below -- the template
+    # only ever rendered (and the browser therefore only ever submitted) the
+    # Optical/Dental-specific fields matching THIS type, so that's what must
+    # decide whether/how to read them, not whatever benefit_type ends up
+    # being after this same submission.
+    original_benefit_type = claim.benefit_type
 
     def check(field_name, new_value):
         old_value = getattr(claim, field_name)
@@ -2146,21 +2152,34 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
     # provider_name/service_date for its own "Name of Hospital"/"Date of
     # Claim" via its own dedicated (unrelated) editing surface, so applying
     # this block unconditionally would wipe those out on every Hospital save.
-    if include_original_fields and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
-        check("rv_number", (form.rv_number.data or "").strip() or None)
-        check("provider_name", (form.provider_name.data or "").strip() or None)
-        check("invoice_number", (form.invoice_number.data or "").strip() or None)
-        check("invoice_date", form.invoice_date.data)
-        # Whichever checklist matches the claim's FINAL benefit type (after
-        # the benefit_type check above, in case it just changed) -- these
-        # two form fields are only ever rendered one at a time in the
-        # template (see admin_edit.html), so the other one is always empty.
-        selected_items = (
-            form.dental_description_items.data if claim.benefit_type == BenefitType.DENTAL.value
-            else form.optical_description_items.data
-        )
-        check("description_items", ",".join(selected_items) if selected_items else None)
-        check("description_other", (form.description_other.data or "").strip() or None)
+    # Gated on original_benefit_type (not claim.benefit_type, which may have
+    # just been changed above): the form only ever rendered/submitted these
+    # fields for whatever type the claim WAS when the page was loaded, so
+    # reading them against a just-changed type would find every field empty
+    # and silently blank out real data. If the type actually changed, this
+    # block is skipped entirely -- Admin can reopen Admin Edit afterward to
+    # fill in the new type's fields, now that the correct ones will render.
+    if include_original_fields and original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+        if claim.benefit_type != original_benefit_type:
+            flash(
+                f"Claim #{claim.id}'s Benefit Type was changed -- RV Number/Provider/Invoice/Description "
+                "fields were left as-is since this submission only had the old type's fields to read from. "
+                "Reopen Admin Edit to fill in the new type's details.",
+                "warning",
+            )
+        else:
+            check("rv_number", (form.rv_number.data or "").strip() or None)
+            check("provider_name", (form.provider_name.data or "").strip() or None)
+            check("invoice_number", (form.invoice_number.data or "").strip() or None)
+            check("invoice_date", form.invoice_date.data)
+            # Whichever checklist matches original_benefit_type -- the only
+            # one the template actually rendered/submitted a value for.
+            selected_items = (
+                form.dental_description_items.data if original_benefit_type == BenefitType.DENTAL.value
+                else form.optical_description_items.data
+            )
+            check("description_items", ",".join(selected_items) if selected_items else None)
+            check("description_other", (form.description_other.data or "").strip() or None)
 
     if changes:
         reason = (form.correction_reason.data or "").strip()

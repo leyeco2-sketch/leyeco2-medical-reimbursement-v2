@@ -710,6 +710,52 @@ def new():
         rx_amount_total = Decimal("0")
         if bt == BenefitType.MEDICAL.value:
             employee_tax_rate = employee.tax_rate
+
+            def _create_prescription_and_items():
+                """Creates the Prescription + its PrescriptionItem rows from
+                rx_new_items -- shared by the pure-registration short-circuit
+                below and the normal claim-filing path further down, so a
+                prescription is built identically either way. Appends a
+                rx_charges entry for each item that DOES have an amount (i.e.
+                is actually being charged as part of a claim right now); a
+                register-only item (amount is None -- no invoice yet) gets
+                only the item itself, no charge."""
+                prescription = Prescription(
+                    employee_id=employee.id,
+                    control_number=assign_prescription_control_number(form.rx_date_issued.data),
+                    doctor_name=form.rx_doctor_name.data.strip(),
+                    date_issued=form.rx_date_issued.data,
+                    created_by_id=current_user.id,
+                )
+                db.session.add(prescription)
+                db.session.flush()  # assign prescription.id for file storage
+
+                if rx_file and getattr(rx_file, "filename", ""):
+                    rx_filename = secure_filename(rx_file.filename)
+                    prescription.document_filename = rx_filename
+                    prescription.document_filepath = storage.save(
+                        rx_file, f"prescriptions/prescription_{prescription.id}", rx_filename
+                    )
+
+                for row in rx_new_items:
+                    item = PrescriptionItem(
+                        prescription_id=prescription.id,
+                        particulars=row["particulars"], dosage_per_day=row["dosage_per_day"],
+                        dosage_unit=row["dosage_unit"], prescribed_period_days=row["prescribed_period_days"],
+                        is_maintenance=row["is_maintenance"], max_quantity=row["max_quantity"],
+                        max_quantity_unit=row["max_quantity_unit"],
+                    )
+                    db.session.add(item)
+                    db.session.flush()  # assign item.id
+                    if row["amount"] is not None:
+                        rx_charges.append({
+                            "item": item, "quantity_claimed": row["quantity_claimed"],
+                            "invoice_number": row["invoice_number"], "invoice_date": row["invoice_date"],
+                            "brand": row["brand"], "amount": row["amount"], "discount": row["discount"],
+                            "gross_benefit": row["gross_benefit"],
+                        })
+                return prescription
+
             rx_is_new = request.form.get("rx_is_new_prescription", "yes") != "no"
             existing_control_number = (request.form.get("rx_existing_control_number") or "").strip()
             existing_prescription = None
@@ -896,22 +942,43 @@ def new():
                         amount = Decimal(amt_raw) if amt_raw else None
                     except Exception:
                         amount = None
-                    if not amount or amount <= 0:
+                    if amt_raw and (not amount or amount <= 0):
                         flash(f"Enter a valid invoice amount for '{particulars}'.", "danger")
                         context = _build_workspace_context("new", claim_form_override=form)
                         return render_template("claims/workspace.html", **context)
+                    # No amount entered at all (as opposed to an invalid one,
+                    # rejected above) -- register this medicine/test now
+                    # without charging a claim against it yet, since there's
+                    # no invoice on hand today. It still goes into the
+                    # employee's prescription registry below, dosage limits
+                    # and all, ready to be charged later once there's an
+                    # invoice (see the "Charge an Existing Prescription" path
+                    # above).
+                    is_register_only = amount is None
 
-                    disc_raw = (disc_raw or "").replace(",", "").strip()
-                    try:
-                        discount = Decimal(disc_raw) if disc_raw else Decimal("0")
-                    except Exception:
-                        discount = Decimal("0")
-                    if discount < 0:
-                        discount = Decimal("0")
-                    if discount > amount:
-                        flash(f"Discount for '{particulars}' ({discount}) cannot exceed its Amount ({amount}).", "danger")
-                        context = _build_workspace_context("new", claim_form_override=form)
-                        return render_template("claims/workspace.html", **context)
+                    discount = None
+                    invoice_number = None
+                    brand_clean = None
+                    inv_date = None
+                    if not is_register_only:
+                        disc_raw = (disc_raw or "").replace(",", "").strip()
+                        try:
+                            discount = Decimal(disc_raw) if disc_raw else Decimal("0")
+                        except Exception:
+                            discount = Decimal("0")
+                        if discount < 0:
+                            discount = Decimal("0")
+                        if discount > amount:
+                            flash(f"Discount for '{particulars}' ({discount}) cannot exceed its Amount ({amount}).", "danger")
+                            context = _build_workspace_context("new", claim_form_override=form)
+                            return render_template("claims/workspace.html", **context)
+                        invoice_number = (inv_no or "").strip() or None
+                        brand_clean = (brand or "").strip() or None
+                        if (inv_date_raw or "").strip():
+                            try:
+                                inv_date = datetime.strptime(inv_date_raw.strip(), "%Y-%m-%d").date()
+                            except ValueError:
+                                inv_date = None
 
                     computed_max, computed_max_unit = (None, None)
                     if has_dosage_info:
@@ -933,7 +1000,7 @@ def new():
                                 return render_template("claims/workspace.html", **context)
 
                     qty_dec = None
-                    if has_dosage_info:
+                    if has_dosage_info and not is_register_only:
                         qty_raw = (qty_raw or "").strip()
                         try:
                             qty_dec = Decimal(qty_raw) if qty_raw else None
@@ -952,35 +1019,48 @@ def new():
                             context = _build_workspace_context("new", claim_form_override=form)
                             return render_template("claims/workspace.html", **context)
 
-                    inv_date = None
-                    if (inv_date_raw or "").strip():
-                        try:
-                            inv_date = datetime.strptime(inv_date_raw.strip(), "%Y-%m-%d").date()
-                        except ValueError:
-                            inv_date = None
-
                     # Discount is genuinely per row now (the "Less Discount" box on the
                     # form is a client-side convenience that auto-fills these cells
                     # proportional to Amount, but the preparer can override any row
                     # directly -- see redistributeDiscount() in workspace.html) --
                     # so gross_benefit is computed straight from what was actually
                     # submitted for this row, no aggregate re-allocation needed.
-                    gross_benefit = compute_gross_benefit(amount, discount, employee_tax_rate)
-                    rx_amount_total += gross_benefit
+                    gross_benefit = None
+                    if not is_register_only:
+                        gross_benefit = compute_gross_benefit(amount, discount, employee_tax_rate)
+                        rx_amount_total += gross_benefit
 
                     rx_new_items.append({
                         "particulars": particulars, "dosage_per_day": dosage_dec, "dosage_unit": unit or None,
                         "prescribed_period_days": period_int, "is_maintenance": is_maintenance_row,
                         "max_quantity": computed_max, "max_quantity_unit": computed_max_unit,
-                        "quantity_claimed": qty_dec, "invoice_number": (inv_no or "").strip() or None,
-                        "invoice_date": inv_date, "brand": (brand or "").strip() or None,
+                        "quantity_claimed": qty_dec, "invoice_number": invoice_number,
+                        "invoice_date": inv_date, "brand": brand_clean,
                         "amount": amount, "discount": discount, "gross_benefit": gross_benefit,
                     })
 
+            # Pure prescription registration: no row (an existing item being
+            # charged, or a new item row) ended up with a valid invoice
+            # amount, so nothing is actually being filed as a claim right
+            # now -- register the prescription/items only, ready for a
+            # future claim to charge against. Short-circuits everything
+            # below (claim_year/BenefitConfig validation, available-benefit
+            # checks, Claim creation) since none of it applies without a
+            # claim. rx_new_items is guaranteed non-empty here: reaching
+            # this point with rx_charges empty means the earlier "at least
+            # one item" guard only passed because has_new_item_rows was
+            # True, and every non-blank particulars row above either
+            # returns early on a validation error or gets appended.
             if rx_amount_total <= 0:
-                flash("Medical claims require at least one prescription item with a valid invoice amount.", "danger")
-                context = _build_workspace_context("new", claim_form_override=form)
-                return render_template("claims/workspace.html", **context)
+                prescription = _create_prescription_and_items()
+                db.session.commit()
+                flash(
+                    f"Prescription {prescription.control_number} registered for {employee.full_name} -- no claim "
+                    "was filed since no item had an invoice amount yet. Charge it later, once there's an "
+                    "invoice, using \"Charge an Existing Prescription\" above.",
+                    "success",
+                )
+                return redirect(url_for("employees.detail", employee_id=employee.id))
 
         year_error = _validate_claim_year(bt, form.claim_year.data)
         if year_error:
@@ -1059,39 +1139,12 @@ def new():
                 return render_template("claims/workspace.html", **context)
 
         if bt == BenefitType.MEDICAL.value and rx_new_items:
-            prescription = Prescription(
-                employee_id=employee.id,
-                control_number=assign_prescription_control_number(form.rx_date_issued.data),
-                doctor_name=form.rx_doctor_name.data.strip(),
-                date_issued=form.rx_date_issued.data,
-                created_by_id=current_user.id,
-            )
-            db.session.add(prescription)
-            db.session.flush()  # assign prescription.id for file storage
-
-            if rx_file and getattr(rx_file, "filename", ""):
-                rx_filename = secure_filename(rx_file.filename)
-                prescription.document_filename = rx_filename
-                prescription.document_filepath = storage.save(
-                    rx_file, f"prescriptions/prescription_{prescription.id}", rx_filename
-                )
-
-            for row in rx_new_items:
-                item = PrescriptionItem(
-                    prescription_id=prescription.id,
-                    particulars=row["particulars"], dosage_per_day=row["dosage_per_day"],
-                    dosage_unit=row["dosage_unit"], prescribed_period_days=row["prescribed_period_days"],
-                    is_maintenance=row["is_maintenance"], max_quantity=row["max_quantity"],
-                    max_quantity_unit=row["max_quantity_unit"],
-                )
-                db.session.add(item)
-                db.session.flush()  # assign item.id
-                rx_charges.append({
-                    "item": item, "quantity_claimed": row["quantity_claimed"],
-                    "invoice_number": row["invoice_number"], "invoice_date": row["invoice_date"],
-                    "brand": row["brand"], "amount": row["amount"], "discount": row["discount"],
-                    "gross_benefit": row["gross_benefit"],
-                })
+            # rx_amount_total > 0 here (the pure-registration branch above
+            # already returned otherwise), so this always ends up creating a
+            # real Claim below -- any register-only rows mixed in with
+            # charged ones still get registered as items (no charge), same
+            # as the pure-registration path.
+            _create_prescription_and_items()
 
         is_optical_or_dental = bt in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
         is_hospital = bt == BenefitType.HOSPITAL.value

@@ -3,12 +3,68 @@ from datetime import datetime
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
 from flask_login import login_required, current_user
 
+from app import storage
 from app.extensions import db
-from app.models import User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory
+from app.models import (
+    User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory,
+    Claim, ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
+    ClaimCashAdvanceCharge, Prescription, PrescriptionItem, PrescriptionCorrection,
+    BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
+)
 from app.admin.forms import BenefitConfigForm, SignatoriesForm
 from app.utils import roles_required, current_year
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+RESET_CLAIMS_CONFIRMATION_PHRASE = "DELETE ALL CLAIMS"
+
+
+@admin_bp.route("/reset-claims-data", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def reset_claims_data():
+    """Permanently wipes every claim and everything built on top of one
+    (corrections, payroll batches, cash advances, adjustment batches,
+    prescriptions) -- e.g. to clear out test data before real go-live.
+    Employees, Users, and Settings (benefit ceilings, signatories) are left
+    untouched. The Audit Trail Report has no storage of its own -- it's
+    generated live from Claims/Corrections/PayrollBatches (see
+    app/audit_trail.py), so clearing those empties it automatically.
+
+    Gated on typing an exact confirmation phrase (checked server-side, not
+    just via a JS confirm()) given how irreversible this is -- there is no
+    in-app undo for this one. Back up first if there's any doubt."""
+    if request.method == "POST":
+        if request.form.get("confirmation") != RESET_CLAIMS_CONFIRMATION_PHRASE:
+            flash(f'You must type "{RESET_CLAIMS_CONFIRMATION_PHRASE}" exactly to confirm.', "danger")
+            return redirect(url_for("admin.reset_claims_data"))
+
+        for doc in ClaimDocument.query.all():
+            storage.delete(doc.filepath)
+        for rx in Prescription.query.filter(Prescription.document_filepath.isnot(None)).all():
+            storage.delete(rx.document_filepath)
+
+        counts = {}
+        for model in [
+            ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
+            ClaimCashAdvanceCharge, PrescriptionCorrection, PrescriptionItem, Prescription,
+            BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance, Claim,
+        ]:
+            counts[model.__name__] = model.query.delete()
+
+        db.session.commit()
+        flash(
+            "All claims and related records deleted: " +
+            ", ".join(f"{name} ({n})" for name, n in counts.items() if n),
+            "success",
+        )
+        return redirect(url_for("employees.index"))
+
+    return render_template(
+        "admin/reset_claims_data.html",
+        confirmation_phrase=RESET_CLAIMS_CONFIRMATION_PHRASE,
+        claim_count=Claim.query.count(),
+    )
 
 
 @admin_bp.route("/sync-schema", methods=["POST"])

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Reset Claims Data{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-7">
+    <div class="card border-danger">
+      <div class="card-body">
+        <h5 class="card-title fw-bold text-danger"><i class="bi bi-exclamation-octagon-fill me-2"></i>Reset Claims Data</h5>
+        <p>This permanently deletes:</p>
+        <ul>
+          <li>All <strong>{{ claim_count }}</strong> claim(s), and every correction ever made to one</li>
+          <li>All payroll batches, cash advances, and adjustment batches</li>
+          <li>All prescriptions and prescription items</li>
+          <li>Any uploaded documents attached to a claim or prescription</li>
+        </ul>
+        <p><strong>Employees, User accounts, and Settings (benefit ceilings, signatories) are not touched.</strong></p>
+        <p>The Audit Trail Report will also come up empty afterward -- it has no storage of its own, it's
+          generated live from the data above.</p>
+        <div class="alert alert-danger">
+          <strong>This cannot be undone from within the app.</strong> If you have any doubt, make sure a
+          recent database backup exists first (your automated nightly backup, or trigger one manually) before
+          proceeding.
+        </div>
+        <form method="post">
+          <div class="mb-3">
+            <label class="form-label fw-bold">Type <code>{{ confirmation_phrase }}</code> to confirm:</label>
+            <input type="text" name="confirmation" class="form-control" autocomplete="off" required>
+          </div>
+          <button type="submit" class="btn btn-danger fw-bold w-100"
+                  onclick="return confirm('Are you absolutely sure? This permanently deletes all claims data and cannot be undone from within the app.');">
+            <i class="bi bi-trash-fill me-1"></i>Permanently Delete All Claims Data
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

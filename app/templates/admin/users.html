@@ -6,13 +6,19 @@
     <i class="bi bi-person-check-fill me-2"></i>Pending Registrations
     {% if pending %}<span class="badge rounded-pill bg-danger">{{ pending|length }}</span>{% endif %}
   </h3>
-  <form method="post" action="{{ url_for('admin.sync_schema') }}" id="syncSchemaForm" class="mb-0">
-    <button type="button" class="btn btn-outline-secondary btn-sm"
-            title="Only click this if told a deploy added a new database column -- otherwise it's a no-op."
-            onclick="document.getElementById('syncSchemaForm').submit();">
-      <i class="bi bi-database-gear"></i> Sync Database Schema
-    </button>
-  </form>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('admin.reset_claims_data') }}" class="btn btn-outline-danger btn-sm"
+       title="Permanently deletes all claims and related data -- for clearing test data before go-live.">
+      <i class="bi bi-trash-fill"></i> Reset Claims Data
+    </a>
+    <form method="post" action="{{ url_for('admin.sync_schema') }}" id="syncSchemaForm" class="mb-0">
+      <button type="button" class="btn btn-outline-secondary btn-sm"
+              title="Only click this if told a deploy added a new database column -- otherwise it's a no-op."
+              onclick="document.getElementById('syncSchemaForm').submit();">
+        <i class="bi bi-database-gear"></i> Sync Database Schema
+      </button>
+    </form>
+  </div>
 </div>
 {% if pending %}
 <table class="table table-bordered bg-white">

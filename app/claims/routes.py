@@ -390,6 +390,12 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     rather than dumping every claim into one flat table -- both so the page
     stays useful once there are hundreds of claims across every type, and so
     a claim is easy to find without a benefit-type-blind text search."""
+    # Optical and Dental are picked as one combined "Optical & Dental" entry
+    # here, same merge _new_claim_benefit_type_choices() already does for the
+    # New Claim dropdown -- they're still two separate Claim rows underneath
+    # (filed together, sharing one control number when both sides are filled
+    # in), this only affects which button browses them.
+    browse_choices = _new_claim_benefit_type_choices()
     selected_benefit_type = request.args.get("benefit_type") or None
     claims = None
     if selected_benefit_type == "__all__":
@@ -399,7 +405,14 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             _group_claims_for_display(Claim.query.all()),
             key=lambda e: (BenefitType(e.first.benefit_type).priority, e.first.benefit_type, -max(e.ids)),
         )
-    elif selected_benefit_type in {bt.value for bt in BenefitType}:
+    elif selected_benefit_type == "optical_dental":
+        claims = sorted(
+            _group_claims_for_display(
+                Claim.query.filter(Claim.benefit_type.in_([BenefitType.OPTICAL.value, BenefitType.DENTAL.value])).all()
+            ),
+            key=lambda e: -max(e.ids),
+        )
+    elif selected_benefit_type in {value for value, _label in browse_choices}:
         claims = sorted(
             _group_claims_for_display(Claim.query.filter_by(benefit_type=selected_benefit_type).all()),
             key=lambda e: -max(e.ids),
@@ -410,7 +423,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     context = {
         "claims": claims,
         "selected_benefit_type": selected_benefit_type,
-        "benefit_type_choices": BenefitType.choices(),
+        "benefit_type_choices": browse_choices,
         "active_tab": active_tab,
         "new_claim_form": None,
         "no_employees": False,

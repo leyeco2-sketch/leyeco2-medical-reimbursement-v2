@@ -155,8 +155,19 @@ def delete(employee_id):
 
     claim_count, rx_count, adjustment_count = _employee_history_counts(employee)
     if claim_count or rx_count or adjustment_count:
+        # Named individually rather than always saying "claim(s)" -- a
+        # Medical prescription can now exist with zero claims against it
+        # (registered for a future claim, never actually charged), so
+        # rx_count alone can be the only nonzero figure here.
+        parts = []
+        if claim_count:
+            parts.append(f"{claim_count} claim(s)")
+        if rx_count:
+            parts.append(f"{rx_count} prescription(s)")
+        if adjustment_count:
+            parts.append(f"{adjustment_count} benefit adjustment(s)")
         flash(
-            f"{employee.full_name} can't be permanently deleted -- they have {claim_count} claim(s) on file, "
+            f"{employee.full_name} can't be permanently deleted -- they have {', '.join(parts)} on file, "
             "which would corrupt those historical records. Retire them instead to block future use while "
             "keeping their history intact.",
             "danger",

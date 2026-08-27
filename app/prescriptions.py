@@ -139,9 +139,15 @@ def find_overlapping_item(employee_id, particulars, date_issued, prescribed_peri
     for item in query.all():
         if not item.prescribed_period_days:
             continue
+        # Per the docstring's definition of "active" (>=1 non-cancelled
+        # charge): an item with NO charges at all -- e.g. one registered
+        # without an invoice yet, never claimed -- is just as inactive as
+        # one whose every charge was cancelled, and must free the window
+        # the same way. any() on an empty list is already False, so this
+        # one check covers both cases.
         has_active_charge = any(not c.claim.is_cancelled for c in item.charges)
-        if item.charges and not has_active_charge:
-            continue  # every charge on it was cancelled -- window is free again
+        if not has_active_charge:
+            continue
         existing_start = item.prescription.date_issued
         existing_days = effective_period_days(item.prescribed_period_days, item.is_maintenance)
         existing_end = existing_start + timedelta(days=existing_days)

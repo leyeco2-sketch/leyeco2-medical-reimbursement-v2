@@ -956,6 +956,41 @@ def new():
                     # above).
                     is_register_only = amount is None
 
+                    if is_register_only:
+                        # Guard against the likely-accidental case: a
+                        # preparer who filled in Quantity/Invoice/Brand/
+                        # Discount clearly meant to charge this row, and
+                        # simply left (or lost) the Amount -- silently
+                        # reinterpreting that as "just register it" would
+                        # throw away everything they typed with no warning.
+                        # Discount defaults to "0.00" in the row template
+                        # even when untouched, so only a genuinely positive
+                        # discount counts here.
+                        stray_fields = []
+                        if (qty_raw or "").strip():
+                            stray_fields.append("Qty Claimed")
+                        if (inv_no or "").strip():
+                            stray_fields.append("Invoice No.")
+                        if (inv_date_raw or "").strip():
+                            stray_fields.append("Invoice Date")
+                        if (brand or "").strip():
+                            stray_fields.append("Brand")
+                        try:
+                            stray_discount = Decimal((disc_raw or "0").replace(",", "").strip() or "0")
+                        except Exception:
+                            stray_discount = Decimal("0")
+                        if stray_discount > 0:
+                            stray_fields.append("Discount")
+                        if stray_fields:
+                            flash(
+                                f"Row for '{particulars}' has {', '.join(stray_fields)} filled in but no Amount -- "
+                                "enter an Amount to charge this claim now, or clear those field(s) to just "
+                                "register the medicine/test for a future claim.",
+                                "danger",
+                            )
+                            context = _build_workspace_context("new", claim_form_override=form)
+                            return render_template("claims/workspace.html", **context)
+
                     discount = None
                     invoice_number = None
                     brand_clean = None
@@ -1040,24 +1075,34 @@ def new():
                     })
 
             # Pure prescription registration: no row (an existing item being
-            # charged, or a new item row) ended up with a valid invoice
-            # amount, so nothing is actually being filed as a claim right
-            # now -- register the prescription/items only, ready for a
-            # future claim to charge against. Short-circuits everything
-            # below (claim_year/BenefitConfig validation, available-benefit
+            # charged, or a new item row) had an invoice amount entered at
+            # all, so nothing is actually being filed as a claim right now
+            # -- register the prescription/items only, ready for a future
+            # claim to charge against. Short-circuits everything below
+            # (claim_year/BenefitConfig validation, available-benefit
             # checks, Claim creation) since none of it applies without a
             # claim. rx_new_items is guaranteed non-empty here: reaching
             # this point with rx_charges empty means the earlier "at least
             # one item" guard only passed because has_new_item_rows was
             # True, and every non-blank particulars row above either
             # returns early on a validation error or gets appended.
-            if rx_amount_total <= 0:
+            #
+            # Deliberately keyed on whether any row HAS an amount (not on
+            # rx_amount_total > 0): a fully-discounted row (Discount ==
+            # Amount) is a genuine charge with a real invoice on file --
+            # compute_gross_benefit correctly nets it to 0.00 -- and must
+            # still become a real Claim, not be silently reinterpreted as
+            # "never had an amount" and have its invoice/discount data
+            # thrown away.
+            any_row_charged = bool(rx_charges) or any(row["amount"] is not None for row in rx_new_items)
+            if not any_row_charged:
                 prescription = _create_prescription_and_items()
                 db.session.commit()
                 flash(
                     f"Prescription {prescription.control_number} registered for {employee.full_name} -- no claim "
                     "was filed since no item had an invoice amount yet. Charge it later, once there's an "
-                    "invoice, using \"Charge an Existing Prescription\" above.",
+                    "invoice, from the New Claim form's Medical Reimbursement tab: set \"Is Prescription New?\" "
+                    "to No and pick this control number under \"Charge to: Prescription Control Number.\"",
                     "success",
                 )
                 return redirect(url_for("employees.detail", employee_id=employee.id))
@@ -1138,12 +1183,17 @@ def new():
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
 
+        rx_register_only_count = 0
         if bt == BenefitType.MEDICAL.value and rx_new_items:
-            # rx_amount_total > 0 here (the pure-registration branch above
+            # any_row_charged was True (the pure-registration branch above
             # already returned otherwise), so this always ends up creating a
             # real Claim below -- any register-only rows mixed in with
             # charged ones still get registered as items (no charge), same
-            # as the pure-registration path.
+            # as the pure-registration path. Counted here so the final
+            # success flash can disclose them -- otherwise a preparer who
+            # left one row's Amount blank by mistake would only find out by
+            # later checking the Prescription Registry.
+            rx_register_only_count = sum(1 for row in rx_new_items if row["amount"] is None)
             _create_prescription_and_items()
 
         is_optical_or_dental = bt in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
@@ -1209,7 +1259,15 @@ def new():
 
         recalc_employee_year(employee, claim.effective_ceiling_year, config)
         db.session.commit()
-        flash("Claim submitted for audit.", "success")
+        if rx_register_only_count:
+            flash(
+                f"Claim submitted for audit. {rx_register_only_count} medicine/test row(s) on this prescription "
+                "had no Amount, so they were registered but not charged/claimed -- see the employee's "
+                "Prescription Registry to charge them later.",
+                "success",
+            )
+        else:
+            flash("Claim submitted for audit.", "success")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     context = _build_workspace_context("new", claim_form_override=form)

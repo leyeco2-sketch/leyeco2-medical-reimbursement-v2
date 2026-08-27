@@ -379,29 +379,38 @@ def _new_claim_benefit_type_choices():
 def _build_workspace_context(active_tab="all", claim_form_override=None, optical_dental_form_override=None):
     """Shared by index() and new()'s validation-failure paths so both land on the
     same tabbed Claims Workspace (All Claims / New Claim / Audit Queue / Payroll)
-    instead of bouncing the user out to a separate standalone page."""
-    query = Claim.query
-    if current_user.role == Role.PREPARER.value:
-        query = query.filter_by(prepared_by_id=current_user.id)
-    elif current_user.role == Role.CHECKER.value:
-        query = query.filter(Claim.status.in_([ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value]))
-    elif current_user.role == Role.AUDIT.value:
-        query = query.filter(Claim.status.in_([ClaimStatus.CHECKED.value, ClaimStatus.AUDITED.value]))
-    elif current_user.role == Role.ACCOUNTING.value:
-        query = query.filter(Claim.status.in_([
-            ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value, ClaimStatus.PAID.value
-        ]))
-    # "All Claims" is grouped by benefit type (the app's established priority
-    # order: Medical Allowance, Optical/Dental, Medical & Hospital (tied), HMO
-    # Premium), then newest-first within each type. A Medical Allowance / HMO
-    # Premium batch collapses into one entry here (see _group_claims_for_display).
-    claims = sorted(
-        _group_claims_for_display(query.all()),
-        key=lambda e: (BenefitType(e.first.benefit_type).priority, e.first.benefit_type, -max(e.ids)),
-    )
+    instead of bouncing the user out to a separate standalone page.
+
+    "All Claims" is deliberately unrestricted for every role -- any logged-in
+    user can browse any claim, any status, any preparer, same as Admin always
+    could (the Checker/Audit/Payroll queues below are separate, role-scoped
+    views for actually acting on a claim at its current workflow stage; this
+    tab is pure browsing/reference, not a work queue). It also shows nothing
+    until a benefit type is picked (or "All Types" is chosen explicitly),
+    rather than dumping every claim into one flat table -- both so the page
+    stays useful once there are hundreds of claims across every type, and so
+    a claim is easy to find without a benefit-type-blind text search."""
+    selected_benefit_type = request.args.get("benefit_type") or None
+    claims = None
+    if selected_benefit_type == "__all__":
+        # Same priority-order grouping as before, when everything was shown
+        # at once -- kept as an explicit opt-in rather than the default.
+        claims = sorted(
+            _group_claims_for_display(Claim.query.all()),
+            key=lambda e: (BenefitType(e.first.benefit_type).priority, e.first.benefit_type, -max(e.ids)),
+        )
+    elif selected_benefit_type in {bt.value for bt in BenefitType}:
+        claims = sorted(
+            _group_claims_for_display(Claim.query.filter_by(benefit_type=selected_benefit_type).all()),
+            key=lambda e: -max(e.ids),
+        )
+    else:
+        selected_benefit_type = None  # ignore a bogus/unrecognized value the same as none at all
 
     context = {
         "claims": claims,
+        "selected_benefit_type": selected_benefit_type,
+        "benefit_type_choices": BenefitType.choices(),
         "active_tab": active_tab,
         "new_claim_form": None,
         "no_employees": False,

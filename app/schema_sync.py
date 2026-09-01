@@ -27,6 +27,7 @@ from sqlalchemy import inspect, text
 ADDITIVE_COLUMNS = [
     ("employees", "retired_at", "TIMESTAMP"),
     ("employees", "retired_by_id", "INTEGER"),
+    ("claim_hospital_charges", "supplier_name", "VARCHAR(255)"),
 ]
 
 

@@ -729,6 +729,7 @@ class ClaimHospitalCharge(db.Model):
     claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False)
     date = db.Column(db.Date, nullable=True)
     invoice_number = db.Column(db.String(100), nullable=True)
+    supplier_name = db.Column(db.String(255), nullable=True)
     particulars = db.Column(db.String(255), nullable=True)
     amount = db.Column(db.Numeric(12, 2), nullable=False)
 

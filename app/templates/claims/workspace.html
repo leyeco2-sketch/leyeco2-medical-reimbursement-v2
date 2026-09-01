@@ -417,10 +417,11 @@
                   <table class="table table-bordered bg-white table-sm" id="hospitalItemsTable">
                     <thead>
                       <tr>
-                        <th style="width:16%">Date</th>
-                        <th style="width:20%">Invoice Number</th>
+                        <th style="width:13%">Date</th>
+                        <th style="width:16%">Invoice Number</th>
+                        <th style="width:18%">Supplier's Name</th>
                         <th>Particulars</th>
-                        <th style="width:18%" class="text-end">Amount of Claim</th>
+                        <th style="width:16%" class="text-end">Amount of Claim</th>
                         <th style="width:5%"></th>
                       </tr>
                     </thead>
@@ -1550,6 +1551,7 @@
     row.innerHTML =
       '<td><input type="date" class="form-control form-control-sm" name="hospital_item_date"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="hospital_item_invoice_number"></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="hospital_item_supplier_name"></td>' +
       '<td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1"></textarea></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end hospital-amount-input" name="hospital_item_amount"></td>' +
       '<td><button type="button" class="btn btn-sm btn-outline-danger hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>';

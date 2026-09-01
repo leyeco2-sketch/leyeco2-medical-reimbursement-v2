@@ -632,11 +632,12 @@ def new():
 
             item_dates = request.form.getlist("hospital_item_date")
             item_invoice_numbers = request.form.getlist("hospital_item_invoice_number")
+            item_supplier_names = request.form.getlist("hospital_item_supplier_name")
             item_particulars = request.form.getlist("hospital_item_particulars")
             item_amounts = request.form.getlist("hospital_item_amount")
 
-            for date_raw, inv_no, particulars, amt_raw in zip(
-                item_dates, item_invoice_numbers, item_particulars, item_amounts
+            for date_raw, inv_no, supplier_name, particulars, amt_raw in zip(
+                item_dates, item_invoice_numbers, item_supplier_names, item_particulars, item_amounts
             ):
                 particulars = (particulars or "").strip()
                 amt_raw = (amt_raw or "").replace(",", "").strip()
@@ -660,6 +661,7 @@ def new():
 
                 hospital_charge_rows.append({
                     "date": row_date, "invoice_number": (inv_no or "").strip() or None,
+                    "supplier_name": (supplier_name or "").strip() or None,
                     "particulars": particulars, "amount": amount,
                 })
                 hospital_total_claim += amount
@@ -1268,6 +1270,7 @@ def new():
         for row in hospital_charge_rows:
             db.session.add(ClaimHospitalCharge(
                 claim_id=claim.id, date=row["date"], invoice_number=row["invoice_number"],
+                supplier_name=row["supplier_name"],
                 particulars=row["particulars"], amount=row["amount"],
             ))
 

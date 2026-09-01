@@ -53,6 +53,7 @@
       <tr>
         <th>Date</th>
         <th>Invoice Number</th>
+        <th>Supplier's Name</th>
         <th>Particulars</th>
         <th class="text-end">Amount of Claim</th>
       </tr>
@@ -62,6 +63,7 @@
       <tr>
         <td>{{ charge.date.strftime('%Y-%m-%d') if charge.date else '—' }}</td>
         <td>{{ charge.invoice_number or '—' }}</td>
+        <td>{{ charge.supplier_name or '—' }}</td>
         <td>{{ charge.particulars }}</td>
         <td class="text-end">{{ charge.amount|money }}</td>
       </tr>
@@ -69,7 +71,7 @@
     </tbody>
     <tfoot>
       <tr class="fw-bold table-active">
-        <td colspan="3">TOTAL CLAIM</td>
+        <td colspan="4">TOTAL CLAIM</td>
         <td class="text-end">{{ claim.invoice_amount|money if claim.invoice_amount is not none else '' }}</td>
       </tr>
     </tfoot>

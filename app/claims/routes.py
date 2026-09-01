@@ -2904,13 +2904,27 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
     if not new_rows:
         return None, "Hospitalization claims require at least one row in the Table of Claims."
 
+    # date/invoice_number/supplier_name are all nullable per row, so a plain
+    # sorted() on the raw tuples can crash comparing None to a date/str
+    # whenever rows differ in which optional fields are filled in -- sort on
+    # a (is_none, value) key per field instead so None only ever compares to
+    # None.
+    def _row_sort_key(row):
+        return tuple((0, v) if v is not None else (1, None) for v in row)
+
     old_rows_signature = sorted(
-        (c.date, c.invoice_number, c.supplier_name, c.particulars, c.amount)
-        for c in claim.hospital_charges
+        (
+            (c.date, c.invoice_number, c.supplier_name, c.particulars, c.amount)
+            for c in claim.hospital_charges
+        ),
+        key=_row_sort_key,
     )
     new_rows_signature = sorted(
-        (r["date"], r["invoice_number"], r["supplier_name"], r["particulars"], r["amount"])
-        for r in new_rows
+        (
+            (r["date"], r["invoice_number"], r["supplier_name"], r["particulars"], r["amount"])
+            for r in new_rows
+        ),
+        key=_row_sort_key,
     )
     if old_rows_signature == new_rows_signature:
         return [], None
@@ -2928,6 +2942,13 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
     db.session.flush()
     for row in new_rows:
         db.session.add(ClaimHospitalCharge(claim_id=claim.id, **row))
+    # New rows are attached via a raw claim_id FK, not claim.hospital_charges
+    # .append(...), so SQLAlchemy's already-cached collection on claim won't
+    # pick them up on its own -- expire it so any later read in this same
+    # request (e.g. re-rendering the form after a subsequent correction
+    # step errors out) re-queries instead of showing stale/deleted rows.
+    db.session.flush()
+    db.session.expire(claim, ["hospital_charges"])
 
     claim.invoice_amount = total
     claim.amount_claimed = new_gross_benefit
@@ -2984,7 +3005,11 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     ):
         charge_id_raw = (charge_id_raw or "").strip()
         if not charge_id_raw.isdigit() or int(charge_id_raw) not in charges_by_id:
-            continue
+            # Every row this form renders carries its own charge's id (rows
+            # can't be added/removed here) -- an unmatched id means the
+            # submission doesn't match what's on file, so fail loudly rather
+            # than silently dropping that row's edits.
+            return None, "Could not match one of the prescription charge rows to this claim -- reload the page and try again."
         charge = charges_by_id[int(charge_id_raw)]
 
         amt_raw = (amt_raw or "").replace(",", "").strip()
@@ -3120,6 +3145,12 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
 
     for advance, draw_amount in draws:
         db.session.add(ClaimCashAdvanceCharge(claim_id=claim.id, cash_advance_id=advance.id, amount=draw_amount))
+    # Same raw-FK-add staleness as the Table of Claims helper above -- expire
+    # so a later same-request read of claim.cash_advance_charges (e.g. this
+    # function being reached again, or a template re-render) doesn't see a
+    # stale empty collection.
+    db.session.flush()
+    db.session.expire(claim, ["cash_advance_charges"])
 
     cv_summary = ", ".join(f"CV {a.control_number} ({d:,.2f})" for a, d in draws)
     db.session.add(ClaimCorrection(

@@ -363,13 +363,23 @@ def _parse_claim_ids(raw_values):
 
 
 def _new_claim_benefit_type_choices():
-    """The New Claim form's benefit_type dropdown replaces the standalone
-    Optical and Dental options with one combined "Optical & Dental" entry
-    (see claims.new_optical_dental) -- the two Claim rows it creates are
-    still plain 'optical'/'dental' records underneath, exactly as
-    everywhere else in the app (AuditForm, dashboards, ...), so this only
-    touches the New Claim form's own choices, never BenefitType.choices()
-    itself."""
+    """Replaces the standalone Optical and Dental options with one combined
+    "Optical & Dental" entry ("optical_dental") -- the two Claim rows it
+    creates are still plain 'optical'/'dental' records underneath, exactly
+    as everywhere else in the app (AuditForm, dashboards, ...), so this only
+    touches choice LISTS that want the merged option, never
+    BenefitType.choices() itself.
+
+    Two independent callers, both wanting the same merge for their own
+    reason: the New Claim form's benefit_type dropdown (filing), and the
+    All Claims tab's benefit-type picker in _build_workspace_context
+    (browsing -- see its "optical_dental" branch there, which is what
+    actually maps this synthetic value back to a real Claim.benefit_type
+    filter). This function itself stays pure/static either way -- it reads
+    no request or user state -- so it's safe to share, but a future change
+    that makes it filing-specific (e.g. hiding a type the current user
+    can't file) would need its own browsing-side equivalent instead of
+    being bolted on here."""
     choices = [c for c in BenefitType.choices() if c[0] not in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)]
     insert_at = next((i for i, c in enumerate(choices) if c[0] == BenefitType.MEDICAL.value), len(choices))
     choices.insert(insert_at, ("optical_dental", "Optical & Dental"))
@@ -622,7 +632,7 @@ def new():
 
         hospital_cash_advance_draws = []  # list of (CashAdvance, Decimal amount_drawn)
         hospital_gross_benefit = None
-        hospital_charge_rows = []  # dicts: date, invoice_number, particulars, amount
+        hospital_charge_rows = []  # dicts: date, invoice_number, supplier_name, particulars, amount
         hospital_total_claim = Decimal("0")
         if bt == BenefitType.HOSPITAL.value:
             if not (form.patient_name.data and form.patient_name.data.strip()):

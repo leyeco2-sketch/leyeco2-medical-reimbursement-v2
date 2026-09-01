@@ -193,13 +193,35 @@
               {{ form.date_of_discharge(class="form-control") }}
             </div>
           </div>
+          {% if claim.cash_advance_charges %}
           <p class="text-muted small mt-2 mb-3">
             <strong>Cash Advance(s) Used:</strong>
-            {% if claim.cash_advance_charges %}
-              {% for charge in claim.cash_advance_charges %}CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}{% endfor %}
-            {% else %}—{% endif %}
+            {% for charge in claim.cash_advance_charges %}CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}{% endfor %}
             <span class="text-muted">(drawn at submission -- not editable here)</span>
           </p>
+          {% elif open_cash_advances %}
+          <div class="mb-3">
+            <label class="form-label">Charge to Cash Advance(s)</label>
+            <div class="border rounded p-2" style="max-height:180px; overflow-y:auto;">
+              {% for advance in open_cash_advances %}
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="admin_cash_advance_ids"
+                       value="{{ advance.id }}" id="adminHospitalCashAdvance{{ advance.id }}">
+                <label class="form-check-label" for="adminHospitalCashAdvance{{ advance.id }}">
+                  CV {{ advance.control_number }} &mdash; {{ advance.requested_by or 'Unknown' }} (Remaining: {{ advance.remaining_balance|money }})
+                </label>
+              </div>
+              {% endfor %}
+            </div>
+            <div class="form-text">
+              This claim wasn't charged to any cash advance at filing. Check one or more here to attach it
+              retroactively -- draws oldest advance first, same as the New Claim form. Leave unchecked to
+              keep it a straight reimbursement.
+            </div>
+          </div>
+          {% else %}
+          <p class="text-muted small mt-2 mb-3"><strong>Cash Advance(s) Used:</strong> —</p>
+          {% endif %}
 
           <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
           <div class="table-responsive mb-1">

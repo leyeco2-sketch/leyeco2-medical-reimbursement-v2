@@ -3052,6 +3052,85 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     return [("prescription_charges", old_amount_claimed, new_amount_claimed)], None
 
 
+def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
+    """Lets Admin retroactively charge a Hospital claim to one or more open
+    Cash Advances via Admin Edit -- ONLY when the claim isn't already
+    charged to any (claim.cash_advance_charges is empty). A claim already
+    drawing from a CV has that draw tied to the CV's own remaining balance
+    and the claim's already-confirmed Amount Actually Reimbursed; changing
+    an EXISTING draw isn't what this does -- it's a one-time "attach a CV
+    this claim should have been charged to at filing, but wasn't" action.
+    Same oldest-first (in the order submitted, which the template renders
+    oldest-advance-first), proportional-draw logic as new()'s own Hospital
+    cash-advance handling.
+
+    Returns (changes, error_message); on error nothing is mutated. Returns
+    ([], None) if the claim is already charged to a CV, or if no
+    cash_advance_ids were submitted -- both are "nothing to do," not
+    errors."""
+    if claim.cash_advance_charges:
+        return [], None
+
+    raw_cash_advance_ids = request.form.getlist("admin_cash_advance_ids")
+    if not raw_cash_advance_ids:
+        return [], None
+
+    selected_advances = []
+    seen_advance_ids = set()
+    for raw_id in raw_cash_advance_ids:
+        raw_id = (raw_id or "").strip()
+        advance = db.session.get(CashAdvance, int(raw_id)) if raw_id.isdigit() else None
+        if not advance:
+            return None, "Select valid cash advance(s), or leave it blank."
+        if not advance.is_open_for_charging:
+            return None, (
+                f"CV {advance.control_number} is {advance.status.replace('_', ' ')} and can no longer "
+                "be charged -- deselect it, or ask Audit to revert its liquidation first."
+            )
+        if advance.id in seen_advance_ids:
+            continue
+        seen_advance_ids.add(advance.id)
+        selected_advances.append(advance)
+
+    if not selected_advances:
+        return [], None
+
+    claim_total = claim.invoice_amount if claim.invoice_amount is not None else Decimal("0")
+    combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
+    if claim_total > combined_available:
+        cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
+        return None, (
+            f"Only {combined_available:,.2f} combined remains available across the selected cash "
+            f"advance(s) -- {cv_list} -- but {claim_total:,.2f} was requested."
+        )
+
+    reason = (reason or "").strip()
+    if not reason:
+        return None, "A reason is required to charge this claim to a cash advance."
+
+    remaining_needed = claim_total
+    draws = []
+    for advance in selected_advances:
+        if remaining_needed <= 0:
+            break
+        draw = min(remaining_needed, advance.remaining_balance)
+        if draw > 0:
+            draws.append((advance, draw))
+            remaining_needed -= draw
+
+    for advance, draw_amount in draws:
+        db.session.add(ClaimCashAdvanceCharge(claim_id=claim.id, cash_advance_id=advance.id, amount=draw_amount))
+
+    cv_summary = ", ".join(f"CV {a.control_number} ({d:,.2f})" for a, d in draws)
+    db.session.add(ClaimCorrection(
+        claim_id=claim.id, field_changed="cash_advance_charges",
+        old_value="none", new_value=cv_summary,
+        reason=reason, corrected_by_id=corrected_by_id,
+    ))
+    claim.audit_correction_reason = reason
+    return [("cash_advance_charges", "none", cv_summary)], None
+
+
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
 @roles_required(Role.ADMIN.value)
@@ -3063,6 +3142,16 @@ def admin_edit(claim_id):
     if claim.status in HARD_LOCKED_STATUSES:
         flash("This claim has already been through payroll/paid and its figures are locked -- it can no longer be edited.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    # Only offered for a Hospital claim not already charged to a CV -- see
+    # _apply_hospital_cash_advance_draw for why an already-charged claim
+    # doesn't get this option at all.
+    open_cash_advances = []
+    if claim.benefit_type == BenefitType.HOSPITAL.value and not claim.cash_advance_charges:
+        open_cash_advances = sorted(
+            (a for a in CashAdvance.query.all() if a.is_open_for_charging and a.remaining_balance > 0),
+            key=lambda a: a.date_advanced,
+        )
 
     form = AdminEditForm(obj=claim)
     if request.method == "GET" and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
@@ -3080,14 +3169,14 @@ def admin_edit(claim_id):
         year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
         if year_error:
             flash(year_error, "danger")
-            return render_template("claims/admin_edit.html", form=form, claim=claim)
+            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
 
         old_effective_year = claim.effective_ceiling_year
         original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
-            return render_template("claims/admin_edit.html", form=form, claim=claim)
+            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
 
         # Table of Claims / prescription charges are variable-length row
         # data, not fixed WTForms fields, so they're parsed and corrected
@@ -3099,13 +3188,23 @@ def admin_edit(claim_id):
             row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
             changes = changes + row_changes
+
+            # Reads claim.invoice_amount, so it runs AFTER the Table of
+            # Claims correction above -- if Admin also edited the total in
+            # this same submission, the cash advance draw is checked/sized
+            # against the corrected total, not the stale pre-edit one.
+            ca_changes, ca_error = _apply_hospital_cash_advance_draw(claim, current_user.id, form.correction_reason.data)
+            if ca_error:
+                flash(ca_error, "danger")
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + ca_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
             changes = changes + row_changes
 
         if BenefitType(claim.benefit_type) not in (BenefitType.MEDICAL_ALLOWANCE, BenefitType.HMO_PREMIUM):
@@ -3145,7 +3244,7 @@ def admin_edit(claim_id):
         flash("Claim updated by Admin.", "success")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
-    return render_template("claims/admin_edit.html", form=form, claim=claim)
+    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
 
 
 @claims_bp.route("/payroll/generate", methods=["POST"])

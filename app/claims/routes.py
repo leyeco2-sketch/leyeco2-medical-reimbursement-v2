@@ -2254,8 +2254,13 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
     include_original_fields=True (Admin Edit only -- checker_review/
     audit_review use the plain AuditForm, which doesn't have these fields at
     all) also corrects the Optical & Dental Reimbursement Form fields the
-    Preparer originally filled in: RV Number, Provider/Dentist, Invoice No.,
-    Invoice Date, Description of Purchase/Service, and Other description."""
+    Preparer originally filled in (RV Number, Provider/Dentist, Invoice No.,
+    Invoice Date, Description of Purchase/Service, Other description) and,
+    for Hospital, the Hospitalization Details header fields (Name of
+    Patient, Date of Claim, Name of Hospital, Date of Admission/Discharge)
+    -- the Table of Claims and Medical prescription charges are handled by
+    their own dedicated helpers in admin_edit() instead, since they're
+    variable-length row data, not fixed fields."""
     changes = []
     # Captured BEFORE benefit_type is possibly changed below -- the template
     # only ever rendered (and the browser therefore only ever submitted) the
@@ -2326,6 +2331,26 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
             )
             check("description_items", ",".join(selected_items) if selected_items else None)
             check("description_other", (form.description_other.data or "").strip() or None)
+
+    # Hospital only -- same original-type gating as Optical/Dental above.
+    # The Table of Claims itself (a variable-length set of ClaimHospitalCharge
+    # rows) isn't a fixed WTForms field, so it's handled separately by
+    # _apply_hospital_charge_corrections, called from admin_edit() after this
+    # function returns.
+    if include_original_fields and original_benefit_type == BenefitType.HOSPITAL.value:
+        if claim.benefit_type != original_benefit_type:
+            flash(
+                f"Claim #{claim.id}'s Benefit Type was changed -- Patient/Hospital/Admission details and the "
+                "Table of Claims were left as-is since this submission only had the old type's fields to read "
+                "from. Reopen Admin Edit to fill in the new type's details.",
+                "warning",
+            )
+        else:
+            check("patient_name", (form.patient_name.data or "").strip() or None)
+            check("service_date", form.service_date.data)
+            check("provider_name", (form.provider_name.data or "").strip() or None)
+            check("date_of_admission", form.date_of_admission.data)
+            check("date_of_discharge", form.date_of_discharge.data)
 
     if changes:
         reason = (form.correction_reason.data or "").strip()
@@ -2818,6 +2843,215 @@ def bulk_revert_claims():
     return redirect(redirect_target)
 
 
+def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
+    """Replaces claim's ClaimHospitalCharge rows with whatever Admin Edit's
+    Table of Claims editor submitted -- same row parsing/validation as
+    new()'s hospital_item_* block, since this is the same "form used by
+    Preparer," just editing existing rows instead of creating a fresh
+    claim. Delete-and-recreate rather than diffing row-by-row: simpler, and
+    safe here because ClaimHospitalCharge rows belong to exactly one claim
+    each (cascade delete-orphan) -- unlike a Medical prescription charge,
+    nothing else references them.
+
+    Recomputes claim.invoice_amount (raw total) and claim.amount_claimed
+    (grossed up) from the new rows -- Admin Edit's top-level Amount Claimed
+    field is a hidden input holding the OLD value for Hospital claims (see
+    admin_edit.html) specifically so this is always what actually decides
+    the claim's amount, exactly like new()'s own auto-computed total,
+    rather than something Admin types independently of the itemized rows.
+
+    Returns (changes, error_message) -- on error, nothing is mutated, and
+    the caller should re-render the form with that message. changes is []
+    (not None) when the rows submitted are identical to what was already on
+    file, so callers can tell "nothing to do" apart from "invalid input."
+    """
+    item_dates = request.form.getlist("hospital_item_date")
+    item_invoice_numbers = request.form.getlist("hospital_item_invoice_number")
+    item_supplier_names = request.form.getlist("hospital_item_supplier_name")
+    item_particulars = request.form.getlist("hospital_item_particulars")
+    item_amounts = request.form.getlist("hospital_item_amount")
+
+    new_rows = []
+    total = Decimal("0")
+    for date_raw, inv_no, supplier_name, particulars, amt_raw in zip(
+        item_dates, item_invoice_numbers, item_supplier_names, item_particulars, item_amounts
+    ):
+        particulars = (particulars or "").strip()
+        amt_raw = (amt_raw or "").replace(",", "").strip()
+        if not particulars and not amt_raw:
+            continue
+        try:
+            amount = Decimal(amt_raw) if amt_raw else None
+        except Exception:
+            amount = None
+        if not particulars or not amount or amount <= 0:
+            return None, "Each row in the Table of Claims needs Particulars and a valid Amount of Claim."
+
+        row_date = None
+        if (date_raw or "").strip():
+            try:
+                row_date = datetime.strptime(date_raw.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                row_date = None
+
+        new_rows.append({
+            "date": row_date, "invoice_number": (inv_no or "").strip() or None,
+            "supplier_name": (supplier_name or "").strip() or None,
+            "particulars": particulars, "amount": amount,
+        })
+        total += amount
+
+    if not new_rows:
+        return None, "Hospitalization claims require at least one row in the Table of Claims."
+
+    old_rows_signature = sorted(
+        (c.date, c.invoice_number, c.supplier_name, c.particulars, c.amount)
+        for c in claim.hospital_charges
+    )
+    new_rows_signature = sorted(
+        (r["date"], r["invoice_number"], r["supplier_name"], r["particulars"], r["amount"])
+        for r in new_rows
+    )
+    if old_rows_signature == new_rows_signature:
+        return [], None
+
+    reason = (reason or "").strip()
+    if not reason:
+        return None, "A reason is required to change the Table of Claims."
+
+    old_total_claim = claim.invoice_amount
+    old_amount_claimed = claim.amount_claimed
+    new_gross_benefit = compute_gross_benefit(total, Decimal("0"), claim.employee.tax_rate)
+
+    for old_charge in list(claim.hospital_charges):
+        db.session.delete(old_charge)
+    db.session.flush()
+    for row in new_rows:
+        db.session.add(ClaimHospitalCharge(claim_id=claim.id, **row))
+
+    claim.invoice_amount = total
+    claim.amount_claimed = new_gross_benefit
+
+    db.session.add(ClaimCorrection(
+        claim_id=claim.id, field_changed="hospital_table_of_claims",
+        old_value=f"{len(old_rows_signature)} row(s), Total Claim {old_total_claim}",
+        new_value=f"{len(new_rows)} row(s), Total Claim {total}",
+        reason=reason, corrected_by_id=corrected_by_id,
+    ))
+    if old_amount_claimed != new_gross_benefit:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="amount_claimed",
+            old_value=str(old_amount_claimed), new_value=str(new_gross_benefit),
+            reason=reason, corrected_by_id=corrected_by_id,
+        ))
+    claim.audit_correction_reason = reason
+    return [("hospital_table_of_claims", old_total_claim, total)], None
+
+
+def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
+    """Corrects the Invoice No./Date, Brand, Amount, and Discount on each of
+    claim's EXISTING ClaimPrescriptionCharge rows, matched by charge id, from
+    Admin Edit's Doctor's Prescription table. Never adds or removes a charge
+    row, and never touches Quantity Claimed or the underlying
+    PrescriptionItem's own particulars/dosage/period/maintenance flag --
+    those are shared across every claim that has ever charged (or will ever
+    charge) this same item, so correcting them here would silently ripple
+    into other claims' figures. A dosage/period correction goes through
+    claims.update_prescription_dosage instead (Employee Ledger's
+    Prescription Registry), which is built specifically to handle that
+    shared-item correction safely with its own audit trail.
+
+    Recomputes claim.amount_claimed as the sum of the corrected charges'
+    gross_benefit -- same reasoning as the Hospital equivalent: Admin Edit's
+    top-level Amount Claimed field is a hidden input for Medical claims
+    specifically so this is always what actually decides the claim's
+    amount.
+
+    Returns (changes, error_message) -- on error, nothing is mutated."""
+    charge_ids = request.form.getlist("rx_charge_id")
+    invoice_numbers = request.form.getlist("rx_charge_invoice_number")
+    invoice_dates = request.form.getlist("rx_charge_invoice_date")
+    brands = request.form.getlist("rx_charge_brand")
+    amounts = request.form.getlist("rx_charge_amount")
+    discounts = request.form.getlist("rx_charge_discount")
+
+    charges_by_id = {c.id: c for c in claim.prescription_charges}
+    updates = []
+    any_change = False
+
+    for charge_id_raw, inv_no, inv_date_raw, brand, amt_raw, disc_raw in zip(
+        charge_ids, invoice_numbers, invoice_dates, brands, amounts, discounts
+    ):
+        charge_id_raw = (charge_id_raw or "").strip()
+        if not charge_id_raw.isdigit() or int(charge_id_raw) not in charges_by_id:
+            continue
+        charge = charges_by_id[int(charge_id_raw)]
+
+        amt_raw = (amt_raw or "").replace(",", "").strip()
+        try:
+            amount = Decimal(amt_raw) if amt_raw else None
+        except Exception:
+            amount = None
+        if not amount or amount <= 0:
+            return None, f"Enter a valid Amount for '{charge.prescription_item.particulars}'."
+
+        disc_raw = (disc_raw or "").replace(",", "").strip()
+        try:
+            discount = Decimal(disc_raw) if disc_raw else Decimal("0")
+        except Exception:
+            discount = Decimal("0")
+        if discount < 0:
+            discount = Decimal("0")
+        if discount > amount:
+            return None, f"Discount for '{charge.prescription_item.particulars}' ({discount}) cannot exceed its Amount ({amount})."
+
+        inv_date = None
+        if (inv_date_raw or "").strip():
+            try:
+                inv_date = datetime.strptime(inv_date_raw.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                inv_date = None
+
+        new_invoice_number = (inv_no or "").strip() or None
+        new_brand = (brand or "").strip() or None
+        new_gross = compute_gross_benefit(amount, discount, claim.employee.tax_rate)
+
+        if (charge.invoice_number, charge.invoice_date, charge.brand, charge.amount, charge.discount) != \
+           (new_invoice_number, inv_date, new_brand, amount, discount):
+            any_change = True
+
+        updates.append((charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross))
+
+    if not updates:
+        return None, "No prescription charges found to correct."
+    if not any_change:
+        return [], None
+
+    reason = (reason or "").strip()
+    if not reason:
+        return None, "A reason is required to change the prescription charge details."
+
+    old_amount_claimed = claim.amount_claimed
+    for charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross in updates:
+        charge.invoice_number = new_invoice_number
+        charge.invoice_date = inv_date
+        charge.brand = new_brand
+        charge.amount = amount
+        charge.discount = discount
+        charge.gross_benefit = new_gross
+
+    new_amount_claimed = sum((c.gross_benefit for c in claim.prescription_charges), Decimal("0"))
+    claim.amount_claimed = new_amount_claimed
+
+    db.session.add(ClaimCorrection(
+        claim_id=claim.id, field_changed="prescription_charges",
+        old_value=str(old_amount_claimed), new_value=str(new_amount_claimed),
+        reason=reason, corrected_by_id=corrected_by_id,
+    ))
+    claim.audit_correction_reason = reason
+    return [("prescription_charges", old_amount_claimed, new_amount_claimed)], None
+
+
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
 @roles_required(Role.ADMIN.value)
@@ -2849,10 +3083,30 @@ def admin_edit(claim_id):
             return render_template("claims/admin_edit.html", form=form, claim=claim)
 
         old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/admin_edit.html", form=form, claim=claim)
+
+        # Table of Claims / prescription charges are variable-length row
+        # data, not fixed WTForms fields, so they're parsed and corrected
+        # here rather than inside _apply_corrections -- same original-type
+        # gating as that function's own Optical/Dental/Hospital field
+        # blocks (the template only renders/submits rows for whatever type
+        # the claim WAS when the page loaded).
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/admin_edit.html", form=form, claim=claim)
+            changes = changes + row_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/admin_edit.html", form=form, claim=claim)
+            changes = changes + row_changes
 
         if BenefitType(claim.benefit_type) not in (BenefitType.MEDICAL_ALLOWANCE, BenefitType.HMO_PREMIUM):
             claim.has_requisition_voucher = form.has_requisition_voucher.data

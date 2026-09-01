@@ -162,16 +162,27 @@ class AuditForm(FlaskForm):
 
 class AdminEditForm(AuditForm):
     """Admin Edit's own form -- everything AuditForm has (used by
-    checker_review/audit_review too, left untouched), plus the Optical &
-    Dental Reimbursement Form fields the Preparer actually filled in at
-    submission (see ClaimForm/OpticalDentalForm) but that checker/audit
-    review never exposed. The goal is for Admin Edit to present the claim
-    exactly as the Preparer originally entered it, not just the abbreviated
-    tax-relevant fields."""
+    checker_review/audit_review too, left untouched), plus the actual
+    Reimbursement Form fields the Preparer filled in at submission (see
+    ClaimForm/OpticalDentalForm) but that checker/audit review never
+    exposed. The goal is for Admin Edit to present the claim exactly as the
+    Preparer originally entered it, not just the abbreviated tax-relevant
+    fields -- Optical/Dental fields below, Hospital fields below that; the
+    Hospital Table of Claims and Medical prescription charges are dynamic
+    per-row data with no fixed field count, so those are parsed straight
+    from request.form in claims/routes.py, the same way new()'s own
+    dynamic rows are (see _apply_hospital_charge_corrections /
+    _apply_medical_charge_corrections)."""
     rv_number = StringField("RV Number and Date", validators=[Optional(), Length(max=100)])
-    provider_name = StringField("Optical Provider / Dentist / Dental Clinic", validators=[Optional(), Length(max=150)])
+    provider_name = StringField("Optical Provider / Dentist / Dental Clinic / Name of Hospital", validators=[Optional(), Length(max=150)])
     invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
     invoice_date = DateField("Invoice Date", validators=[Optional()])
     optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
     dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
     description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
+
+    # Hospitalization Details (Hospital claims only)
+    patient_name = StringField("Name of Patient", validators=[Optional(), Length(max=150)])
+    service_date = DateField("Date of Claim", validators=[Optional()])
+    date_of_admission = DateField("Date of Admission", validators=[Optional()])
+    date_of_discharge = DateField("Date of Discharge", validators=[Optional()])

@@ -12,11 +12,24 @@
         {{ form.benefit_type.label(class="form-label") }}
         {{ form.benefit_type(class="form-select") }}
       </div>
+      {% if claim.benefit_type in ['hospital', 'medical'] %}
+      {# Amount Claimed is computed automatically from the Table of Claims /
+         prescription charges below for these two types -- exactly like the
+         New Claim form itself, where the Preparer never types this number
+         directly. A hidden field (rather than no field at all) keeps the
+         form's own DataRequired validator satisfied; _apply_corrections'
+         check("amount_claimed", ...) sees old == new here and records no
+         spurious change, then _apply_hospital_charge_corrections /
+         _apply_medical_charge_corrections overwrite it with the real,
+         freshly-computed total afterward. #}
+      <input type="hidden" name="amount_claimed" value="{{ claim.amount_claimed }}">
+      {% else %}
       <div class="mb-2">
         {{ form.amount_claimed.label(class="form-label") }}
         {{ form.amount_claimed(class="form-control") }}
         {% for e in form.amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
       </div>
+      {% endif %}
       <div class="mb-2">
         {{ form.cash_advanced_amount.label(class="form-label") }}
         {{ form.cash_advanced_amount(class="form-control") }}
@@ -86,14 +99,21 @@
             <tr><th>Doctor's Name</th><td>{{ rx.doctor_name }}</td></tr>
             <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
           </table>
+          <p class="text-muted small">
+            Invoice, Brand, Amount, and Discount are exactly what the Preparer entered and can be corrected below.
+            Particulars/Dosage/Period/Maintenance/Quantity belong to the medicine's shared Prescription Registry
+            entry (other claims may charge the same item) -- correct those from the employee's Prescription
+            Registry (<a href="{{ url_for('employees.detail', employee_id=claim.employee_id) }}" target="_blank">Employee Ledger &rarr; Edit Dosage</a>) instead of here.
+          </p>
           <div class="table-responsive">
           <table class="table table-sm table-bordered mb-2">
             <thead>
               <tr>
                 <th>Particulars</th><th>Dosage/Day</th><th>Period</th><th>Maint.?</th>
                 <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
-                <th>Invoice</th><th>Brand</th><th class="text-end">Amount</th><th class="text-end">Discount</th>
-                <th class="text-end">Net</th><th class="text-end">Tax</th><th class="text-end">Gross Benefit</th>
+                <th style="width:11%">Invoice No.</th><th style="width:11%">Invoice Date</th><th style="width:9%">Brand</th>
+                <th style="width:9%" class="text-end">Amount</th><th style="width:9%" class="text-end">Discount</th>
+                <th class="text-end">Gross Benefit</th>
               </tr>
             </thead>
             <tbody>
@@ -110,18 +130,21 @@
                 {{ '%.2f'|format(item.max_quantity) }} / {{ '%.2f'|format(item.availed_quantity) }} / {{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)
                 {% else %}No limit{% endif %}
               </td>
-              <td>{{ charge.invoice_number or '—' }}{% if charge.invoice_date %}<br><span class="small text-muted">{{ charge.invoice_date.strftime('%Y-%m-%d') }}</span>{% endif %}</td>
-              <td>{{ charge.brand or '—' }}</td>
-              <td class="text-end">{{ charge.amount|money }}</td>
-              <td class="text-end">{{ charge.discount|money }}</td>
-              <td class="text-end">{{ charge.net_amount|money }}</td>
-              <td class="text-end">{{ charge.tax|money }}</td>
+              <td>
+                <input type="hidden" name="rx_charge_id" value="{{ charge.id }}">
+                <input type="text" class="form-control form-control-sm" name="rx_charge_invoice_number" value="{{ charge.invoice_number or '' }}">
+              </td>
+              <td><input type="date" class="form-control form-control-sm" name="rx_charge_invoice_date" value="{{ charge.invoice_date.strftime('%Y-%m-%d') if charge.invoice_date else '' }}"></td>
+              <td><input type="text" class="form-control form-control-sm" name="rx_charge_brand" value="{{ charge.brand or '' }}"></td>
+              <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-rx-amount-input" name="rx_charge_amount" value="{{ charge.amount }}"></td>
+              <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end" name="rx_charge_discount" value="{{ charge.discount }}"></td>
               <td class="text-end fw-bold">{{ charge.gross_benefit|money }}</td>
             </tr>
             {% endfor %}
             </tbody>
           </table>
           </div>
+          <div class="form-text mb-2">Editing Amount/Discount recomputes Amount Claimed and the claim's tax figures automatically on Save.</div>
           {% if rx.document_filename %}
           <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_prescription', prescription_id=rx.id) }}">
             <i class="bi bi-download"></i> Download Prescription
@@ -145,55 +168,84 @@
       <div class="card mb-3">
         <div class="card-body">
           <h6 class="fw-bold mb-2"><i class="bi bi-hospital me-1"></i>Hospitalization Details</h6>
-          <table class="table table-sm mb-2">
-            <tr><th style="width:35%">Name of Patient</th><td>{{ claim.patient_name or '—' }}</td></tr>
-            <tr><th>Date of Claim</th><td>{{ claim.service_date.strftime('%Y-%m-%d') if claim.service_date else '—' }}</td></tr>
-            <tr><th>Name of Hospital</th><td>{{ claim.provider_name or '—' }}</td></tr>
-            <tr><th>Date of Admission</th><td>{{ claim.date_of_admission.strftime('%Y-%m-%d') if claim.date_of_admission else '—' }}</td></tr>
-            <tr><th>Date of Discharge</th><td>{{ claim.date_of_discharge.strftime('%Y-%m-%d') if claim.date_of_discharge else '—' }}</td></tr>
-            <tr><th>Cash Advance(s) Used</th>
-              <td>
-                {% if claim.cash_advance_charges %}
-                  {% for charge in claim.cash_advance_charges %}
-                    CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}
-                  {% endfor %}
-                {% else %}—{% endif %}
-              </td>
-            </tr>
-          </table>
+          <p class="text-muted small">Exactly what the Preparer entered on the Hospitalization Reimbursement Form.</p>
+          <div class="mb-2">
+            <label class="form-label">Name of Patient</label>
+            {{ form.patient_name(class="form-control") }}
+          </div>
+          <div class="row g-2">
+            <div class="col-md-4">
+              <label class="form-label">Date of Claim</label>
+              {{ form.service_date(class="form-control") }}
+            </div>
+            <div class="col-md-8">
+              <label class="form-label">Name of Hospital</label>
+              {{ form.provider_name(class="form-control") }}
+            </div>
+          </div>
+          <div class="row g-2 mt-0">
+            <div class="col-md-4">
+              <label class="form-label">Date of Admission</label>
+              {{ form.date_of_admission(class="form-control") }}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Date of Discharge</label>
+              {{ form.date_of_discharge(class="form-control") }}
+            </div>
+          </div>
+          <p class="text-muted small mt-2 mb-3">
+            <strong>Cash Advance(s) Used:</strong>
+            {% if claim.cash_advance_charges %}
+              {% for charge in claim.cash_advance_charges %}CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}{% endfor %}
+            {% else %}—{% endif %}
+            <span class="text-muted">(drawn at submission -- not editable here)</span>
+          </p>
 
           <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
-          {% if claim.hospital_charges %}
-          <div class="table-responsive mb-2">
-            <table class="table table-sm table-bordered mb-0">
-              <thead><tr><th>Date</th><th>Invoice Number</th><th>Supplier's Name</th><th>Particulars</th><th class="text-end">Amount of Claim</th></tr></thead>
-              <tbody>
+          <div class="table-responsive mb-1">
+            <table class="table table-sm table-bordered mb-0" id="adminHospitalItemsTable">
+              <thead>
+                <tr>
+                  <th style="width:13%">Date</th>
+                  <th style="width:16%">Invoice Number</th>
+                  <th style="width:18%">Supplier's Name</th>
+                  <th>Particulars</th>
+                  <th style="width:16%" class="text-end">Amount of Claim</th>
+                  <th style="width:5%"></th>
+                </tr>
+              </thead>
+              <tbody id="adminHospitalItemsTableBody">
               {% for charge in claim.hospital_charges %}
                 <tr>
-                  <td>{{ charge.date.strftime('%Y-%m-%d') if charge.date else '—' }}</td>
-                  <td>{{ charge.invoice_number or '—' }}</td>
-                  <td>{{ charge.supplier_name or '—' }}</td>
-                  <td>{{ charge.particulars }}</td>
-                  <td class="text-end">{{ charge.amount|money }}</td>
+                  <td><input type="date" class="form-control form-control-sm" name="hospital_item_date" value="{{ charge.date.strftime('%Y-%m-%d') if charge.date else '' }}"></td>
+                  <td><input type="text" class="form-control form-control-sm" name="hospital_item_invoice_number" value="{{ charge.invoice_number or '' }}"></td>
+                  <td><input type="text" class="form-control form-control-sm" name="hospital_item_supplier_name" value="{{ charge.supplier_name or '' }}"></td>
+                  <td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1">{{ charge.particulars or '' }}</textarea></td>
+                  <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-hospital-amount-input" name="hospital_item_amount" value="{{ charge.amount }}"></td>
+                  <td><button type="button" class="btn btn-sm btn-outline-danger admin-hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>
                 </tr>
               {% endfor %}
               </tbody>
             </table>
           </div>
-          {% else %}
-          <p class="text-muted small mb-2">No itemized charges on file for this claim.</p>
-          {% endif %}
+          <button type="button" class="btn btn-sm btn-outline-secondary mb-2" id="addAdminHospitalItemRowBtn">
+            <i class="bi bi-plus-lg"></i> Add Row
+          </button>
+          <div class="text-end fw-bold mb-2">Total Claim: <span id="adminHospitalTotalPreview">{{ claim.invoice_amount|money if claim.invoice_amount is not none else '0.00' }}</span></div>
+          <div class="form-text mb-2">Editing this table recomputes Amount Claimed and the claim's tax figures automatically on Save -- the Amount Claimed field above isn't used for Hospital claims.</div>
+
+          {% if claim.tax_snapshot %}
           <div class="d-flex justify-content-end">
             <table class="table table-sm mb-0" style="width:280px;">
-              <tr><th>Total Claim</th><td class="text-end">{{ claim.invoice_amount|money if claim.invoice_amount is not none else '—' }}</td></tr>
-              {% if claim.tax_snapshot %}
-              <tr><th>Available</th><td class="text-end">{{ (claim.tax_snapshot.ceiling_available_before / (1 + claim.employee.tax_rate|float))|money if claim.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
+              {% if claim.tax_snapshot.ceiling_available_before is not none %}
+              <tr><th>Available</th><td class="text-end">{{ (claim.tax_snapshot.ceiling_available_before / (1 + claim.employee.tax_rate|float))|money }}</td></tr>
+              {% endif %}
               <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold">{{ claim.tax_snapshot.net_reimbursable|money }}</td></tr>
               <tr><th>Tax</th><td class="text-end">{{ claim.tax_snapshot.tax_amount|money }}</td></tr>
               <tr class="table-active"><th>Total Benefit Claimed</th><td class="text-end fw-bold">{{ claim.tax_snapshot.allowable_claim|money }}</td></tr>
-              {% endif %}
             </table>
           </div>
+          {% endif %}
           {% if claim.tax_snapshot and claim.tax_snapshot.ceiling_available_before is not none %}
           <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
             <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
@@ -256,4 +308,51 @@
     </form>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var tableBody = document.getElementById('adminHospitalItemsTableBody');
+  var addRowBtn = document.getElementById('addAdminHospitalItemRowBtn');
+  var totalPreviewEl = document.getElementById('adminHospitalTotalPreview');
+  if (!tableBody) return;
+
+  function formatMoney(num) {
+    return (num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function recomputeTotal() {
+    var total = 0;
+    Array.prototype.slice.call(tableBody.querySelectorAll('.admin-hospital-amount-input')).forEach(function (input) {
+      total += parseFloat((input.value || '').replace(/,/g, '')) || 0;
+    });
+    if (totalPreviewEl) totalPreviewEl.textContent = formatMoney(total);
+  }
+
+  function wireRow(row) {
+    var amountInput = row.querySelector('.admin-hospital-amount-input');
+    var removeBtn = row.querySelector('.admin-hospital-remove-row');
+    if (amountInput) amountInput.addEventListener('input', recomputeTotal);
+    if (removeBtn) removeBtn.addEventListener('click', function () { row.remove(); recomputeTotal(); });
+  }
+
+  function addRow() {
+    var row = document.createElement('tr');
+    row.innerHTML =
+      '<td><input type="date" class="form-control form-control-sm" name="hospital_item_date"></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="hospital_item_invoice_number"></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="hospital_item_supplier_name"></td>' +
+      '<td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1"></textarea></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-hospital-amount-input" name="hospital_item_amount"></td>' +
+      '<td><button type="button" class="btn btn-sm btn-outline-danger admin-hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>';
+    tableBody.appendChild(row);
+    wireRow(row);
+  }
+
+  Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(wireRow);
+  if (addRowBtn) addRowBtn.addEventListener('click', addRow);
+  recomputeTotal();
+})();
+</script>
 {% endblock %}

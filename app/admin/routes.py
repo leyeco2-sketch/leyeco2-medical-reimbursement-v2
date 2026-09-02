@@ -2,6 +2,7 @@ from datetime import datetime
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
 from flask_login import login_required, current_user
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import storage
 from app.extensions import db
@@ -104,9 +105,21 @@ def sync_schema():
 def users():
     pending = User.query.filter_by(status=UserStatus.PENDING.value).order_by(User.created_at).all()
     approved = User.query.filter_by(status=UserStatus.APPROVED.value).order_by(User.surname, User.first_name).all()
-    pending_updates = ProfileUpdateRequest.query.filter_by(
-        status=ProfileUpdateRequestStatus.PENDING.value
-    ).order_by(ProfileUpdateRequest.requested_at).all()
+    try:
+        pending_updates = ProfileUpdateRequest.query.filter_by(
+            status=ProfileUpdateRequestStatus.PENDING.value
+        ).order_by(ProfileUpdateRequest.requested_at).all()
+    except SQLAlchemyError:
+        # profile_update_requests is a brand-new table -- on a freshly
+        # deployed environment that hasn't clicked "Sync Database Schema"
+        # yet, it doesn't exist. This page is the only place that button
+        # lives, so it must never itself 500 while waiting on that click.
+        db.session.rollback()
+        pending_updates = []
+        flash(
+            'Update requests aren\'t available yet -- click "Sync Database Schema" below once to enable them.',
+            "warning",
+        )
     return render_template("admin/users.html", pending=pending, approved=approved, pending_updates=pending_updates)
 
 

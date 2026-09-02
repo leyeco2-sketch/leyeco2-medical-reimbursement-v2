@@ -105,43 +105,45 @@
 
 <h5 class="fw-bold mt-4"><i class="bi bi-bar-chart-fill me-2"></i>Totals by Benefit Category ({{ year }})</h5>
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Benefit</th><th>Claims</th><th>Total Gross</th><th>Total Net Reimbursable</th></tr></thead>
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Total Gross</th><th>Total Tax</th><th>Total Net Reimbursable</th></tr></thead>
   <tbody>
   {% for value, row in totals.items() %}
     <tr>
       <td>{{ row.label }}</td>
       <td>{{ row.count }}</td>
       <td>{{ row.gross|money }}</td>
+      <td>{{ row.tax|money }}</td>
       <td>{{ row.net|money }}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 
-<h5 class="fw-bold mt-4"><i class="bi bi-calendar3 me-2"></i>Monthly Claims by Benefit Category ({{ year }})</h5>
-<div class="table-responsive">
-<table class="table table-bordered bg-white table-sm">
-  <thead>
-    <tr>
-      <th>Benefit</th>
-      {% for m in month_labels %}<th class="text-end">{{ m }}</th>{% endfor %}
-      <th class="text-end">Total</th>
-    </tr>
-  </thead>
+<div class="d-flex justify-content-between align-items-center mt-4">
+  <h5 class="fw-bold mb-0"><i class="bi bi-calendar3 me-2"></i>Monthly Claims by Benefit Category ({{ year }})</h5>
+  <form method="get" class="d-flex align-items-center">
+    <input type="hidden" name="year" value="{{ year }}">
+    <label class="me-2 mb-0">Month</label>
+    <select name="month" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+      <option value="">All Months</option>
+      {% for m in month_names %}
+        <option value="{{ loop.index }}" {{ 'selected' if selected_month == loop.index else '' }}>{{ m }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</div>
+<table class="table table-bordered bg-white">
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Benefit</th><th>Tax</th><th>Net Reimbursement</th></tr></thead>
   <tbody>
   {% for value, row in monthly.items() %}
     <tr>
       <td>{{ row.label }}</td>
-      {% for n in row.months %}<td class="text-end">{{ n if n else '—' }}</td>{% endfor %}
-      <td class="text-end fw-bold">{{ row.total }}</td>
+      <td>{{ row.count }}</td>
+      <td>{{ row.gross|money }}</td>
+      <td>{{ row.tax|money }}</td>
+      <td>{{ row.net|money }}</td>
     </tr>
   {% endfor %}
-    <tr class="table-light fw-bold">
-      <td>{{ monthly_all_row.label }}</td>
-      {% for n in monthly_all_row.months %}<td class="text-end">{{ n if n else '—' }}</td>{% endfor %}
-      <td class="text-end">{{ monthly_all_row.total }}</td>
-    </tr>
   </tbody>
 </table>
-</div>
 {% endblock %}

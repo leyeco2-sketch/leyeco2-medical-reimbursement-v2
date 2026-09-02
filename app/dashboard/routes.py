@@ -29,32 +29,49 @@ def index():
 
     totals = {}
     for value, label in BenefitType.choices():
-        totals[value] = {"label": label, "gross": 0.0, "net": 0.0, "count": 0}
-
-    # Same claims list as the yearly totals above, just broken out by the
-    # calendar month each claim was actually filed (prepared_at) instead of
-    # collapsed into one yearly figure -- lets a monthly filing pattern
-    # (e.g. a spike right before a deadline) show up at a glance.
-    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    monthly = {}
-    for value, label in BenefitType.choices():
-        monthly[value] = {"label": label, "months": [0] * 12, "total": 0}
-    monthly_all_row = {"label": "All Types", "months": [0] * 12, "total": 0}
+        totals[value] = {"label": label, "gross": 0.0, "tax": 0.0, "net": 0.0, "count": 0}
 
     for c in claims:
         gross = float(c.amount_claimed)
         snap = c.tax_snapshot
+        tax = snap["tax_amount"] if snap else 0.0
         net = snap["net_reimbursable"] if snap else 0.0
         row = totals[c.benefit_type]
         row["gross"] += gross
+        row["tax"] += tax
         row["net"] += net
         row["count"] += 1
 
-        month_idx = c.prepared_at.month - 1
-        monthly[c.benefit_type]["months"][month_idx] += 1
-        monthly[c.benefit_type]["total"] += 1
-        monthly_all_row["months"][month_idx] += 1
-        monthly_all_row["total"] += 1
+    # Same claims list as the yearly totals above, filtered down to one
+    # calendar month at a time (by prepared_at, same reporting-month basis)
+    # instead of collapsed into one yearly figure -- lets a monthly filing
+    # pattern (e.g. a spike right before a deadline) show up without a
+    # 12-columns-wide table. No month selected shows the whole year, same
+    # figures as the totals table above.
+    month_names = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ]
+    selected_month = request.args.get("month", type=int)
+    if selected_month not in range(1, 13):
+        selected_month = None
+
+    monthly = {}
+    for value, label in BenefitType.choices():
+        monthly[value] = {"label": label, "gross": 0.0, "tax": 0.0, "net": 0.0, "count": 0}
+
+    for c in claims:
+        if selected_month and c.prepared_at.month != selected_month:
+            continue
+        gross = float(c.amount_claimed)
+        snap = c.tax_snapshot
+        tax = snap["tax_amount"] if snap else 0.0
+        net = snap["net_reimbursable"] if snap else 0.0
+        row = monthly[c.benefit_type]
+        row["gross"] += gross
+        row["tax"] += tax
+        row["net"] += net
+        row["count"] += 1
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
@@ -149,8 +166,8 @@ def index():
         "dashboard/index.html",
         totals=totals,
         monthly=monthly,
-        monthly_all_row=monthly_all_row,
-        month_labels=month_labels,
+        month_names=month_names,
+        selected_month=selected_month,
         over_limit=over_limit,
         year=year,
         years=all_years,

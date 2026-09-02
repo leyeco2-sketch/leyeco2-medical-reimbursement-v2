@@ -31,6 +31,16 @@ def index():
     for value, label in BenefitType.choices():
         totals[value] = {"label": label, "gross": 0.0, "net": 0.0, "count": 0}
 
+    # Same claims list as the yearly totals above, just broken out by the
+    # calendar month each claim was actually filed (prepared_at) instead of
+    # collapsed into one yearly figure -- lets a monthly filing pattern
+    # (e.g. a spike right before a deadline) show up at a glance.
+    month_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    monthly = {}
+    for value, label in BenefitType.choices():
+        monthly[value] = {"label": label, "months": [0] * 12, "total": 0}
+    monthly_all_row = {"label": "All Types", "months": [0] * 12, "total": 0}
+
     for c in claims:
         gross = float(c.amount_claimed)
         snap = c.tax_snapshot
@@ -39,6 +49,12 @@ def index():
         row["gross"] += gross
         row["net"] += net
         row["count"] += 1
+
+        month_idx = c.prepared_at.month - 1
+        monthly[c.benefit_type]["months"][month_idx] += 1
+        monthly[c.benefit_type]["total"] += 1
+        monthly_all_row["months"][month_idx] += 1
+        monthly_all_row["total"] += 1
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
@@ -132,6 +148,9 @@ def index():
     return render_template(
         "dashboard/index.html",
         totals=totals,
+        monthly=monthly,
+        monthly_all_row=monthly_all_row,
+        month_labels=month_labels,
         over_limit=over_limit,
         year=year,
         years=all_years,

@@ -112,7 +112,7 @@
       {% set row_benefit = (snap.get('net_reimbursable', 0) + snap.get('tax_amount', 0)) if is_hmo else snap.get('gross_claimed', 0) %}
       {% set row_taxable = row_benefit if is_hmo else snap.get('taxable_portion', 0) %}
       {% set can_delete = c.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.prepared_by_id == current_user.id)) %}
-      {% set can_revert = (c.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance']) or (c.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance']) %}
+      {% set can_revert = (c.status in ['payroll_generated', 'audited'] and current_user.role in ['audit', 'admin', 'tax_compliance']) or (c.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance']) %}
       <tr class="{{ 'text-muted' if c.is_cancelled }}">
         <td class="no-print">
           {% if can_delete or can_revert %}
@@ -132,7 +132,7 @@
             <form method="post" action="{{ url_for('claims.revert_claim', claim_id=c.id) }}" id="revertClaimForm{{ c.id }}" class="d-inline">
               <input type="hidden" name="reason" id="revertClaimReason{{ c.id }}">
               <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
-                      onclick="submitWithReason('revertClaimForm{{ c.id }}','revertClaimReason{{ c.id }}','Revert {{ c.employee.full_name }}\'s claim{{ ' to unaudited? It will go back to the Audit Queue.' if c.status == 'audited' else ' to unchecked? It will go back to the Checker Queue.' }}')">
+                      onclick="submitWithReason('revertClaimForm{{ c.id }}','revertClaimReason{{ c.id }}','Revert {{ c.employee.full_name }}\'s claim{{ ' to unaudited? It will be removed from its payroll batch and go back to the Audit Queue.' if c.status == 'payroll_generated' else ' to unaudited? It will go back to the Audit Queue.' if c.status == 'audited' else ' to unchecked? It will go back to the Checker Queue.' }}')">
                 <i class="bi bi-arrow-counterclockwise"></i> Revert
               </button>
             </form>

@@ -291,6 +291,15 @@
     {% if current_user.role in ['admin', 'tax_compliance'] and claim.status in ['payroll_generated', 'paid', 'closed'] %}
       <span class="badge bg-dark fw-bold"><i class="bi bi-lock-fill"></i> Figures Locked</span>
     {% endif %}
+    {% if claim.status == 'payroll_generated' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
+      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertPayrollClaimForm" class="d-inline">
+        <input type="hidden" name="reason" id="revertPayrollClaimReason">
+        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
+                onclick="submitWithReason('revertPayrollClaimForm','revertPayrollClaimReason','Revert this claim to unaudited? It will be removed from its payroll batch and go back to the Audit Queue.')">
+          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unaudited
+        </button>
+      </form>
+    {% endif %}
     {% if claim.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
       <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm" class="d-inline">
         <input type="hidden" name="reason" id="revertClaimReason">

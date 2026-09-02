@@ -2019,17 +2019,33 @@ def cancel_claim(claim_id):
 @roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_claim(claim_id):
     """Steps a claim back exactly one stage in the Preparer -> Checker ->
-    Audit pipeline: an AUDITED claim reverts to CHECKED (Audit's own
-    approval undone, still Checker-confirmed); a CHECKED claim reverts to
-    SUBMITTED (Checker's own confirmation undone). Each transition requires
-    the role that owns that stage (or Admin) -- Audit can't undo a Checker's
-    confirmation and vice versa."""
+    Audit -> Payroll pipeline: a PAYROLL_GENERATED claim reverts to CHECKED
+    (pulled out of its still-draft batch AND Audit's own approval undone --
+    treated as one action, not two separate reverts, since a batch
+    inclusion and the audit stamp are undone by the same "send this back
+    for re-audit" decision); an AUDITED claim reverts to CHECKED (Audit's
+    own approval undone, still Checker-confirmed); a CHECKED claim reverts
+    to SUBMITTED (Checker's own confirmation undone). Each transition
+    requires the role that owns that stage (or Admin) -- Audit can't undo a
+    Checker's confirmation and vice versa.
+
+    PAYROLL_GENERATED is otherwise HARD_LOCKED (see app.tax) specifically so
+    figures can't be casually recomputed once a claim is batched -- this is
+    the one deliberate, logged, Audit-gated escape hatch, and only reaches
+    that far because the batch is still 'draft' (mark_paid hasn't run, so
+    no money has actually moved yet)."""
     claim = db.session.get(Claim, claim_id)
     if not claim:
         abort(404)
 
     original_status = claim.status
-    if original_status == ClaimStatus.AUDITED.value:
+    if original_status == ClaimStatus.PAYROLL_GENERATED.value:
+        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+            abort(403)
+        new_status = ClaimStatus.CHECKED.value
+        destination_label = "the Audit Queue, removed from its payroll batch"
+        clear_fields = ("audited_by_id", "audited_at")
+    elif original_status == ClaimStatus.AUDITED.value:
         if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
             abort(403)
         new_status = ClaimStatus.CHECKED.value
@@ -2042,7 +2058,7 @@ def revert_claim(claim_id):
         destination_label = "the Checker Queue"
         clear_fields = ("checked_by_id", "checked_at")
     else:
-        flash("Only checked or audited (not yet paid) claims can be reverted.", "danger")
+        flash("Only checked, audited, or payroll-generated (not yet paid) claims can be reverted.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     reason = (request.form.get("reason") or "").strip()
@@ -2050,12 +2066,22 @@ def revert_claim(claim_id):
         flash("A reason is required to revert a claim.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
+    # Collected from whichever claim(s) actually get pulled out of
+    # PAYROLL_GENERATED below -- a claim and its Optical/Dental sibling
+    # could in principle sit in two different batches, so this tracks
+    # every distinct one that needs its total recomputed afterward, not
+    # just the primary claim's.
+    vacated_batch_ids = set()
+
     def _revert(c):
         db.session.add(ClaimCorrection(
             claim_id=c.id, field_changed="status",
             old_value=c.status, new_value=new_status,
             reason=reason, corrected_by_id=current_user.id,
         ))
+        if original_status == ClaimStatus.PAYROLL_GENERATED.value and c.payroll_batch_id is not None:
+            vacated_batch_ids.add(c.payroll_batch_id)
+            c.payroll_batch_id = None
         c.status = new_status
         for field in clear_fields:
             setattr(c, field, None)
@@ -2070,6 +2096,27 @@ def revert_claim(claim_id):
     sibling_reverted = bool(sibling and sibling.status == original_status)
     if sibling_reverted:
         _revert(sibling)
+
+    # Whichever batch(es) just lost a claim need their total recomputed from
+    # whoever's left, or deleted outright if that was the last one. Flush
+    # first so the now-NULL payroll_batch_id is visible to the fresh query
+    # the relationship issues below (it was never loaded earlier in this
+    # request, so this isn't the stale-collection trap a raw FK write
+    # usually is -- see this session's Admin Edit fixes).
+    if vacated_batch_ids:
+        db.session.flush()
+        for batch_id in vacated_batch_ids:
+            batch = db.session.get(PayrollBatch, batch_id)
+            if not batch:
+                continue
+            remaining = batch.claims
+            if remaining:
+                batch.total_amount = sum(
+                    (Decimal(str(c.payroll_due if c.payroll_due is not None else 0)) for c in remaining),
+                    Decimal("0"),
+                )
+            else:
+                db.session.delete(batch)
 
     db.session.commit()
     message = f"Claim #{claim.id} reverted; it's back in {destination_label}."

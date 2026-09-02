@@ -2018,18 +2018,22 @@ def cancel_claim(claim_id):
 
 @claims_bp.route("/<int:claim_id>/revert", methods=["POST"])
 @login_required
-@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_claim(claim_id):
     """Steps a claim back exactly one stage in the Preparer -> Checker ->
     Audit -> Payroll pipeline: a PAYROLL_GENERATED claim reverts to CHECKED
     (pulled out of its still-draft batch AND Audit's own approval undone --
     treated as one action, not two separate reverts, since a batch
     inclusion and the audit stamp are undone by the same "send this back
-    for re-audit" decision); an AUDITED claim reverts to CHECKED (Audit's
-    own approval undone, still Checker-confirmed); a CHECKED claim reverts
-    to SUBMITTED (Checker's own confirmation undone). Each transition
-    requires the role that owns that stage (or Admin) -- Audit can't undo a
-    Checker's confirmation and vice versa.
+    for re-audit" decision), and is the one transition Payroll can also
+    trigger itself (in addition to Audit/Admin/Tax Compliance Officer),
+    since Payroll is the one actually working the batch and may be first to
+    spot something wrong with a claim in it; an AUDITED claim reverts to
+    CHECKED (Audit's own approval undone, still Checker-confirmed); a
+    CHECKED claim reverts to SUBMITTED (Checker's own confirmation undone).
+    Each of those two still requires the role that owns that stage (or
+    Admin/TCO) -- Audit can't undo a Checker's confirmation and vice versa,
+    and Payroll can't touch either of them.
 
     PAYROLL_GENERATED is otherwise HARD_LOCKED (see app.tax) specifically so
     figures can't be casually recomputed once a claim is batched -- this is
@@ -2042,7 +2046,7 @@ def revert_claim(claim_id):
 
     original_status = claim.status
     if original_status == ClaimStatus.PAYROLL_GENERATED.value:
-        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        if current_user.role not in (Role.AUDIT.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
             abort(403)
         new_status = ClaimStatus.CHECKED.value
         destination_label = "the Audit Queue, removed from its payroll batch"

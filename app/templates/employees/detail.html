@@ -95,7 +95,7 @@
 
 <p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] %}

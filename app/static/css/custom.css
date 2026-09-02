@@ -1,5 +1,101 @@
+/* ============================================================
+   Design tokens -- drawn from the LEYECO II cooperative seal
+   (deep utility blue + gold gear), not a generic default palette.
+   Bootstrap 5.3's own components read --bs-* variables directly,
+   so overriding them here reskins buttons/links/badges/etc. app-wide
+   with zero per-page changes. Screen-only: none of this touches the
+   @media print / .print-sheet rules further down, which stay exactly
+   as tuned for physical printing. ============================== */
+:root {
+  --brand-navy: #0b2c55;
+  --brand-navy-dark: #082042;
+  --brand-navy-tint: #eef2f8;
+  --brand-gold: #e8a400;
+  --brand-gold-deep: #9c6f00;
+  --surface: #ffffff;
+  --bg: #f2f4f9;
+  --text: #1c2530;
+  --text-muted: #64707c;
+  --border: #e1e5ec;
+
+  --bs-primary: var(--brand-navy);
+  --bs-primary-rgb: 11, 44, 85;
+  --bs-link-color: var(--brand-navy);
+  --bs-link-color-rgb: 11, 44, 85;
+  --bs-link-hover-color: var(--brand-navy-dark);
+  --bs-link-hover-color-rgb: 8, 32, 66;
+  --bs-body-color: var(--text);
+  --bs-body-bg: var(--bg);
+  --bs-border-color: var(--border);
+}
+
 body {
-  background-color: #f5f6f8;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+h1, h2, h3, h4, h5, h6,
+.navbar-brand, .card-title, .display-6 {
+  font-family: "Manrope", "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* Any cell holding a count or money figure lines its digits up in a
+   column instead of the default proportional spacing jittering column
+   width row to row -- most visible in the Dashboard's benefit tables. */
+.text-end, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.navbar.navbar-brand-theme {
+  background: linear-gradient(180deg, var(--brand-navy) 0%, var(--brand-navy-dark) 100%);
+  box-shadow: 0 2px 8px rgba(8, 32, 66, 0.25);
+}
+
+.table-bordered {
+  --bs-table-border-color: var(--border);
+}
+.table > thead {
+  background-color: var(--brand-navy-tint);
+}
+.table > thead th {
+  color: var(--brand-navy);
+  text-transform: uppercase;
+  font-size: .75rem;
+  letter-spacing: .04em;
+  font-weight: 700;
+  border-bottom-width: 1px;
+}
+.table-hover > tbody > tr:hover > * {
+  background-color: var(--brand-navy-tint);
+}
+
+.card {
+  border-color: var(--border);
+  box-shadow: 0 1px 3px rgba(28, 37, 48, 0.06);
+}
+
+/* Clickable KPI cards on the Dashboard's "Needs Attention" row -- a
+   colored left rail (muted when nothing's waiting, gold when something
+   is) reads faster at a glance than the old plain warning outline, and
+   the hover lift signals they're links without needing extra copy. */
+.kpi-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(28, 37, 48, 0.1);
+}
+.kpi-card.kpi-attention {
+  border-left-color: var(--brand-gold);
+}
+.kpi-figure {
+  font-family: "Manrope", sans-serif;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Prescription item tables: headers stay on one line so they're never

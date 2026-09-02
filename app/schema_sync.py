@@ -29,6 +29,8 @@ it safe to leave in place.
 """
 from sqlalchemy import inspect, text
 
+from app.models import Role
+
 # (table, column, DDL type clause) -- ADD COLUMN syntax is the same across
 # SQLite and Postgres for a plain nullable column.
 ADDITIVE_COLUMNS = [
@@ -37,25 +39,18 @@ ADDITIVE_COLUMNS = [
     ("claim_hospital_charges", "supplier_name", "VARCHAR(255)"),
 ]
 
-# (table, column, new type clause) -- widens a column that turned out too
-# narrow for a value now being stored in it. Postgres enforces VARCHAR(n)
-# length strictly and rejects the write outright; SQLite doesn't enforce it
-# at all (which is exactly how the "tax_compliance_officer" role rename
-# passed local testing and then 500'd in production), so this only runs
-# against Postgres -- SQLite needs nothing here. Safe to re-run: widening a
-# column to a type it's already at least as wide as is a no-op in Postgres.
-WIDENED_COLUMNS = [
-    ("users", "role", "VARCHAR(30)"),
-]
-
 # (old role value, new role value) -- every user currently holding the old
 # value is switched to the new one. Both values must stay simultaneously
 # accepted everywhere in the app (roles_required lists, inline role checks)
 # until this has actually run in production and been confirmed, or a user
 # renamed mid-transition would be locked out between the DB update and the
-# next deploy.
+# next deploy. Pulled from Role rather than hardcoded strings so a value
+# can never drift out of sync with the enum that actually gates access
+# (exactly that drift -- and users.role's VARCHAR(20) not fitting the value
+# -- is what caused this to 500 and then time out the first time; see git
+# history and Role.TAX_COMPLIANCE_OFFICER's comment in models.py).
 ROLE_RENAMES = [
-    ("accounting", "payroll"),
+    (Role.ACCOUNTING.value, Role.PAYROLL.value),
 ]
 
 # (exact username, new role value) -- a one-time, deliberate promotion.
@@ -63,7 +58,7 @@ ROLE_RENAMES = [
 # accepted everywhere the old one was before this runs, or the named user
 # is locked out the instant this UPDATE lands.
 USER_ROLE_ASSIGNMENTS = [
-    ("Jam", "tax_compliance_officer"),
+    ("Jam", Role.TAX_COMPLIANCE_OFFICER.value),
 ]
 
 
@@ -92,12 +87,6 @@ def ensure_schema(app, db):
                     continue
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
                 added.append((table, column))
-
-            if conn.dialect.name != "sqlite":
-                for table, column, new_type in WIDENED_COLUMNS:
-                    if table not in existing_tables:
-                        continue
-                    conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE {new_type}"))
 
             if "users" in existing_tables:
                 for old_role, new_role in ROLE_RENAMES:

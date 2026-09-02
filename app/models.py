@@ -25,12 +25,34 @@ class Role(str, enum.Enum):
     PAYROLL = "payroll"
     ADMIN = "admin"
     # Full Admin-equivalent privileges (see schema_sync.USER_ROLE_ASSIGNMENTS
-    # for the one-time assignment of this role to its first holder).
-    TAX_COMPLIANCE_OFFICER = "tax_compliance_officer"
+    # for the one-time assignment of this role to its first holder). Stored
+    # value is deliberately short -- "tax_compliance_officer" (22 chars)
+    # doesn't fit users.role's VARCHAR(20), and widening that column via
+    # ALTER TABLE hung/timed out against production Postgres (see git
+    # history). _ROLE_DISPLAY_LABELS below carries the full display name
+    # instead of trying to fit it into the stored value.
+    TAX_COMPLIANCE_OFFICER = "tax_compliance"
 
     @classmethod
     def choices(cls):
-        return [(r.value, r.value.replace("_", " ").title()) for r in cls]
+        return [(r.value, _ROLE_DISPLAY_LABELS.get(r.value, r.value.replace("_", " ").title())) for r in cls]
+
+
+# Explicit display names for roles whose stored value doesn't already read
+# naturally once title-cased (see Role.TAX_COMPLIANCE_OFFICER's comment for
+# why the value itself is kept short). Used by Role.choices() and the
+# role_label template filter -- any role not listed here falls back to
+# auto-generating a label from its value.
+_ROLE_DISPLAY_LABELS = {
+    Role.TAX_COMPLIANCE_OFFICER.value: "Tax Compliance Officer",
+}
+
+
+def role_label(value):
+    """Display name for a stored role value -- use this (or the `role_label`
+    Jinja filter) anywhere a role is shown to a user, instead of rendering
+    the raw stored string directly."""
+    return _ROLE_DISPLAY_LABELS.get(value, (value or "").replace("_", " ").title())
 
 
 class UserStatus(str, enum.Enum):
@@ -134,12 +156,7 @@ class User(UserMixin, db.Model):
     middle_name = db.Column(db.String(100), nullable=True)
     position = db.Column(db.String(100), nullable=False)
     department = db.Column(db.String(100), nullable=False)
-    # Widened from String(20) to fit "tax_compliance_officer" (22 chars) --
-    # see schema_sync.WIDENED_COLUMNS for the production ALTER COLUMN that
-    # actually applies this (Postgres enforces VARCHAR(n) length strictly;
-    # SQLite doesn't, which is exactly why this passed local testing but
-    # 500'd in production before that migration existed).
-    role = db.Column(db.String(30), nullable=False)
+    role = db.Column(db.String(20), nullable=False)
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     status = db.Column(db.String(20), nullable=False, default=UserStatus.PENDING.value)

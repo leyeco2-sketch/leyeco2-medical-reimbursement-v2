@@ -29,7 +29,7 @@
       <td>{{ u.full_name }}</td>
       <td>{{ u.position }}</td>
       <td>{{ u.department }}</td>
-      <td><span class="badge bg-info text-dark">{{ u.role }}</span></td>
+      <td><span class="badge bg-info text-dark">{{ u.role|role_label }}</span></td>
       <td>{{ u.username }}</td>
       <td>{{ u.created_at.strftime('%Y-%m-%d %H:%M') if u.created_at else '' }}</td>
       <td class="text-nowrap">
@@ -92,7 +92,7 @@
       <td>{{ u.full_name }}</td>
       <td>{{ u.position }}</td>
       <td>{{ u.department }}</td>
-      <td><span class="badge bg-secondary">{{ u.role }}</span></td>
+      <td><span class="badge bg-secondary">{{ u.role|role_label }}</span></td>
       <td>{{ u.username }}</td>
       <td class="text-nowrap">
         <a href="{{ url_for('admin.edit_user', user_id=u.id) }}" class="btn btn-outline-secondary btn-sm fw-bold"><i class="bi bi-pencil-fill"></i> Update User</a>

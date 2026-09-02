@@ -6,12 +6,12 @@ from flask_login import login_required, current_user
 from app import storage
 from app.extensions import db
 from app.models import (
-    User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory,
+    User, UserStatus, Role, BenefitConfig, FormSignatories, FormSignatoryCategory, Employee,
     Claim, ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
     ClaimCashAdvanceCharge, Prescription, PrescriptionItem, PrescriptionCorrection,
     BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
 )
-from app.admin.forms import BenefitConfigForm, SignatoriesForm
+from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm
 from app.utils import roles_required, current_year
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -135,6 +135,104 @@ def reject_user(user_id):
     user.approved_at = datetime.utcnow()
     db.session.commit()
     flash(f"{user.full_name}'s registration was rejected.", "info")
+    return redirect(url_for("admin.users"))
+
+
+@admin_bp.route("/users/<int:user_id>/edit", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def edit_user(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        flash("User not found.", "danger")
+        return redirect(url_for("admin.users"))
+
+    form = EditUserForm(obj=user)
+    if form.validate_on_submit():
+        new_password = (form.new_password.data or "").strip()
+        confirm_password = (form.confirm_password.data or "").strip()
+        if new_password or confirm_password:
+            if new_password != confirm_password:
+                flash("New Password and Confirm New Password must match.", "danger")
+                return render_template("admin/edit_user.html", form=form, user=user)
+            if len(new_password) < 6:
+                flash("New Password must be at least 6 characters.", "danger")
+                return render_template("admin/edit_user.html", form=form, user=user)
+
+        user.position = form.position.data
+        user.department = form.department.data
+        user.role = form.role.data
+        if new_password:
+            user.set_password(new_password)
+
+        db.session.commit()
+        flash(f"{user.full_name}'s account was updated" + (" (password changed)." if new_password else "."), "success")
+        return redirect(url_for("admin.users"))
+
+    return render_template("admin/edit_user.html", form=form, user=user)
+
+
+def _user_reference_counts(user):
+    """Every place this user could be attributed across the schema, so a
+    hard delete can be blocked with a clear message instead of failing with
+    a raw foreign-key violation in production (none of these columns have
+    ON DELETE SET NULL configured, so even one row pointing at this user
+    blocks the delete). Mirrors employees._employee_history_counts."""
+    checks = [
+        ("registration(s) they approved/rejected", User.query.filter_by(approved_by_id=user.id).count()),
+        ("employee(s) they registered", Employee.query.filter_by(created_by_id=user.id).count()),
+        ("employee(s) they retired", Employee.query.filter_by(retired_by_id=user.id).count()),
+        ("benefit config(s) they created", BenefitConfig.query.filter_by(created_by_id=user.id).count()),
+        ("form signatory setting(s) they updated", FormSignatories.query.filter_by(updated_by_id=user.id).count()),
+        ("prescription(s) they registered", Prescription.query.filter_by(created_by_id=user.id).count()),
+        ("prescription correction(s) they made", PrescriptionCorrection.query.filter_by(corrected_by_id=user.id).count()),
+        ("prescription correction(s) they deleted", PrescriptionCorrection.query.filter_by(deleted_by_id=user.id).count()),
+        ("claim(s) they prepared", Claim.query.filter_by(prepared_by_id=user.id).count()),
+        ("claim(s) they checked", Claim.query.filter_by(checked_by_id=user.id).count()),
+        ("claim(s) they audited", Claim.query.filter_by(audited_by_id=user.id).count()),
+        ("claim(s) they reviewed as Admin", Claim.query.filter_by(admin_reviewed_by_id=user.id).count()),
+        ("claim(s) they cancelled", Claim.query.filter_by(cancelled_by_id=user.id).count()),
+        ("claim correction(s) they made", ClaimCorrection.query.filter_by(corrected_by_id=user.id).count()),
+        ("payroll batch(es) they generated", PayrollBatch.query.filter_by(generated_by_id=user.id).count()),
+        ("payroll batch(es) they marked paid", PayrollBatch.query.filter_by(paid_by_id=user.id).count()),
+        ("benefit adjustment(s) they created", BenefitAdjustment.query.filter_by(created_by_id=user.id).count()),
+        ("adjustment batch(es) they generated", AdjustmentBatch.query.filter_by(generated_by_id=user.id).count()),
+        ("adjustment batch(es) they marked paid", AdjustmentBatch.query.filter_by(paid_by_id=user.id).count()),
+        ("cash advance(s) they prepared", CashAdvance.query.filter_by(prepared_by_id=user.id).count()),
+        ("cash advance liquidation(s) they requested", CashAdvance.query.filter_by(liquidation_requested_by_id=user.id).count()),
+        ("cash advance liquidation(s) they processed", CashAdvance.query.filter_by(liquidated_by_id=user.id).count()),
+    ]
+    return [(label, n) for label, n in checks if n]
+
+
+@admin_bp.route("/users/<int:user_id>/delete", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def delete_user(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        flash("User not found.", "danger")
+        return redirect(url_for("admin.users"))
+
+    if user.id == current_user.id:
+        flash("You can't delete the account you're currently logged in as.", "danger")
+        return redirect(url_for("admin.users"))
+
+    refs = _user_reference_counts(user)
+    if refs:
+        parts = ", ".join(f"{n} {label}" for label, n in refs)
+        flash(
+            f"{user.full_name}'s account can't be permanently deleted -- they have {parts} on file, which "
+            "would corrupt those historical records. Reject them instead to block login while keeping their "
+            "history intact.",
+            "danger",
+        )
+        return redirect(url_for("admin.users"))
+
+    name, username = user.full_name, user.username
+    db.session.delete(user)
+    db.session.commit()
+    flash(f"{name}'s account ({username}) was permanently deleted (had no history on file).", "success")
     return redirect(url_for("admin.users"))
 
 

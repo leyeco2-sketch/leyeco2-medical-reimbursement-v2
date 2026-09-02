@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Edit User{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-7">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title fw-bold"><i class="bi bi-person-gear me-2"></i>Edit User -- {{ user.full_name }}</h5>
+        <p class="text-muted">Username: <strong>{{ user.username }}</strong> &middot; Status: {{ user.status }}</p>
+        <form method="post" novalidate>
+          {{ form.hidden_tag() }}
+          <div class="mb-3">
+            {{ form.position.label(class="form-label") }}
+            {{ form.position(class="form-control text-uppercase") }}
+            {% for e in form.position.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.department.label(class="form-label") }}
+            {{ form.department(class="form-control text-uppercase") }}
+            {% for e in form.department.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.role.label(class="form-label") }}
+            {{ form.role(class="form-select") }}
+            {% for e in form.role.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <hr>
+          <p class="text-muted small">Leave both password fields blank to keep the current password.</p>
+          <div class="mb-3">
+            {{ form.new_password.label(class="form-label") }}
+            {{ form.new_password(class="form-control", autocomplete="new-password") }}
+            {% for e in form.new_password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.confirm_password.label(class="form-label") }}
+            {{ form.confirm_password(class="form-control", autocomplete="new-password") }}
+            {% for e in form.confirm_password.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-check-lg me-1"></i>Save Changes</button>
+            <a href="{{ url_for('admin.users') }}" class="btn btn-outline-secondary">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

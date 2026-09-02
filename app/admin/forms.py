@@ -1,7 +1,8 @@
 from flask_wtf import FlaskForm
-from wtforms import IntegerField, DecimalField, StringField
+from wtforms import IntegerField, DecimalField, StringField, SelectField, PasswordField
 from wtforms.validators import DataRequired, NumberRange, Optional, Length
 
+from app.models import Role
 from app.utils import upper_filter
 
 
@@ -46,3 +47,17 @@ class SignatoriesForm(FlaskForm):
     noted_by_position = StringField(
         "Noted By - Position", validators=[Optional(), Length(max=100)], filters=[upper_filter]
     )
+
+
+class EditUserForm(FlaskForm):
+    """Admin-only editing of an existing user account -- Position, Department,
+    Role, and an optional Password reset. Both password fields are Optional()
+    at the WTForms level and left blank normally; the route (not this form)
+    requires them to match and enforces the minimum length only when Admin
+    actually typed something, since leaving both blank means "keep the
+    current password" and should never fail validation."""
+    position = StringField("Position", validators=[DataRequired(), Length(max=100)], filters=[upper_filter])
+    department = StringField("Department", validators=[DataRequired(), Length(max=100)], filters=[upper_filter])
+    role = SelectField("Role", choices=Role.choices(), validators=[DataRequired()])
+    new_password = PasswordField("New Password (leave blank to keep current)", validators=[Optional()])
+    confirm_password = PasswordField("Confirm New Password", validators=[Optional()])

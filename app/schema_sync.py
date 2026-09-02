@@ -37,6 +37,17 @@ ADDITIVE_COLUMNS = [
     ("claim_hospital_charges", "supplier_name", "VARCHAR(255)"),
 ]
 
+# (table, column, new type clause) -- widens a column that turned out too
+# narrow for a value now being stored in it. Postgres enforces VARCHAR(n)
+# length strictly and rejects the write outright; SQLite doesn't enforce it
+# at all (which is exactly how the "tax_compliance_officer" role rename
+# passed local testing and then 500'd in production), so this only runs
+# against Postgres -- SQLite needs nothing here. Safe to re-run: widening a
+# column to a type it's already at least as wide as is a no-op in Postgres.
+WIDENED_COLUMNS = [
+    ("users", "role", "VARCHAR(30)"),
+]
+
 # (old role value, new role value) -- every user currently holding the old
 # value is switched to the new one. Both values must stay simultaneously
 # accepted everywhere in the app (roles_required lists, inline role checks)
@@ -81,6 +92,12 @@ def ensure_schema(app, db):
                     continue
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
                 added.append((table, column))
+
+            if conn.dialect.name != "sqlite":
+                for table, column, new_type in WIDENED_COLUMNS:
+                    if table not in existing_tables:
+                        continue
+                    conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE {new_type}"))
 
             if "users" in existing_tables:
                 for old_role, new_role in ROLE_RENAMES:

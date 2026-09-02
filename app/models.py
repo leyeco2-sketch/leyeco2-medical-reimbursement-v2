@@ -134,7 +134,12 @@ class User(UserMixin, db.Model):
     middle_name = db.Column(db.String(100), nullable=True)
     position = db.Column(db.String(100), nullable=False)
     department = db.Column(db.String(100), nullable=False)
-    role = db.Column(db.String(20), nullable=False)
+    # Widened from String(20) to fit "tax_compliance_officer" (22 chars) --
+    # see schema_sync.WIDENED_COLUMNS for the production ALTER COLUMN that
+    # actually applies this (Postgres enforces VARCHAR(n) length strictly;
+    # SQLite doesn't, which is exactly why this passed local testing but
+    # 500'd in production before that migration existed).
+    role = db.Column(db.String(30), nullable=False)
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     status = db.Column(db.String(20), nullable=False, default=UserStatus.PENDING.value)

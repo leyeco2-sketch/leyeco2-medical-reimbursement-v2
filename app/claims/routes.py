@@ -986,7 +986,7 @@ def new():
                     has_dosage_info = bool(dosage_dec or unit or period_int)
                     if has_dosage_info and not (dosage_dec and unit and period_int and dosage_dec > 0 and period_int > 0):
                         flash(
-                            f"Row for '{particulars}' is incomplete -- Dosage/Day, Unit, and Prescribed Period are "
+                            f"Row for '{particulars}' is incomplete -- Dosage/Day, Unit, and Medication Period are "
                             "all required together (leave all three blank for a plain lab test with no dosage tracking).",
                             "danger",
                         )

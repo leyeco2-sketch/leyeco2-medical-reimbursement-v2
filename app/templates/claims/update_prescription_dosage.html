@@ -20,7 +20,7 @@
           <tr><th>Prescription Registered</th><td>{{ item.prescription.created_at.strftime('%Y-%m-%d') if item.prescription.created_at else '—' }}</td></tr>
           <tr><th>Last Dosage Update</th><td>{{ latest_update_at.strftime('%Y-%m-%d') if latest_update_at else 'No updates yet' }}</td></tr>
           <tr>
-            <th>Prescribed Period</th>
+            <th>Medication Period</th>
             <td>
               {% if item.prescribed_period_days %}
                 {{ item.prescribed_period_days }} days{{ ' (capped at 90 for maintenance)' if item.is_maintenance and item.prescribed_period_days > 90 else '' }}

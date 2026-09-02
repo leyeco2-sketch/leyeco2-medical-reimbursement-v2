@@ -243,6 +243,16 @@ class _ClaimEntry:
         return sum(values) if values else None
 
     @property
+    def payroll_due(self):
+        values = [c.payroll_due for c in self.active_claims if c.payroll_due is not None]
+        return sum(values) if values else None
+
+    @property
+    def cash_advance_drawn_total(self):
+        values = [c.cash_advance_drawn_total for c in self.active_claims if c.cash_advance_drawn_total is not None]
+        return sum(values) if values else None
+
+    @property
     def tax_amount(self):
         values = [c.tax_snapshot["tax_amount"] for c in self.active_claims if c.tax_snapshot]
         return sum(values) if values else None
@@ -311,7 +321,7 @@ def _consolidate_payroll_by_benefit(claims):
         for emp_id in emp_order:
             emp_claims = by_employee[emp_id]
             totals = {"benefit": Decimal("0"), "nontaxable": Decimal("0"), "taxable": Decimal("0"),
-                      "tax": Decimal("0"), "net": Decimal("0")}
+                      "tax": Decimal("0"), "cash_advance": Decimal("0"), "net": Decimal("0")}
             for c in emp_claims:
                 snap = c.tax_snapshot or {}
                 nontaxable = Decimal(str(snap.get("nontaxable_portion", 0)))
@@ -324,11 +334,21 @@ def _consolidate_payroll_by_benefit(claims):
                 # the grossed-up total (net + tax), not the raw claimed amount,
                 # same convention as the Medical Allowance/HMO print register.
                 benefit = (net + tax) if is_hmo else Decimal(str(snap.get("gross_claimed", 0)))
+                # A Hospital claim charged to a cash advance already had this
+                # much handed to the employee up front -- deduct it here so
+                # "Net Pay" is what's actually still owed through Payroll,
+                # not the full entitlement paid out a second time. Floored at
+                # 0 (an advance that overshot the final entitlement is a
+                # separate recovery, not a negative payroll line -- see
+                # Claim.payroll_due).
+                cash_advance = Decimal(str(c.cash_advance_drawn_total or 0))
+                net_payable = max(net - cash_advance, Decimal("0"))
                 totals["benefit"] += benefit
                 totals["nontaxable"] += nontaxable
                 totals["taxable"] += taxable
                 totals["tax"] += tax
-                totals["net"] += net
+                totals["cash_advance"] += cash_advance
+                totals["net"] += net_payable
             rows.append({
                 "employee": emp_claims[0].employee,
                 "claim_ids": [c.id for c in emp_claims],
@@ -338,7 +358,7 @@ def _consolidate_payroll_by_benefit(claims):
 
         subtotal = {
             key: sum((r[key] for r in rows), Decimal("0"))
-            for key in ("benefit", "nontaxable", "taxable", "tax", "net")
+            for key in ("benefit", "nontaxable", "taxable", "tax", "cash_advance", "net")
         }
         sections.append({
             "benefit_type": bt.value,
@@ -3295,7 +3315,10 @@ def generate_payroll():
         return redirect(url_for("claims.index", tab="payroll"))
 
     period_label = (request.form.get("period_label") or date.today().strftime("%B %Y")).strip()
-    total = sum((Decimal(str(c.net_reimbursable or 0)) for c in claims), Decimal("0"))
+    # payroll_due, not net_reimbursable -- a Hospital claim already paid out
+    # via a cash advance only has its shortfall (if any) still due through
+    # Payroll; paying the full net_reimbursable again would double-pay it.
+    total = sum((Decimal(str(c.payroll_due if c.payroll_due is not None else 0)) for c in claims), Decimal("0"))
 
     batch = PayrollBatch(period_label=period_label, generated_by_id=current_user.id, total_amount=total)
     db.session.add(batch)
@@ -3349,7 +3372,7 @@ def payroll_print(batch_id):
     sections = _consolidate_payroll_by_benefit(batch.claims)
     grand_total = {
         key: sum((s["subtotal"][key] for s in sections), Decimal("0"))
-        for key in ("benefit", "nontaxable", "taxable", "tax", "net")
+        for key in ("benefit", "nontaxable", "taxable", "tax", "cash_advance", "net")
     }
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
     return render_template(
@@ -3368,15 +3391,21 @@ def payroll_csv(batch_id):
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["Control No.", "Employee", "Benefit Type", "Gross Claimed", "Tax", "Net Reimbursable"])
+    writer.writerow([
+        "Control No.", "Employee", "Benefit Type", "Gross Claimed", "Tax", "Net Reimbursable",
+        "Less: Cash Advance", "Net Payable",
+    ])
     for c in batch.claims:
         snap = c.tax_snapshot or {}
+        # Net Payable, not Net Reimbursable, is what's actually still owed
+        # through this payroll batch -- see Claim.payroll_due.
         writer.writerow([
             c.form_number or "", c.employee.full_name, c.benefit_type_enum.name.title(),
             snap.get("gross_claimed", 0), snap.get("tax_amount", 0), snap.get("net_reimbursable", 0),
+            float(c.cash_advance_drawn_total or 0), c.payroll_due if c.payroll_due is not None else 0,
         ])
     writer.writerow([])
-    writer.writerow(["", "", "", "", "Total", float(batch.total_amount)])
+    writer.writerow(["", "", "", "", "", "", "Total", float(batch.total_amount)])
 
     return Response(
         buffer.getvalue(),

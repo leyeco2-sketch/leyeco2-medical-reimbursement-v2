@@ -813,7 +813,7 @@
         </div>
       </div>
       <table class="table table-bordered bg-white">
-        <thead><tr><th></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Net Reimbursable</th><th>Audited By</th></tr></thead>
+        <thead><tr><th></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
         <tbody>
         {% for c in payroll_claims %}
           <tr>
@@ -821,7 +821,12 @@
             <td>{{ c.benefit_label }}{% if c.is_group and c.spans_multiple_employees %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
             <td>{{ c.form_number or '—' }}</td>
             <td>{{ c.employee_display }}</td>
-            <td>{{ c.net_reimbursable|money }}</td>
+            <td>
+              {{ c.payroll_due|money }}
+              {% if c.cash_advance_drawn_total %}
+              <div class="small text-muted" title="Net Reimbursable {{ c.net_reimbursable|money }} less {{ c.cash_advance_drawn_total|money }} already drawn from a cash advance">already advanced {{ c.cash_advance_drawn_total|money }}</div>
+              {% endif %}
+            </td>
             <td>{{ c.audited_by.full_name if c.audited_by else '' }}</td>
           </tr>
         {% else %}

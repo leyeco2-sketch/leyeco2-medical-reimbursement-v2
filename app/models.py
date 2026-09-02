@@ -740,6 +740,23 @@ class Claim(db.Model):
             return None
         return float(net) - float(advanced)
 
+    @property
+    def payroll_due(self):
+        """The amount that still needs to move through Payroll for this
+        claim -- net_reimbursable for an ordinary claim, but only the
+        shortfall (if any) for one already paid out via a Hospital cash
+        advance, since the advance already covered part or all of it up
+        front; paying the full net_reimbursable again through Payroll on
+        top of that would double-pay the employee. Floors at 0 rather than
+        going negative when the advance covered MORE than the final
+        entitlement -- that excess is a separate recovery matter (see
+        cash_advance_liquidation's tax_ceiling_shortfall), not something
+        Payroll disburses."""
+        adjustment = self.cash_adjustment
+        if adjustment is None:
+            return self.net_reimbursable
+        return max(adjustment, 0.0)
+
     def __repr__(self):
         return f"<Claim {self.id} {self.benefit_type} {self.amount_claimed}>"
 

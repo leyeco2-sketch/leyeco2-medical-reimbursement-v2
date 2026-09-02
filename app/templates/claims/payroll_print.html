@@ -3,12 +3,13 @@
 
 {% macro payroll_colgroup() %}
 <colgroup>
-  <col style="width:32%">
+  <col style="width:26%">
+  <col style="width:10%">
+  <col style="width:10%">
+  <col style="width:10%">
+  <col style="width:10%">
   <col style="width:11%">
-  <col style="width:11%">
-  <col style="width:11%">
-  <col style="width:11%">
-  <col style="width:11%">
+  <col style="width:10%">
   <col style="width:13%">
 </colgroup>
 {% endmacro %}
@@ -39,6 +40,13 @@
     <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
     <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
   </div>
+  {% if grand_total.cash_advance %}
+  <p class="text-muted small text-center mb-2">
+    "Less: Cash Advance" deducts what a Hospital claim already received via a cash advance at filing --
+    Net Pay is only what's still owed. An advance that exceeded the final entitlement is recovered
+    separately via that cash advance's own Liquidation Form, not shown here.
+  </p>
+  {% endif %}
   <hr>
 
   {% for section in sections %}
@@ -53,6 +61,7 @@
         <th class="text-end">Non-Taxable</th>
         <th class="text-end">Taxable</th>
         <th class="text-end">Tax</th>
+        <th class="text-end">Less: Cash Advance</th>
         <th class="text-end">Net Pay</th>
         <th>Employee Signature</th>
       </tr>
@@ -65,6 +74,7 @@
         <td class="text-end">{{ row.nontaxable|money }}</td>
         <td class="text-end">{{ row.taxable|money }}</td>
         <td class="text-end">{{ row.tax|money }}</td>
+        <td class="text-end">{{ row.cash_advance|money if row.cash_advance else '—' }}</td>
         <td class="text-end">{{ row.net|money }}</td>
         <td>&nbsp;</td>
       </tr>
@@ -77,6 +87,7 @@
         <td class="text-end">{{ section.subtotal.nontaxable|money }}</td>
         <td class="text-end">{{ section.subtotal.taxable|money }}</td>
         <td class="text-end">{{ section.subtotal.tax|money }}</td>
+        <td class="text-end">{{ section.subtotal.cash_advance|money if section.subtotal.cash_advance else '—' }}</td>
         <td class="text-end">{{ section.subtotal.net|money }}</td>
         <td></td>
       </tr>
@@ -96,6 +107,7 @@
       <td class="text-end">{{ grand_total.nontaxable|money }}</td>
       <td class="text-end">{{ grand_total.taxable|money }}</td>
       <td class="text-end">{{ grand_total.tax|money }}</td>
+      <td class="text-end">{{ grand_total.cash_advance|money if grand_total.cash_advance else '—' }}</td>
       <td class="text-end">{{ grand_total.net|money }}</td>
       <td></td>
     </tr>

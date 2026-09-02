@@ -279,19 +279,19 @@
     {% if claim.benefit_type in ['optical', 'dental', 'medical'] %}
       <a class="btn btn-outline-primary btn-sm fw-bold" href="{{ url_for('claims.print_form', claim_id=claim.id) }}" target="_blank"><i class="bi bi-printer-fill"></i> Print Form</a>
     {% endif %}
-    {% if current_user.role in ['checker', 'admin'] and claim.status == 'submitted' %}
+    {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and claim.status == 'submitted' %}
       <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.checker_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Check / Correct</a>
     {% endif %}
-    {% if current_user.role in ['audit', 'admin'] and claim.status == 'checked' %}
+    {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and claim.status == 'checked' %}
       <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Audit / Correct</a>
     {% endif %}
-    {% if current_user.role == 'admin' and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
+    {% if current_user.role in ['admin', 'tax_compliance'] and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
       <a class="btn btn-outline-dark btn-sm fw-bold" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill"></i> Admin Edit</a>
     {% endif %}
-    {% if current_user.role == 'admin' and claim.status in ['payroll_generated', 'paid', 'closed'] %}
+    {% if current_user.role in ['admin', 'tax_compliance'] and claim.status in ['payroll_generated', 'paid', 'closed'] %}
       <span class="badge bg-dark fw-bold"><i class="bi bi-lock-fill"></i> Figures Locked</span>
     {% endif %}
-    {% if claim.status == 'audited' and current_user.role in ['audit', 'admin'] %}
+    {% if claim.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
       <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm" class="d-inline">
         <input type="hidden" name="reason" id="revertClaimReason">
         <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
@@ -300,7 +300,7 @@
         </button>
       </form>
     {% endif %}
-    {% if claim.status == 'checked' and current_user.role in ['checker', 'admin'] %}
+    {% if claim.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance'] %}
       <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertCheckedClaimForm" class="d-inline">
         <input type="hidden" name="reason" id="revertCheckedClaimReason">
         <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
@@ -309,7 +309,7 @@
         </button>
       </form>
     {% endif %}
-    {% if claim.status in ['submitted', 'checked'] and (current_user.role == 'admin' or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+    {% if claim.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
       <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=claim.id) }}" id="deleteClaimForm" class="d-inline">
         <input type="hidden" name="reason" id="deleteClaimReason">
         <button type="button" class="btn btn-outline-danger btn-sm fw-bold"

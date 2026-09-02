@@ -979,7 +979,7 @@
                 <i class="bi bi-printer-fill me-1"></i>Liquidation Form
               </a>
 
-              {% if advance.status == 'open' and current_user.role in ['preparer', 'admin'] %}
+              {% if advance.status == 'open' and current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
               <form method="post" action="{{ url_for('claims.request_cash_advance_liquidation', advance_id=advance.id) }}" id="requestLiquidationForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-outline-warning fw-bold"
@@ -989,7 +989,7 @@
               </form>
               {% endif %}
 
-              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'admin'] %}
+              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
               <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}" id="confirmLiquidationForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-success fw-bold"

@@ -26,7 +26,7 @@ def create_app(config_class=Config):
     login_manager.init_app(app)
     migrate.init_app(app, db)
 
-    from app.models import User, UserStatus
+    from app.models import User, UserStatus, Role
     from flask_login import current_user
 
     @login_manager.user_loader
@@ -35,7 +35,7 @@ def create_app(config_class=Config):
 
     @app.context_processor
     def inject_pending_user_count():
-        if current_user.is_authenticated and current_user.role == "admin":
+        if current_user.is_authenticated and current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
             count = User.query.filter_by(status=UserStatus.PENDING.value).count()
             return {"pending_user_count": count}
         return {"pending_user_count": 0}

@@ -4,7 +4,7 @@
 <div class="no-print d-flex justify-content-between align-items-center mb-3">
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.index') }}"><i class="bi bi-arrow-left"></i> Back to Claims Workspace</a>
   <div>
-    {% if current_user.role in ['checker', 'admin'] and pending_check_count > 0 %}
+    {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and pending_check_count > 0 %}
     <form method="post" action="{{ url_for('claims.checker_batch_check') }}" class="d-inline" id="registerCheckForm">
       <input type="hidden" name="claim_ids" value="{{ pending_check_ids_csv }}">
       <input type="hidden" name="next" value="{{ self_url }}">
@@ -13,7 +13,7 @@
       </button>
     </form>
     {% endif %}
-    {% if current_user.role in ['audit', 'admin'] and pending_count > 0 %}
+    {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and pending_count > 0 %}
     <form method="post" action="{{ url_for('claims.audit_batch_approve') }}" class="d-inline" id="registerAuditForm">
       <input type="hidden" name="claim_ids" value="{{ pending_ids_csv }}">
       <input type="hidden" name="next" value="{{ self_url }}">
@@ -22,18 +22,18 @@
       </button>
     </form>
     {% endif %}
-    {% if current_user.role in ['preparer', 'checker', 'audit', 'admin'] %}
+    {% if current_user.role in ['preparer', 'checker', 'audit', 'admin', 'tax_compliance'] %}
     <form id="batchBulkActionForm" method="post" class="d-inline">
       <input type="hidden" name="next" value="{{ self_url }}">
       <input type="hidden" name="reason" id="bulkActionReason">
     </form>
-    {% if current_user.role in ['preparer', 'admin'] %}
+    {% if current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
     <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_cancel_claims') }}"
             id="bulkDeleteBtn" class="btn btn-outline-danger btn-sm fw-bold" disabled>
       <i class="bi bi-trash-fill"></i> Delete Selected (<span id="bulkDeleteCount">0</span>)
     </button>
     {% endif %}
-    {% if current_user.role in ['checker', 'audit', 'admin'] %}
+    {% if current_user.role in ['checker', 'audit', 'admin', 'tax_compliance'] %}
     <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_revert_claims') }}"
             id="bulkRevertBtn" class="btn btn-outline-secondary btn-sm fw-bold" disabled>
       <i class="bi bi-arrow-counterclockwise"></i> Revert Selected (<span id="bulkRevertCount">0</span>)
@@ -111,8 +111,8 @@
       {% set is_hmo = c.benefit_type == 'hmo_premium' %}
       {% set row_benefit = (snap.get('net_reimbursable', 0) + snap.get('tax_amount', 0)) if is_hmo else snap.get('gross_claimed', 0) %}
       {% set row_taxable = row_benefit if is_hmo else snap.get('taxable_portion', 0) %}
-      {% set can_delete = c.status in ['submitted', 'checked'] and (current_user.role == 'admin' or (current_user.role == 'preparer' and c.prepared_by_id == current_user.id)) %}
-      {% set can_revert = (c.status == 'audited' and current_user.role in ['audit', 'admin']) or (c.status == 'checked' and current_user.role in ['checker', 'admin']) %}
+      {% set can_delete = c.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.prepared_by_id == current_user.id)) %}
+      {% set can_revert = (c.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance']) or (c.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance']) %}
       <tr class="{{ 'text-muted' if c.is_cancelled }}">
         <td class="no-print">
           {% if can_delete or can_revert %}

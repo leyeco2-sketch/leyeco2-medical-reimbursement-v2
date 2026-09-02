@@ -52,6 +52,37 @@
 <p class="text-muted">No pending registrations.</p>
 {% endif %}
 
+<h3 class="fw-bold mt-4">
+  <i class="bi bi-pencil-square me-2"></i>Pending Update Requests
+  {% if pending_updates %}<span class="badge rounded-pill bg-danger">{{ pending_updates|length }}</span>{% endif %}
+</h3>
+{% if pending_updates %}
+<table class="table table-bordered bg-white">
+  <thead><tr><th>User</th><th>Requested Position</th><th>Requested Department</th><th>Password</th><th>Requested</th><th></th></tr></thead>
+  <tbody>
+  {% for r in pending_updates %}
+    <tr>
+      <td>{{ r.user.full_name }} ({{ r.user.username }})</td>
+      <td>{{ r.requested_position or '—' }}</td>
+      <td>{{ r.requested_department or '—' }}</td>
+      <td>{% if r.requests_password_change %}<span class="badge bg-warning text-dark">Change requested</span>{% else %}—{% endif %}</td>
+      <td>{{ r.requested_at.strftime('%Y-%m-%d %H:%M') if r.requested_at else '' }}</td>
+      <td class="text-nowrap">
+        <form method="post" action="{{ url_for('admin.approve_update_request', request_id=r.id) }}" class="d-inline">
+          <button class="btn btn-success btn-sm fw-bold"><i class="bi bi-check-lg"></i> Approve</button>
+        </form>
+        <form method="post" action="{{ url_for('admin.reject_update_request', request_id=r.id) }}" class="d-inline">
+          <button class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('Reject this update request?')"><i class="bi bi-x-lg"></i> Reject</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="text-muted">No pending update requests.</p>
+{% endif %}
+
 <h3 class="fw-bold mt-4"><i class="bi bi-people-fill me-2"></i>Approved Users</h3>
 <table class="table table-bordered bg-white">
   <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Role</th><th>Username</th><th></th></tr></thead>
@@ -65,6 +96,7 @@
       <td>{{ u.username }}</td>
       <td class="text-nowrap">
         <a href="{{ url_for('admin.edit_user', user_id=u.id) }}" class="btn btn-outline-secondary btn-sm fw-bold"><i class="bi bi-pencil-fill"></i> Update User</a>
+        <a href="{{ url_for('admin.merge_user', user_id=u.id) }}" class="btn btn-outline-secondary btn-sm fw-bold"><i class="bi bi-arrow-left-right"></i> Merge Into...</a>
         {% if u.id != current_user.id %}
         <form method="post" action="{{ url_for('admin.delete_user', user_id=u.id) }}" class="d-inline">
           <button class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('Permanently delete {{ u.username }}\'s account? This cannot be undone.')"><i class="bi bi-trash-fill"></i> Delete</button>

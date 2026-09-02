@@ -3,9 +3,11 @@ import hmac
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, abort
 from flask_login import login_user, logout_user, login_required, current_user
 
+from werkzeug.security import generate_password_hash
+
 from app.extensions import db
-from app.models import User, UserStatus, Role
-from app.auth.forms import LoginForm, RegisterForm, SetupAdminForm
+from app.models import User, UserStatus, Role, ProfileUpdateRequest
+from app.auth.forms import LoginForm, RegisterForm, SetupAdminForm, ProfileUpdateRequestForm
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
@@ -74,7 +76,9 @@ def login():
 
     login_form = LoginForm(prefix="login")
     register_form = RegisterForm(prefix="register")
+    update_request_form = ProfileUpdateRequestForm(prefix="update")
     open_register_modal = False
+    open_update_modal = False
 
     if request.method == "POST" and request.form.get("form_name") == "login":
         if login_form.validate_on_submit():
@@ -112,11 +116,45 @@ def login():
                 flash("Registration submitted. An Admin must approve your account before you can log in.", "success")
                 return redirect(url_for("auth.login"))
 
+    if request.method == "POST" and request.form.get("form_name") == "update_request":
+        open_update_modal = True
+        if update_request_form.validate_on_submit():
+            target_user = User.query.filter_by(username=update_request_form.username.data.strip()).first()
+            if not target_user:
+                flash("No account found with that username.", "danger")
+            else:
+                position = (update_request_form.position.data or "").strip() or None
+                department = (update_request_form.department.data or "").strip() or None
+                new_password = (update_request_form.new_password.data or "").strip()
+                confirm_password = (update_request_form.confirm_password.data or "").strip()
+
+                if not position and not department and not new_password:
+                    flash("Enter at least one change -- New Position, New Department, or a New Password.", "danger")
+                elif (new_password or confirm_password) and new_password != confirm_password:
+                    flash("New Password and Confirm New Password must match.", "danger")
+                elif new_password and len(new_password) < 6:
+                    flash("New Password must be at least 6 characters.", "danger")
+                else:
+                    db.session.add(ProfileUpdateRequest(
+                        user_id=target_user.id,
+                        requested_position=position,
+                        requested_department=department,
+                        # Hashed immediately, same as a normal password ever is
+                        # -- Admin approving this request never sees the
+                        # plaintext, only that a change was requested.
+                        new_password_hash=generate_password_hash(new_password) if new_password else None,
+                    ))
+                    db.session.commit()
+                    flash("Your update request was submitted -- an Admin will review and approve it.", "success")
+                    return redirect(url_for("auth.login"))
+
     return render_template(
         "auth/login.html",
         login_form=login_form,
         register_form=register_form,
+        update_request_form=update_request_form,
         open_register_modal=open_register_modal,
+        open_update_modal=open_update_modal,
     )
 
 

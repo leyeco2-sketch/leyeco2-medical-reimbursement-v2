@@ -22,7 +22,7 @@ def _as_originally_submitted(claim, field_name):
 def _event(timestamp, actor, action, entity, details, category):
     return {
         "timestamp": timestamp,
-        "actor": actor.full_name if actor else "(system)",
+        "actor": f"{actor.full_name} ({actor.username})" if actor else "(system)",
         "actor_role": actor.role if actor else "",
         "action": action,
         "entity": entity,

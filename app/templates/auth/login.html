@@ -26,6 +26,10 @@
           <span>Not yet registered?</span>
           <button type="button" class="btn btn-link fw-bold" data-bs-toggle="modal" data-bs-target="#registerModal"><i class="bi bi-person-plus-fill"></i> Register</button>
         </div>
+        <div class="text-center">
+          <span>Need to update your account?</span>
+          <button type="button" class="btn btn-link fw-bold" data-bs-toggle="modal" data-bs-target="#updateRequestModal"><i class="bi bi-person-gear"></i> Update User</button>
+        </div>
       </div>
     </div>
   </div>
@@ -90,6 +94,54 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-send-check-fill me-1"></i>Submit Registration</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade {{ 'show' if open_update_modal else '' }}" id="updateRequestModal" tabindex="-1"
+     {% if open_update_modal %}style="display:block;background:rgba(0,0,0,.5);"{% endif %}>
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('auth.login') }}">
+        {{ update_request_form.hidden_tag() }}
+        <input type="hidden" name="form_name" value="update_request">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-person-gear me-2"></i>Request an Account Update</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="text-muted small">
+            Enter your username and whatever you want changed -- Admin reviews and approves every request
+            before it takes effect. No current password needed, so this also works if you've forgotten it.
+          </p>
+          <div class="mb-2">
+            {{ update_request_form.username.label(class="form-label") }}
+            {{ update_request_form.username(class="form-control", autofocus=true) }}
+            {% for e in update_request_form.username.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ update_request_form.position.label(class="form-label") }}
+            {{ update_request_form.position(class="form-control text-uppercase") }}
+          </div>
+          <div class="mb-2">
+            {{ update_request_form.department.label(class="form-label") }}
+            {{ update_request_form.department(class="form-control text-uppercase") }}
+          </div>
+          <hr>
+          <div class="mb-2">
+            {{ update_request_form.new_password.label(class="form-label") }}
+            {{ update_request_form.new_password(class="form-control", autocomplete="new-password") }}
+          </div>
+          <div class="mb-2">
+            {{ update_request_form.confirm_password.label(class="form-label") }}
+            {{ update_request_form.confirm_password(class="form-control", autocomplete="new-password") }}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-send-check-fill me-1"></i>Submit Request</button>
         </div>
       </form>
     </div>

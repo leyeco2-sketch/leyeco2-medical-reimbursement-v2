@@ -956,3 +956,49 @@ class ClaimCashAdvanceCharge(db.Model):
 
     def __repr__(self):
         return f"<ClaimCashAdvanceCharge claim={self.claim_id} advance={self.cash_advance_id} amount={self.amount}>"
+
+
+class ProfileUpdateRequestStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class ProfileUpdateRequest(db.Model):
+    """A self-service request to change one's own Position, Department,
+    and/or Password -- submitted from the login page (next to Register) by
+    anyone who can type their own username, no current password needed
+    (this is also how someone who forgot their password gets a new one).
+    Never applied on submission: Admin reviews and approves or rejects it,
+    same as a new registration -- see admin.approve_update_request. Only
+    reaching the actual account after Admin approval is the safety net for
+    the weak "just knows the username" identity check.
+
+    new_password_hash is hashed at submission time via generate_password_hash,
+    exactly like a normal password ever is in this system -- never stored or
+    displayed in plaintext anywhere, so an Admin approving a password change
+    can see THAT one was requested but never what the new password actually
+    is."""
+    __tablename__ = "profile_update_requests"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+
+    requested_position = db.Column(db.String(100), nullable=True)
+    requested_department = db.Column(db.String(100), nullable=True)
+    new_password_hash = db.Column(db.String(255), nullable=True)
+
+    status = db.Column(db.String(20), nullable=False, default=ProfileUpdateRequestStatus.PENDING.value)
+    requested_at = db.Column(db.DateTime, default=datetime.utcnow)
+    reviewed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship("User", foreign_keys=[user_id])
+    reviewed_by = db.relationship("User", foreign_keys=[reviewed_by_id])
+
+    @property
+    def requests_password_change(self):
+        return self.new_password_hash is not None
+
+    def __repr__(self):
+        return f"<ProfileUpdateRequest user={self.user_id} status={self.status}>"

@@ -10,6 +10,7 @@ from app.models import (
     Claim, ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
     ClaimCashAdvanceCharge, Prescription, PrescriptionItem, PrescriptionCorrection,
     BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
+    ProfileUpdateRequest, ProfileUpdateRequestStatus,
 )
 from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm
 from app.utils import roles_required, current_year
@@ -103,7 +104,55 @@ def sync_schema():
 def users():
     pending = User.query.filter_by(status=UserStatus.PENDING.value).order_by(User.created_at).all()
     approved = User.query.filter_by(status=UserStatus.APPROVED.value).order_by(User.surname, User.first_name).all()
-    return render_template("admin/users.html", pending=pending, approved=approved)
+    pending_updates = ProfileUpdateRequest.query.filter_by(
+        status=ProfileUpdateRequestStatus.PENDING.value
+    ).order_by(ProfileUpdateRequest.requested_at).all()
+    return render_template("admin/users.html", pending=pending, approved=approved, pending_updates=pending_updates)
+
+
+@admin_bp.route("/users/update-requests/<int:request_id>/approve", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def approve_update_request(request_id):
+    req = db.session.get(ProfileUpdateRequest, request_id)
+    if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
+        flash("Update request not found or already reviewed.", "danger")
+        return redirect(url_for("admin.users"))
+
+    user = req.user
+    if req.requested_position:
+        user.position = req.requested_position
+    if req.requested_department:
+        user.department = req.requested_department
+    if req.new_password_hash:
+        # Already hashed at submission time (see ProfileUpdateRequestForm's
+        # handling in auth.login) -- copied over directly rather than through
+        # set_password() since we never have the plaintext to hash here.
+        user.password_hash = req.new_password_hash
+
+    req.status = ProfileUpdateRequestStatus.APPROVED.value
+    req.reviewed_by_id = current_user.id
+    req.reviewed_at = datetime.utcnow()
+    db.session.commit()
+    flash(f"{user.full_name}'s update request was approved and applied.", "success")
+    return redirect(url_for("admin.users"))
+
+
+@admin_bp.route("/users/update-requests/<int:request_id>/reject", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def reject_update_request(request_id):
+    req = db.session.get(ProfileUpdateRequest, request_id)
+    if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
+        flash("Update request not found or already reviewed.", "danger")
+        return redirect(url_for("admin.users"))
+
+    req.status = ProfileUpdateRequestStatus.REJECTED.value
+    req.reviewed_by_id = current_user.id
+    req.reviewed_at = datetime.utcnow()
+    db.session.commit()
+    flash(f"{req.user.full_name}'s update request was rejected.", "info")
+    return redirect(url_for("admin.users"))
 
 
 @admin_bp.route("/users/<int:user_id>/approve", methods=["POST"])
@@ -172,37 +221,61 @@ def edit_user(user_id):
     return render_template("admin/edit_user.html", form=form, user=user)
 
 
+# Every place a user could be attributed across the schema -- (label, model,
+# FK column name). Shared by _user_reference_counts (read-only, blocks a
+# hard delete with a clear message instead of a raw foreign-key violation in
+# production) and _reassign_user_references (the actual bulk move used by
+# admin.merge_user to consolidate a duplicate/typo'd account's history into
+# the correct one before deleting the duplicate).
+_USER_REFERENCE_FIELDS = [
+    ("registration(s) they approved/rejected", User, "approved_by_id"),
+    ("employee(s) they registered", Employee, "created_by_id"),
+    ("employee(s) they retired", Employee, "retired_by_id"),
+    ("benefit config(s) they created", BenefitConfig, "created_by_id"),
+    ("form signatory setting(s) they updated", FormSignatories, "updated_by_id"),
+    ("prescription(s) they registered", Prescription, "created_by_id"),
+    ("prescription correction(s) they made", PrescriptionCorrection, "corrected_by_id"),
+    ("prescription correction(s) they deleted", PrescriptionCorrection, "deleted_by_id"),
+    ("claim(s) they prepared", Claim, "prepared_by_id"),
+    ("claim(s) they checked", Claim, "checked_by_id"),
+    ("claim(s) they audited", Claim, "audited_by_id"),
+    ("claim(s) they reviewed as Admin", Claim, "admin_reviewed_by_id"),
+    ("claim(s) they cancelled", Claim, "cancelled_by_id"),
+    ("claim correction(s) they made", ClaimCorrection, "corrected_by_id"),
+    ("payroll batch(es) they generated", PayrollBatch, "generated_by_id"),
+    ("payroll batch(es) they marked paid", PayrollBatch, "paid_by_id"),
+    ("benefit adjustment(s) they created", BenefitAdjustment, "created_by_id"),
+    ("adjustment batch(es) they generated", AdjustmentBatch, "generated_by_id"),
+    ("adjustment batch(es) they marked paid", AdjustmentBatch, "paid_by_id"),
+    ("cash advance(s) they prepared", CashAdvance, "prepared_by_id"),
+    ("cash advance liquidation(s) they requested", CashAdvance, "liquidation_requested_by_id"),
+    ("cash advance liquidation(s) they processed", CashAdvance, "liquidated_by_id"),
+]
+
+
 def _user_reference_counts(user):
-    """Every place this user could be attributed across the schema, so a
-    hard delete can be blocked with a clear message instead of failing with
-    a raw foreign-key violation in production (none of these columns have
-    ON DELETE SET NULL configured, so even one row pointing at this user
-    blocks the delete). Mirrors employees._employee_history_counts."""
-    checks = [
-        ("registration(s) they approved/rejected", User.query.filter_by(approved_by_id=user.id).count()),
-        ("employee(s) they registered", Employee.query.filter_by(created_by_id=user.id).count()),
-        ("employee(s) they retired", Employee.query.filter_by(retired_by_id=user.id).count()),
-        ("benefit config(s) they created", BenefitConfig.query.filter_by(created_by_id=user.id).count()),
-        ("form signatory setting(s) they updated", FormSignatories.query.filter_by(updated_by_id=user.id).count()),
-        ("prescription(s) they registered", Prescription.query.filter_by(created_by_id=user.id).count()),
-        ("prescription correction(s) they made", PrescriptionCorrection.query.filter_by(corrected_by_id=user.id).count()),
-        ("prescription correction(s) they deleted", PrescriptionCorrection.query.filter_by(deleted_by_id=user.id).count()),
-        ("claim(s) they prepared", Claim.query.filter_by(prepared_by_id=user.id).count()),
-        ("claim(s) they checked", Claim.query.filter_by(checked_by_id=user.id).count()),
-        ("claim(s) they audited", Claim.query.filter_by(audited_by_id=user.id).count()),
-        ("claim(s) they reviewed as Admin", Claim.query.filter_by(admin_reviewed_by_id=user.id).count()),
-        ("claim(s) they cancelled", Claim.query.filter_by(cancelled_by_id=user.id).count()),
-        ("claim correction(s) they made", ClaimCorrection.query.filter_by(corrected_by_id=user.id).count()),
-        ("payroll batch(es) they generated", PayrollBatch.query.filter_by(generated_by_id=user.id).count()),
-        ("payroll batch(es) they marked paid", PayrollBatch.query.filter_by(paid_by_id=user.id).count()),
-        ("benefit adjustment(s) they created", BenefitAdjustment.query.filter_by(created_by_id=user.id).count()),
-        ("adjustment batch(es) they generated", AdjustmentBatch.query.filter_by(generated_by_id=user.id).count()),
-        ("adjustment batch(es) they marked paid", AdjustmentBatch.query.filter_by(paid_by_id=user.id).count()),
-        ("cash advance(s) they prepared", CashAdvance.query.filter_by(prepared_by_id=user.id).count()),
-        ("cash advance liquidation(s) they requested", CashAdvance.query.filter_by(liquidation_requested_by_id=user.id).count()),
-        ("cash advance liquidation(s) they processed", CashAdvance.query.filter_by(liquidated_by_id=user.id).count()),
-    ]
-    return [(label, n) for label, n in checks if n]
+    """Read-only: how many rows point at this user in each place, so a hard
+    delete can be blocked with a clear message. Mirrors
+    employees._employee_history_counts."""
+    counts = []
+    for label, model, column in _USER_REFERENCE_FIELDS:
+        n = model.query.filter_by(**{column: user.id}).count()
+        if n:
+            counts.append((label, n))
+    return counts
+
+
+def _reassign_user_references(source, target):
+    """Bulk-reassigns every FK reference to source over to target. Used by
+    admin.merge_user to consolidate a duplicate/typo'd account's history
+    into the correct one -- run this before deleting the duplicate, since
+    _user_reference_counts would otherwise keep blocking that delete."""
+    moved = []
+    for label, model, column in _USER_REFERENCE_FIELDS:
+        n = model.query.filter_by(**{column: source.id}).update({column: target.id})
+        if n:
+            moved.append((label, n))
+    return moved
 
 
 @admin_bp.route("/users/<int:user_id>/delete", methods=["POST"])
@@ -234,6 +307,45 @@ def delete_user(user_id):
     db.session.commit()
     flash(f"{name}'s account ({username}) was permanently deleted (had no history on file).", "success")
     return redirect(url_for("admin.users"))
+
+
+@admin_bp.route("/users/<int:user_id>/merge", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.ADMIN.value)
+def merge_user(user_id):
+    """Moves every claim/employee/payroll/etc. record attributed to `source`
+    over to another user -- for consolidating a duplicate or typo'd account
+    (e.g. a self-registration typo) into the correct one before permanently
+    deleting the duplicate via admin.delete_user, which would otherwise stay
+    blocked by _user_reference_counts forever."""
+    source = db.session.get(User, user_id)
+    if not source:
+        flash("User not found.", "danger")
+        return redirect(url_for("admin.users"))
+
+    other_users = User.query.filter(User.id != source.id).order_by(User.surname, User.first_name).all()
+    refs = _user_reference_counts(source)
+
+    if request.method == "POST":
+        target_id = request.form.get("target_user_id", "")
+        target = db.session.get(User, int(target_id)) if target_id.isdigit() else None
+        if not target or target.id == source.id:
+            flash("Select a different, valid user to merge into.", "danger")
+            return redirect(url_for("admin.merge_user", user_id=source.id))
+
+        moved = _reassign_user_references(source, target)
+        db.session.commit()
+        if moved:
+            flash(
+                f"Moved {', '.join(f'{n} {label}' for label, n in moved)} from {source.full_name} "
+                f"({source.username}) to {target.full_name} ({target.username}).",
+                "success",
+            )
+        else:
+            flash(f"{source.full_name} had no attributed records to move.", "info")
+        return redirect(url_for("admin.users"))
+
+    return render_template("admin/merge_user.html", source=source, other_users=other_users, refs=refs)
 
 
 SIGNATORY_FIELD_NAMES = (

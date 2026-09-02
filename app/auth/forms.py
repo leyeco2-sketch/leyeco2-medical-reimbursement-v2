@@ -34,6 +34,19 @@ class SetupAdminForm(FlaskForm):
     )
 
 
+class ProfileUpdateRequestForm(FlaskForm):
+    """Submitted by someone who isn't logged in (or can't log in -- this is
+    also the "forgot password" path) to request a change to their own
+    account. No current password is asked for -- Admin approval is what
+    stands between this and actually taking effect, see
+    admin.approve_update_request."""
+    username = StringField("Your Username", validators=[DataRequired(), Length(max=80)])
+    position = StringField("New Position (leave blank to keep current)", validators=[Optional(), Length(max=100)], filters=[_upper])
+    department = StringField("New Department (leave blank to keep current)", validators=[Optional(), Length(max=100)], filters=[_upper])
+    new_password = PasswordField("New Password (leave blank to keep current)", validators=[Optional()])
+    confirm_password = PasswordField("Confirm New Password", validators=[Optional()])
+
+
 class RegisterForm(FlaskForm):
     surname = StringField("Surname", validators=[DataRequired(), Length(max=100)], filters=[_upper])
     first_name = StringField("First Name", validators=[DataRequired(), Length(max=100)], filters=[_upper])

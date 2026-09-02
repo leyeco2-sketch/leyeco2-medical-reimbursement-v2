@@ -35,6 +35,12 @@ def ensure_schema(app, db):
     """Returns the list of (table, column) actually added, empty if already
     up to date."""
     with app.app_context():
+        # Creates any brand-new table declared in models.py that doesn't
+        # exist yet (e.g. a new feature's own table) -- idempotent and never
+        # touches a table that's already there, so it's safe to call on
+        # every sync regardless of whether this deploy actually added one.
+        db.create_all()
+
         inspector = inspect(db.engine)
         existing_tables = set(inspector.get_table_names())
 

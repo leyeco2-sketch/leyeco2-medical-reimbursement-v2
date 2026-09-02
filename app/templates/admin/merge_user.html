@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Merge User{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-7">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title fw-bold"><i class="bi bi-arrow-left-right me-2"></i>Merge {{ source.full_name }} ({{ source.username }}) Into Another User</h5>
+        <p class="text-muted">
+          Moves every claim, employee, payroll batch, correction, and other record attributed to
+          <strong>{{ source.username }}</strong> over to whichever user you pick below. Use this to consolidate a
+          duplicate or typo'd registration into the correct account -- once nothing is attributed to
+          {{ source.username }} anymore, it can be permanently deleted from the User Approvals page.
+        </p>
+        {% if refs %}
+        <div class="alert alert-info">
+          <strong>{{ source.username }} currently has:</strong>
+          <ul class="mb-0">
+            {% for label, n in refs %}<li>{{ n }} {{ label }}</li>{% endfor %}
+          </ul>
+        </div>
+        {% else %}
+        <div class="alert alert-secondary">{{ source.username }} has no attributed records -- nothing to move. You can delete this account directly instead.</div>
+        {% endif %}
+        <form method="post">
+          <div class="mb-3">
+            <label class="form-label fw-bold">Merge into:</label>
+            <select name="target_user_id" class="form-select" required>
+              <option value="" disabled selected>Select a user...</option>
+              {% for u in other_users %}
+              <option value="{{ u.id }}">{{ u.full_name }} ({{ u.username }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary fw-bold"
+                    onclick="return confirm('Move all of {{ source.username }}\'s records to the selected user? This cannot be undone.');">
+              <i class="bi bi-arrow-left-right me-1"></i>Merge Now
+            </button>
+            <a href="{{ url_for('admin.users') }}" class="btn btn-outline-secondary">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

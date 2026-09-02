@@ -41,6 +41,7 @@
         </form>
         <a href="{{ url_for('admin.edit_user', user_id=u.id) }}" class="btn btn-outline-secondary btn-sm fw-bold"><i class="bi bi-pencil-fill"></i> Update User</a>
         <form method="post" action="{{ url_for('admin.delete_user', user_id=u.id) }}" class="d-inline">
+          {{ confirm_form.csrf_token }}
           <button class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('Permanently delete {{ u.username }}\'s account? This cannot be undone.')"><i class="bi bi-trash-fill"></i> Delete</button>
         </form>
       </td>
@@ -69,9 +70,11 @@
       <td>{{ r.requested_at.strftime('%Y-%m-%d %H:%M') if r.requested_at else '' }}</td>
       <td class="text-nowrap">
         <form method="post" action="{{ url_for('admin.approve_update_request', request_id=r.id) }}" class="d-inline">
+          {{ confirm_form.csrf_token }}
           <button class="btn btn-success btn-sm fw-bold"><i class="bi bi-check-lg"></i> Approve</button>
         </form>
         <form method="post" action="{{ url_for('admin.reject_update_request', request_id=r.id) }}" class="d-inline">
+          {{ confirm_form.csrf_token }}
           <button class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('Reject this update request?')"><i class="bi bi-x-lg"></i> Reject</button>
         </form>
       </td>
@@ -99,6 +102,7 @@
         <a href="{{ url_for('admin.merge_user', user_id=u.id) }}" class="btn btn-outline-secondary btn-sm fw-bold"><i class="bi bi-arrow-left-right"></i> Merge Into...</a>
         {% if u.id != current_user.id %}
         <form method="post" action="{{ url_for('admin.delete_user', user_id=u.id) }}" class="d-inline">
+          {{ confirm_form.csrf_token }}
           <button class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('Permanently delete {{ u.username }}\'s account? This cannot be undone.')"><i class="bi bi-trash-fill"></i> Delete</button>
         </form>
         {% endif %}

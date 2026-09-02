@@ -61,3 +61,12 @@ class EditUserForm(FlaskForm):
     role = SelectField("Role", choices=Role.choices(), validators=[DataRequired()])
     new_password = PasswordField("New Password (leave blank to keep current)", validators=[Optional()])
     confirm_password = PasswordField("Confirm New Password", validators=[Optional()])
+
+
+class ConfirmForm(FlaskForm):
+    """No fields of its own -- exists purely to give a plain confirm-action
+    POST (delete a user, merge a user, approve/reject an update request)
+    the same CSRF-token coverage every other form-backed route already gets
+    via validate_on_submit(). This app has no app-wide CSRFProtect; a route
+    that reads request.form directly instead of validating a FlaskForm gets
+    no CSRF check at all."""

@@ -23,6 +23,7 @@
         <div class="alert alert-secondary">{{ source.username }} has no attributed records -- nothing to move. You can delete this account directly instead.</div>
         {% endif %}
         <form method="post">
+          {{ confirm_form.csrf_token }}
           <div class="mb-3">
             <label class="form-label fw-bold">Merge into:</label>
             <select name="target_user_id" class="form-select" required>

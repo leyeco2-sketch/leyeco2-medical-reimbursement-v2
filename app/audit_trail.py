@@ -4,7 +4,7 @@ table -- every action already carries an actor + timestamp on its own row, so th
 just collects and sorts them for reporting."""
 from datetime import datetime, time
 
-from app.models import User, Claim, ClaimCorrection, PayrollBatch
+from app.models import User, Claim, ClaimCorrection, PayrollBatch, role_label
 
 
 def _as_originally_submitted(claim, field_name):
@@ -23,7 +23,7 @@ def _event(timestamp, actor, action, entity, details, category):
     return {
         "timestamp": timestamp,
         "actor": f"{actor.full_name} ({actor.username})" if actor else "(system)",
-        "actor_role": actor.role if actor else "",
+        "actor_role": role_label(actor.role) if actor else "",
         "action": action,
         "entity": entity,
         "details": details,

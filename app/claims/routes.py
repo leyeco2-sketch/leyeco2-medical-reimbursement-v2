@@ -335,14 +335,16 @@ def _consolidate_payroll_by_benefit(claims):
                 # same convention as the Medical Allowance/HMO print register.
                 benefit = (net + tax) if is_hmo else Decimal(str(snap.get("gross_claimed", 0)))
                 # A Hospital claim charged to a cash advance already had this
-                # much handed to the employee up front -- deduct it here so
-                # "Net Pay" is what's actually still owed through Payroll,
-                # not the full entitlement paid out a second time. Floored at
-                # 0 (an advance that overshot the final entitlement is a
-                # separate recovery, not a negative payroll line -- see
-                # Claim.payroll_due).
+                # much handed to the employee up front -- shown here so "Net
+                # Pay" (below) is legible as net minus this deduction, not
+                # the full entitlement paid out a second time.
                 cash_advance = Decimal(str(c.cash_advance_drawn_total or 0))
-                net_payable = max(net - cash_advance, Decimal("0"))
+                # payroll_due is what's actually still owed through Payroll --
+                # same net-minus-advance-floored-at-0 formula as cash_advance
+                # above, but read from the one property everywhere else in
+                # the payroll flow uses (generate_payroll, revert_claim's
+                # batch-total recompute), instead of re-deriving it here too.
+                net_payable = Decimal(str(c.payroll_due if c.payroll_due is not None else 0))
                 totals["benefit"] += benefit
                 totals["nontaxable"] += nontaxable
                 totals["taxable"] += taxable

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app
+from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, abort
 from flask_login import login_required, current_user
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -13,7 +13,7 @@ from app.models import (
     BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
     ProfileUpdateRequest, ProfileUpdateRequestStatus,
 )
-from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm
+from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm, ConfirmForm
 from app.utils import roles_required, current_year
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -122,13 +122,18 @@ def users():
             'Update requests aren\'t available yet -- click "Sync Database Schema" below once to enable them.',
             "warning",
         )
-    return render_template("admin/users.html", pending=pending, approved=approved, pending_updates=pending_updates)
+    return render_template(
+        "admin/users.html", pending=pending, approved=approved, pending_updates=pending_updates,
+        confirm_form=ConfirmForm(),
+    )
 
 
 @admin_bp.route("/users/update-requests/<int:request_id>/approve", methods=["POST"])
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def approve_update_request(request_id):
+    if not ConfirmForm().validate_on_submit():
+        abort(400)
     req = db.session.get(ProfileUpdateRequest, request_id)
     if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
         flash("Update request not found or already reviewed.", "danger")
@@ -157,6 +162,8 @@ def approve_update_request(request_id):
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reject_update_request(request_id):
+    if not ConfirmForm().validate_on_submit():
+        abort(400)
     req = db.session.get(ProfileUpdateRequest, request_id)
     if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
         flash("Update request not found or already reviewed.", "danger")
@@ -265,6 +272,8 @@ _USER_REFERENCE_FIELDS = [
     ("cash advance(s) they prepared", CashAdvance, "prepared_by_id"),
     ("cash advance liquidation(s) they requested", CashAdvance, "liquidation_requested_by_id"),
     ("cash advance liquidation(s) they processed", CashAdvance, "liquidated_by_id"),
+    ("account update request(s) they submitted", ProfileUpdateRequest, "user_id"),
+    ("account update request(s) they reviewed", ProfileUpdateRequest, "reviewed_by_id"),
 ]
 
 
@@ -297,6 +306,8 @@ def _reassign_user_references(source, target):
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def delete_user(user_id):
+    if not ConfirmForm().validate_on_submit():
+        abort(400)
     user = db.session.get(User, user_id)
     if not user:
         flash("User not found.", "danger")
@@ -338,14 +349,23 @@ def merge_user(user_id):
         flash("User not found.", "danger")
         return redirect(url_for("admin.users"))
 
-    other_users = User.query.filter(User.id != source.id).order_by(User.surname, User.first_name).all()
+    # Approved only -- merging a legitimate account's history into a
+    # still-pending or rejected registration would attribute that history
+    # to an account that may never be usable, with no way to tell those
+    # apart in the dropdown otherwise.
+    other_users = User.query.filter(
+        User.id != source.id, User.status == UserStatus.APPROVED.value
+    ).order_by(User.surname, User.first_name).all()
     refs = _user_reference_counts(source)
+    confirm_form = ConfirmForm()
 
     if request.method == "POST":
+        if not confirm_form.validate_on_submit():
+            abort(400)
         target_id = request.form.get("target_user_id", "")
         target = db.session.get(User, int(target_id)) if target_id.isdigit() else None
-        if not target or target.id == source.id:
-            flash("Select a different, valid user to merge into.", "danger")
+        if not target or target.id == source.id or target.status != UserStatus.APPROVED.value:
+            flash("Select a different, valid (approved) user to merge into.", "danger")
             return redirect(url_for("admin.merge_user", user_id=source.id))
 
         moved = _reassign_user_references(source, target)
@@ -360,7 +380,9 @@ def merge_user(user_id):
             flash(f"{source.full_name} had no attributed records to move.", "info")
         return redirect(url_for("admin.users"))
 
-    return render_template("admin/merge_user.html", source=source, other_users=other_users, refs=refs)
+    return render_template(
+        "admin/merge_user.html", source=source, other_users=other_users, refs=refs, confirm_form=confirm_form,
+    )
 
 
 SIGNATORY_FIELD_NAMES = (

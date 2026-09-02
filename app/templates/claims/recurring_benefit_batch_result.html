@@ -113,9 +113,15 @@
       {% set row_taxable = row_benefit if is_hmo else snap.get('taxable_portion', 0) %}
       {% set can_delete = c.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.prepared_by_id == current_user.id)) %}
       {% set can_revert = (c.status in ['payroll_generated', 'audited'] and current_user.role in ['audit', 'admin', 'tax_compliance']) or (c.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance']) %}
+      {# Bulk-select checkbox stays scoped to what bulk_revert_claims()/the
+         JS running total actually support (submitted/checked/audited) --
+         payroll_generated only has the single-row Revert button below,
+         since pulling a claim out of a payroll batch also has to recompute
+         that batch's total, which the bulk path doesn't do. #}
+      {% set can_bulk_select = can_delete or (can_revert and c.status != 'payroll_generated') %}
       <tr class="{{ 'text-muted' if c.is_cancelled }}">
         <td class="no-print">
-          {% if can_delete or can_revert %}
+          {% if can_bulk_select %}
           <input type="checkbox" form="batchBulkActionForm" name="claim_ids" value="{{ c.id }}" class="batch-row-check" data-status="{{ c.status }}">
           {% endif %}
         </td>

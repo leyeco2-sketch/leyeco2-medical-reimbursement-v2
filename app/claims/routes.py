@@ -2162,23 +2162,6 @@ def print_form(claim_id):
     )
 
 
-@claims_bp.route("/<int:claim_id>/voucher")
-@login_required
-def voucher(claim_id):
-    claim = db.session.get(Claim, claim_id)
-    if not claim:
-        abort(404)
-    if claim.benefit_type != BenefitType.HOSPITAL.value:
-        flash("The signature voucher is only available for Hospitalization claims for now.", "warning")
-        return redirect(url_for("claims.detail", claim_id=claim.id))
-
-    if not claim.form_number:
-        assign_form_number(claim)
-        db.session.commit()
-
-    return render_template("claims/voucher.html", claim=claim)
-
-
 @claims_bp.route("/documents/<int:doc_id>/download")
 @login_required
 def download_document(doc_id):

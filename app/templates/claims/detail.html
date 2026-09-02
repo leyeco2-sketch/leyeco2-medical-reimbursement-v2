@@ -216,9 +216,6 @@
             <span>Amount Actually Reimbursed (confirmed)</span>
             <strong>{{ c.confirmed_reimbursed_amount|money if c.confirmed_reimbursed_amount is not none else 'Not confirmed' }}</strong>
           </div>
-          <a class="btn btn-outline-secondary btn-sm mt-2" href="{{ url_for('claims.voucher', claim_id=c.id) }}" target="_blank">
-            <i class="bi bi-file-earmark-text"></i> Signature Voucher
-          </a>
           {% elif snap.display_mode == 'gross' %}
           <table class="table table-sm">
             <tr><th>Gross Claim</th><td>{{ snap.gross_claimed|money }}</td></tr>

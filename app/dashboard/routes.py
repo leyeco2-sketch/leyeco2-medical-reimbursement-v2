@@ -73,6 +73,32 @@ def index():
         row["net"] += net
         row["count"] += 1
 
+    # Chart-ready aggregates for the KPI/chart row -- all derived from the
+    # same `claims` list already fetched above, no extra queries.
+    total_claims_count = sum(row["count"] for row in totals.values())
+    total_net_reimbursed = sum(row["net"] for row in totals.values())
+
+    # 3 broad status buckets (not the full workflow-stage list) for the
+    # "Claims by Status" donut -- fine-grained per-queue counts still live
+    # in needs_attention below for the actionable queue cards.
+    status_breakdown = {"in_review": 0, "audited": 0, "paid": 0}
+    for c in claims:
+        if c.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value):
+            status_breakdown["in_review"] += 1
+        elif c.status in (ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value):
+            status_breakdown["audited"] += 1
+        elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
+            status_breakdown["paid"] += 1
+
+    # 12-point net-reimbursed-per-month series (all benefit types combined)
+    # for the trend chart -- same reporting-month basis as `monthly` above,
+    # just summed across types instead of broken out by type.
+    monthly_trend = [0.0] * 12
+    for c in claims:
+        snap = c.tax_snapshot
+        net = snap["net_reimbursable"] if snap else 0.0
+        monthly_trend[c.prepared_at.month - 1] += net
+
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
     # intended, not an error) but genuine overpayment: an employee whose
@@ -172,4 +198,8 @@ def index():
         year=year,
         years=all_years,
         needs_attention=needs_attention,
+        total_claims_count=total_claims_count,
+        total_net_reimbursed=total_net_reimbursed,
+        status_breakdown=status_breakdown,
+        monthly_trend=monthly_trend,
     )

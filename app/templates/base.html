@@ -31,7 +31,7 @@
         <li class="nav-item">
           <a class="nav-link" href="{{ url_for('claims.index') }}"><i class="bi bi-file-earmark-text-fill me-1"></i>Claims</a>
         </li>
-        {% if current_user.role in ('audit', 'accounting', 'payroll', 'admin', 'tax_compliance') %}
+        {% if current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance') %}
         <li class="nav-item">
           <a class="nav-link" href="{{ url_for('reports.employee_benefit_summary') }}"><i class="bi bi-bar-chart-fill me-1"></i>Benefit Summary Report</a>
         </li>

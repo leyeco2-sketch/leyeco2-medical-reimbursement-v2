@@ -222,7 +222,7 @@ def _report_year_month():
 
 @reports_bp.route("/employee-benefits")
 @login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.ACCOUNTING.value, Role.PAYROLL.value, Role.AUDIT.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary():
     year, month = _report_year_month()
     active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
@@ -236,7 +236,7 @@ def employee_benefit_summary():
 
 @reports_bp.route("/employee-benefits/print")
 @login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.ACCOUNTING.value, Role.PAYROLL.value, Role.AUDIT.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary_print():
     year, month = _report_year_month()
     active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
@@ -251,7 +251,7 @@ def employee_benefit_summary_print():
 
 @reports_bp.route("/employee-benefits/csv")
 @login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.ACCOUNTING.value, Role.PAYROLL.value, Role.AUDIT.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary_csv():
     year, month = _report_year_month()
     active_types, employee_rows, grand_total, _config, shared_ceiling = _build_employee_benefit_matrix(year, month)

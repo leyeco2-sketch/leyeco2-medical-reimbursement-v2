@@ -16,12 +16,10 @@ class Role(str, enum.Enum):
     # freshly-submitted claim before it reaches Audit for final approval.
     CHECKER = "checker"
     AUDIT = "audit"
-    # Being renamed to PAYROLL -- kept here only so any existing 'accounting'
-    # row and any code path still referencing Role.ACCOUNTING keeps working
-    # during the transition (see schema_sync.ROLE_RENAMES). Remove this
-    # member, and every roles_required(..., Role.ACCOUNTING.value, ...) that
-    # still pairs it with PAYROLL, once no user holds this role anymore.
-    ACCOUNTING = "accounting"
+    # Was ACCOUNTING = "accounting" -- renamed. schema_sync.ROLE_RENAMES
+    # keeps a permanent, idempotent UPDATE that catches any row still
+    # holding the old value (a stray late registration, etc.), the same way
+    # ADDITIVE_COLUMNS entries are never removed once shipped.
     PAYROLL = "payroll"
     ADMIN = "admin"
     # Full Admin-equivalent privileges (see schema_sync.USER_ROLE_ASSIGNMENTS

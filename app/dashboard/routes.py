@@ -146,7 +146,7 @@ def index():
         needs_attention["pending_liquidation_count"] = CashAdvance.query.filter_by(
             status=CashAdvanceStatus.PENDING_LIQUIDATION.value
         ).count()
-    if current_user.role in (Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {

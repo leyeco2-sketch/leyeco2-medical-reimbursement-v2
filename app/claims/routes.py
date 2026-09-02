@@ -521,7 +521,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             _group_claims_for_display(audit_claims), key=lambda e: e.first.checked_at or datetime.min
         )
 
-    if current_user.role in (Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         payroll_claims = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).order_by(Claim.audited_at).all()
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
@@ -3280,7 +3280,7 @@ def admin_edit(claim_id):
 
 @claims_bp.route("/payroll/generate", methods=["POST"])
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def generate_payroll():
     claim_ids = _parse_claim_ids(request.form.getlist("claim_ids"))
     if not claim_ids:
@@ -3312,7 +3312,7 @@ def generate_payroll():
 
 @claims_bp.route("/payroll/<int:batch_id>")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_detail(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3323,7 +3323,7 @@ def payroll_detail(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/mark-paid", methods=["POST"])
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def mark_paid(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3341,7 +3341,7 @@ def mark_paid(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/print")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_print(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3360,7 +3360,7 @@ def payroll_print(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/csv")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_csv(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:

@@ -40,17 +40,14 @@ ADDITIVE_COLUMNS = [
 ]
 
 # (old role value, new role value) -- every user currently holding the old
-# value is switched to the new one. Both values must stay simultaneously
-# accepted everywhere in the app (roles_required lists, inline role checks)
-# until this has actually run in production and been confirmed, or a user
-# renamed mid-transition would be locked out between the DB update and the
-# next deploy. Pulled from Role rather than hardcoded strings so a value
-# can never drift out of sync with the enum that actually gates access
-# (exactly that drift -- and users.role's VARCHAR(20) not fitting the value
-# -- is what caused this to 500 and then time out the first time; see git
-# history and Role.TAX_COMPLIANCE_OFFICER's comment in models.py).
+# value is switched to the new one. The old value is a permanent literal
+# (not Role.ACCOUNTING.value -- that member no longer exists once the
+# rename is confirmed complete), same as an ADDITIVE_COLUMNS entry: never
+# edited or removed, so a stray future row still holding it (a late
+# registration submitted before the rename shipped, say) keeps getting
+# caught. A no-op UPDATE (0 rows) forever once nobody holds it.
 ROLE_RENAMES = [
-    (Role.ACCOUNTING.value, Role.PAYROLL.value),
+    ("accounting", Role.PAYROLL.value),
 ]
 
 # (exact username, new role value) -- a one-time, deliberate promotion.

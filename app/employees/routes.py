@@ -44,7 +44,7 @@ def _find_possible_duplicates(form, exclude_id=None):
 
 @employees_bp.route("/new", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value, Role.PREPARER.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PREPARER.value)
 def new():
     form = EmployeeForm()
     duplicates = []
@@ -68,7 +68,7 @@ def new():
 
 @employees_bp.route("/<int:employee_id>/edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def edit(employee_id):
     employee = db.session.get(Employee, employee_id)
     if not employee:
@@ -99,7 +99,7 @@ def edit(employee_id):
 
 @employees_bp.route("/<int:employee_id>/retire", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def retire(employee_id):
     employee = db.session.get(Employee, employee_id)
     if not employee:
@@ -114,7 +114,7 @@ def retire(employee_id):
 
 @employees_bp.route("/<int:employee_id>/reactivate", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reactivate(employee_id):
     employee = db.session.get(Employee, employee_id)
     if not employee:
@@ -146,7 +146,7 @@ def _employee_history_counts(employee, prescriptions=None):
 
 @employees_bp.route("/<int:employee_id>/delete", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def delete(employee_id):
     employee = db.session.get(Employee, employee_id)
     if not employee:

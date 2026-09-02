@@ -439,7 +439,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
         "no_employees": False,
     }
 
-    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value):
+    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         all_employees = Employee.active_query() \
             .order_by(Employee.surname, Employee.first_name).all()
         context["all_employees"] = all_employees
@@ -509,26 +509,26 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
                 od_form.claim_year.data = current_year()
             context["optical_dental_form"] = od_form
 
-    if current_user.role in (Role.CHECKER.value, Role.ADMIN.value):
+    if current_user.role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         checker_claims = Claim.query.filter_by(status=ClaimStatus.SUBMITTED.value).order_by(Claim.prepared_at).all()
         context["checker_claims"] = sorted(
             _group_claims_for_display(checker_claims), key=lambda e: e.first.prepared_at or datetime.min
         )
 
-    if current_user.role in (Role.AUDIT.value, Role.ADMIN.value):
+    if current_user.role in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         audit_claims = Claim.query.filter_by(status=ClaimStatus.CHECKED.value).order_by(Claim.checked_at).all()
         context["audit_claims"] = sorted(
             _group_claims_for_display(audit_claims), key=lambda e: e.first.checked_at or datetime.min
         )
 
-    if current_user.role in (Role.ACCOUNTING.value, Role.ADMIN.value):
+    if current_user.role in (Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         payroll_claims = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).order_by(Claim.audited_at).all()
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
         )
         context["payroll_batches"] = PayrollBatch.query.order_by(PayrollBatch.generated_at.desc()).all()
 
-    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value):
+    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         context["cash_advance_form"] = CashAdvanceForm(formdata=None)
         all_advances = CashAdvance.query.order_by(CashAdvance.date_advanced.desc()).all()
         context["cash_advances"] = all_advances
@@ -556,7 +556,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             for a in all_advances if a.remaining_balance > 0
         ]
 
-    if current_user.role == Role.ADMIN.value:
+    if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {
             a.claim_id for a in BenefitAdjustment.query.filter(
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
@@ -590,7 +590,7 @@ def index():
 
 @claims_bp.route("/new", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def new():
     if request.method == "GET":
         return redirect(url_for("claims.index", tab="new"))
@@ -1311,7 +1311,7 @@ def new():
 
 @claims_bp.route("/new-optical-dental", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def new_optical_dental():
     """Optical and Dental are filed together as one entry, matching the
     combined Dental & Optical Reimbursement print form's two-column layout.
@@ -1500,7 +1500,7 @@ def new_optical_dental():
 
 @claims_bp.route("/cash-advances/new", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def new_cash_advance():
     form = CashAdvanceForm()
     if not form.validate_on_submit():
@@ -1523,7 +1523,7 @@ def new_cash_advance():
 
 @claims_bp.route("/cash-advances/<int:advance_id>/delete", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def delete_cash_advance(advance_id):
     advance = db.session.get(CashAdvance, advance_id)
     if not advance:
@@ -1582,7 +1582,7 @@ def cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/request-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def request_cash_advance_liquidation(advance_id):
     """Preparer/Admin marks a cash advance ready to close out. From this
     point on it can no longer be charged against by any claim -- not just
@@ -1606,7 +1606,7 @@ def request_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/confirm-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def confirm_cash_advance_liquidation(advance_id):
     """Audit/Admin confirms a pending liquidation -- permanently closed
     from this point on; cannot be reopened for charging again."""
@@ -1644,7 +1644,7 @@ def confirm_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/revert-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_cash_advance_liquidation(advance_id):
     """Audit/Admin sends a pending liquidation back to open -- e.g. Audit
     finds an issue and it needs more claims charged/corrected first."""
@@ -1674,7 +1674,7 @@ RECURRING_BENEFIT_TYPES = (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.HMO_
 
 @claims_bp.route("/recurring-benefit-batch", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def new_recurring_benefit_batch():
     """Payroll-style batch entry: submit a Medical Allowance or HMO Premium
     claim for many employees at once in a single run, each with its own
@@ -1926,7 +1926,7 @@ def detail(claim_id):
 
 @claims_bp.route("/<int:claim_id>/cancel", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def cancel_claim(claim_id):
     """Preparer 'delete' of their own still-unaudited claim, or Admin deleting
     any unaudited claim. Implemented as a soft cancel (not a hard DB delete) so
@@ -1996,7 +1996,7 @@ def cancel_claim(claim_id):
 
 @claims_bp.route("/<int:claim_id>/revert", methods=["POST"])
 @login_required
-@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_claim(claim_id):
     """Steps a claim back exactly one stage in the Preparer -> Checker ->
     Audit pipeline: an AUDITED claim reverts to CHECKED (Audit's own
@@ -2010,13 +2010,13 @@ def revert_claim(claim_id):
 
     original_status = claim.status
     if original_status == ClaimStatus.AUDITED.value:
-        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value):
+        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
             abort(403)
         new_status = ClaimStatus.CHECKED.value
         destination_label = "the Audit Queue"
         clear_fields = ("audited_by_id", "audited_at")
     elif original_status == ClaimStatus.CHECKED.value:
-        if current_user.role not in (Role.CHECKER.value, Role.ADMIN.value):
+        if current_user.role not in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
             abort(403)
         new_status = ClaimStatus.SUBMITTED.value
         destination_label = "the Checker Queue"
@@ -2130,7 +2130,7 @@ def download_prescription(prescription_id):
 
 @claims_bp.route("/prescription-items/<int:item_id>/update-dosage", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def update_prescription_dosage(item_id):
     """A dosage change is a change in estimate for the item's whole period --
     the new Max Limit is old dosage x days elapsed up to the effective date
@@ -2368,7 +2368,7 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
 
 @claims_bp.route("/<int:claim_id>/check", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.CHECKER.value, Role.ADMIN.value)
+@roles_required(Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def checker_review(claim_id):
     """Checker's own review step, one stage before Audit: confirms computation
     accuracy, ceiling/limit compliance, and supporting documents on a
@@ -2478,7 +2478,7 @@ def checker_review(claim_id):
 
 @claims_bp.route("/<int:claim_id>/audit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def audit_review(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
@@ -2590,7 +2590,7 @@ def audit_review(claim_id):
 
 @claims_bp.route("/checker/batch-check", methods=["POST"])
 @login_required
-@roles_required(Role.CHECKER.value, Role.ADMIN.value)
+@roles_required(Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def checker_batch_check():
     """Bulk-confirm several freshly-submitted claims at once, exactly as
     submitted -- the Checker Queue's counterpart to audit_batch_approve.
@@ -2634,7 +2634,7 @@ def checker_batch_check():
 
 @claims_bp.route("/audit/batch-approve", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def audit_batch_approve():
     """Bulk-approve several checker-confirmed claims at once, exactly as
     submitted -- useful for a Medical Allowance batch where a Checker already
@@ -2688,7 +2688,7 @@ def audit_batch_approve():
 
 @claims_bp.route("/bulk-cancel", methods=["POST"])
 @login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value)
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def bulk_cancel_claims():
     """Bulk version of cancel_claim -- deletes every checked claim that's
     still unaudited (a Preparer's selection is further narrowed to their own
@@ -2780,7 +2780,7 @@ def bulk_cancel_claims():
 
 @claims_bp.route("/bulk-revert", methods=["POST"])
 @login_required
-@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value)
+@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def bulk_revert_claims():
     """Bulk version of revert_claim -- steps every selected claim back exactly
     one stage (AUDITED->CHECKED for Audit/Admin, CHECKED->SUBMITTED for
@@ -3164,7 +3164,7 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
 
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def admin_edit(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
@@ -3280,7 +3280,7 @@ def admin_edit(claim_id):
 
 @claims_bp.route("/payroll/generate", methods=["POST"])
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)
+@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def generate_payroll():
     claim_ids = _parse_claim_ids(request.form.getlist("claim_ids"))
     if not claim_ids:
@@ -3312,7 +3312,7 @@ def generate_payroll():
 
 @claims_bp.route("/payroll/<int:batch_id>")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)
+@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_detail(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3323,7 +3323,7 @@ def payroll_detail(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/mark-paid", methods=["POST"])
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)
+@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def mark_paid(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3341,7 +3341,7 @@ def mark_paid(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/print")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)
+@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_print(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3360,7 +3360,7 @@ def payroll_print(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/csv")
 @login_required
-@roles_required(Role.ACCOUNTING.value, Role.ADMIN.value)
+@roles_required(Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_csv(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3399,7 +3399,7 @@ def payroll_csv(batch_id):
 
 @claims_bp.route("/adjustments/<int:claim_id>/create", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def create_adjustment(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
@@ -3454,7 +3454,7 @@ def create_adjustment(claim_id):
 
 @claims_bp.route("/adjustments/<int:adjustment_id>/cancel", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def cancel_adjustment(adjustment_id):
     adjustment = db.session.get(BenefitAdjustment, adjustment_id)
     if not adjustment:
@@ -3475,7 +3475,7 @@ def cancel_adjustment(adjustment_id):
 
 @claims_bp.route("/adjustments/batch-generate", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def generate_adjustment_batch():
     adjustment_ids = _parse_claim_ids(request.form.getlist("adjustment_ids"))
     if not adjustment_ids:
@@ -3507,7 +3507,7 @@ def generate_adjustment_batch():
 
 @claims_bp.route("/adjustments/batch/<int:batch_id>")
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def adjustment_batch_detail(batch_id):
     batch = db.session.get(AdjustmentBatch, batch_id)
     if not batch:
@@ -3517,7 +3517,7 @@ def adjustment_batch_detail(batch_id):
 
 @claims_bp.route("/adjustments/batch/<int:batch_id>/mark-paid", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def mark_adjustment_batch_paid(batch_id):
     batch = db.session.get(AdjustmentBatch, batch_id)
     if not batch:
@@ -3534,7 +3534,7 @@ def mark_adjustment_batch_paid(batch_id):
 
 @claims_bp.route("/adjustments/batch/<int:batch_id>/print")
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def adjustment_batch_print(batch_id):
     batch = db.session.get(AdjustmentBatch, batch_id)
     if not batch:

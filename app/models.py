@@ -16,12 +16,21 @@ class Role(str, enum.Enum):
     # freshly-submitted claim before it reaches Audit for final approval.
     CHECKER = "checker"
     AUDIT = "audit"
+    # Being renamed to PAYROLL -- kept here only so any existing 'accounting'
+    # row and any code path still referencing Role.ACCOUNTING keeps working
+    # during the transition (see schema_sync.ROLE_RENAMES). Remove this
+    # member, and every roles_required(..., Role.ACCOUNTING.value, ...) that
+    # still pairs it with PAYROLL, once no user holds this role anymore.
     ACCOUNTING = "accounting"
+    PAYROLL = "payroll"
     ADMIN = "admin"
+    # Full Admin-equivalent privileges (see schema_sync.USER_ROLE_ASSIGNMENTS
+    # for the one-time assignment of this role to its first holder).
+    TAX_COMPLIANCE_OFFICER = "tax_compliance_officer"
 
     @classmethod
     def choices(cls):
-        return [(r.value, r.value.capitalize()) for r in cls]
+        return [(r.value, r.value.replace("_", " ").title()) for r in cls]
 
 
 class UserStatus(str, enum.Enum):

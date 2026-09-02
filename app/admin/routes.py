@@ -23,7 +23,7 @@ RESET_CLAIMS_CONFIRMATION_PHRASE = "DELETE ALL CLAIMS"
 
 @admin_bp.route("/reset-claims-data", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reset_claims_data():
     """Permanently wipes every claim and everything built on top of one
     (corrections, payroll batches, cash advances, adjustment batches,
@@ -82,7 +82,7 @@ def reset_claims_data():
 
 @admin_bp.route("/sync-schema", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def sync_schema():
     """Applies any pending entries in app/schema_sync.py's ADDITIVE_COLUMNS
     list to whatever database is connected. Deliberately a manual,
@@ -91,17 +91,19 @@ def sync_schema():
     and caused an outage. Click this only when told a deploy added a new
     entry there; it's a no-op otherwise."""
     from app.schema_sync import ensure_schema
-    added = ensure_schema(current_app, db)
+    added, role_changes = ensure_schema(current_app, db)
     if added:
         flash("Schema updated: " + ", ".join(f"{t}.{c}" for t, c in added), "success")
-    else:
+    if role_changes:
+        flash("Role changes applied: " + "; ".join(role_changes), "success")
+    if not added and not role_changes:
         flash("Already up to date -- nothing to add.", "info")
     return redirect(url_for("admin.users"))
 
 
 @admin_bp.route("/users")
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def users():
     pending = User.query.filter_by(status=UserStatus.PENDING.value).order_by(User.created_at).all()
     approved = User.query.filter_by(status=UserStatus.APPROVED.value).order_by(User.surname, User.first_name).all()
@@ -125,7 +127,7 @@ def users():
 
 @admin_bp.route("/users/update-requests/<int:request_id>/approve", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def approve_update_request(request_id):
     req = db.session.get(ProfileUpdateRequest, request_id)
     if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
@@ -153,7 +155,7 @@ def approve_update_request(request_id):
 
 @admin_bp.route("/users/update-requests/<int:request_id>/reject", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reject_update_request(request_id):
     req = db.session.get(ProfileUpdateRequest, request_id)
     if not req or req.status != ProfileUpdateRequestStatus.PENDING.value:
@@ -170,7 +172,7 @@ def reject_update_request(request_id):
 
 @admin_bp.route("/users/<int:user_id>/approve", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def approve_user(user_id):
     user = db.session.get(User, user_id)
     if not user:
@@ -186,7 +188,7 @@ def approve_user(user_id):
 
 @admin_bp.route("/users/<int:user_id>/reject", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reject_user(user_id):
     user = db.session.get(User, user_id)
     if not user:
@@ -202,7 +204,7 @@ def reject_user(user_id):
 
 @admin_bp.route("/users/<int:user_id>/edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def edit_user(user_id):
     user = db.session.get(User, user_id)
     if not user:
@@ -293,7 +295,7 @@ def _reassign_user_references(source, target):
 
 @admin_bp.route("/users/<int:user_id>/delete", methods=["POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def delete_user(user_id):
     user = db.session.get(User, user_id)
     if not user:
@@ -324,7 +326,7 @@ def delete_user(user_id):
 
 @admin_bp.route("/users/<int:user_id>/merge", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def merge_user(user_id):
     """Moves every claim/employee/payroll/etc. record attributed to `source`
     over to another user -- for consolidating a duplicate or typo'd account
@@ -386,7 +388,7 @@ def _load_signatories_forms():
 
 @admin_bp.route("/settings", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def settings():
     benefit_form = BenefitConfigForm(prefix="benefit")
 
@@ -433,7 +435,7 @@ def settings():
 
 @admin_bp.route("/settings/benefits/<int:config_id>/edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value)
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def edit_benefit(config_id):
     config = db.session.get(BenefitConfig, config_id)
     if not config:

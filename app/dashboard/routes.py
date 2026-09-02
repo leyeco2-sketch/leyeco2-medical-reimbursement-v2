@@ -139,16 +139,16 @@ def index():
     # role that would actually act on each one, same gating as the tabs on
     # the Claims Workspace itself.
     needs_attention = {}
-    if current_user.role in (Role.CHECKER.value, Role.ADMIN.value):
+    if current_user.role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["checker_queue_count"] = Claim.query.filter_by(status=ClaimStatus.SUBMITTED.value).count()
-    if current_user.role in (Role.AUDIT.value, Role.ADMIN.value):
+    if current_user.role in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["audit_queue_count"] = Claim.query.filter_by(status=ClaimStatus.CHECKED.value).count()
         needs_attention["pending_liquidation_count"] = CashAdvance.query.filter_by(
             status=CashAdvanceStatus.PENDING_LIQUIDATION.value
         ).count()
-    if current_user.role in (Role.ACCOUNTING.value, Role.ADMIN.value):
+    if current_user.role in (Role.ACCOUNTING.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
-    if current_user.role == Role.ADMIN.value:
+    if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {
             a.claim_id for a in BenefitAdjustment.query.filter(
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value

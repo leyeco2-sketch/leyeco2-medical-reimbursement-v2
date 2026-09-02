@@ -51,8 +51,10 @@ def register(app):
         route for why) -- run this by hand against local dev, or via that
         Admin-only route in production, whenever a new entry is added."""
         from app.schema_sync import ensure_schema
-        added = ensure_schema(app, db)
+        added, role_changes = ensure_schema(app, db)
         if added:
             click.echo("Added: " + ", ".join(f"{t}.{c}" for t, c in added))
-        else:
+        if role_changes:
+            click.echo("Role changes applied: " + "; ".join(role_changes))
+        if not added and not role_changes:
             click.echo("Already up to date -- nothing to add.")

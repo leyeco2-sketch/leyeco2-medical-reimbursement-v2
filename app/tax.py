@@ -520,7 +520,24 @@ def ledger_summary_for_employee(employee, claim_year, config):
             row["ceiling"] = None  # Medical Allowance: no reimbursement ceiling
             row["available"] = None
 
-    return {"by_type": by_type, "summary": summary}
+    # Medical/Hospital/HMO Premium (SHARED_GROUP) share one ceiling, so
+    # showing the same ceiling/available figure on all three of their rows
+    # is correct individually but reads as if there's 3x the room actually
+    # left, and a naive sum of "Available" across the whole table would
+    # triple-count it. This is the one combined row the Employee Ledger
+    # shows instead -- Claims/Gross/Tax/Net summed across the three, with
+    # the shared ceiling/available carried once, not per member.
+    shared_group_totals = {
+        "label": "Medical & Healthcare Benefits",
+        "gross": sum(by_type[bt]["ceiling_consumed"] for bt in SHARED_GROUP),
+        "tax": sum(by_type[bt]["tax"] for bt in SHARED_GROUP),
+        "net": sum(by_type[bt]["net"] for bt in SHARED_GROUP),
+        "count": sum(by_type[bt]["count"] for bt in SHARED_GROUP),
+        "ceiling": summary["shared_ceiling"],
+        "available": max(summary["shared_ceiling"] - summary["shared_used"], 0.0),
+    }
+
+    return {"by_type": by_type, "summary": summary, "shared_group_totals": shared_group_totals}
 
 
 def recalc_employee_year(employee, effective_year, config, force_claim_ids=None, preloaded_claims=None):

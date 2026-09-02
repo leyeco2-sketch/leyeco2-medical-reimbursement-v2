@@ -68,6 +68,7 @@
   <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Ceiling</th><th>Available</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
+    {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
     <tr>
       <td>{{ row.get('label', value) }}</td>
       <td>{{ row.count }}</td>
@@ -77,6 +78,35 @@
       <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
       <td>{{ row.available|money if row.available is not none else '—' }}</td>
     </tr>
+    {% endif %}
+  {% endfor %}
+  {% set sg = ledger.shared_group_totals %}
+  <tr class="fw-bold">
+    <td>{{ sg.label }}</td>
+    <td>{{ sg.count }}</td>
+    <td>{{ sg.gross|money }}</td>
+    <td>{{ sg.tax|money }}</td>
+    <td>{{ sg.net|money }}</td>
+    <td>{{ sg.ceiling|money }}</td>
+    <td>{{ sg.available|money }}</td>
+  </tr>
+  </tbody>
+</table>
+
+<p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
+<table class="table table-bordered table-sm bg-white">
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <tbody>
+  {% for value, row in ledger.by_type.items() %}
+    {% if value in ['medical', 'hospital', 'hmo_premium'] %}
+    <tr>
+      <td>{{ row.get('label', value) }}</td>
+      <td>{{ row.count }}</td>
+      <td>{{ row.ceiling_consumed|money }}</td>
+      <td>{{ row.tax|money }}</td>
+      <td>{{ row.net|money }}</td>
+    </tr>
+    {% endif %}
   {% endfor %}
   </tbody>
 </table>

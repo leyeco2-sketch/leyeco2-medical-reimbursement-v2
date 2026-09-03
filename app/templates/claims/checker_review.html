@@ -96,6 +96,36 @@
       </div>
       {% endif %}
 
+      {% if c.benefit_type in ('optical', 'dental') %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-eyeglasses me-1"></i>
+            {{ 'Optical' if c.benefit_type == 'optical' else 'Dental' }} Reimbursement Form Details
+          </h6>
+          <table class="table table-sm mb-2">
+            <tr><th style="width:35%">RV Number and Date</th><td>{{ c.rv_number or '—' }}</td></tr>
+            <tr><th>Date of Purchase / Service</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
+            <tr><th>{{ 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' }}</th><td>{{ c.provider_name or '—' }}</td></tr>
+            <tr><th>Invoice No.</th><td>{{ c.invoice_number or '—' }}</td></tr>
+            <tr><th>Invoice Date</th><td>{{ c.invoice_date.strftime('%Y-%m-%d') if c.invoice_date else '—' }}</td></tr>
+            {% set choice_map = dict(c.description_choices) %}
+            <tr><th>{{ 'Description of Purchase' if c.benefit_type == 'optical' else 'Description of Service' }}</th>
+              <td>
+                {%- for code in c.description_items_list -%}
+                  {{ choice_map.get(code, code) }}{{ ', ' if not loop.last or c.description_other else '' }}
+                {%- endfor -%}
+                {% if c.description_other %}Other: {{ c.description_other }}{% endif %}
+                {% if not c.description_items_list and not c.description_other %}—{% endif %}
+              </td>
+            </tr>
+            {% if c.notes %}
+            <tr><th>Additional Notes</th><td>{{ c.notes }}</td></tr>
+            {% endif %}
+          </table>
+        </div>
+      </div>
+      {% endif %}
+
       {% if c.benefit_type == 'hospital' %}
       <div class="card mb-3">
         <div class="card-body">

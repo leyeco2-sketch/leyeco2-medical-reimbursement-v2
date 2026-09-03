@@ -31,10 +31,12 @@
         {% for e in form.amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
       </div>
       {% endif %}
+      {% if claim.benefit_type == 'hospital' %}
       <div class="mb-2">
         {{ form.cash_advanced_amount.label(class="form-label") }}
         {{ form.cash_advanced_amount(class="form-control") }}
       </div>
+      {% endif %}
       <div class="mb-2">
         {{ form.claim_year.label(class="form-label") }}
         {{ form.claim_year(class="form-control") }}

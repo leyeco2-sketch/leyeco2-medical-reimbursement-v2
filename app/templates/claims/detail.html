@@ -272,20 +272,24 @@
   {% endif %}
 {% endfor %}
 {% if remarks %}
-<div class="card mb-3">
-  <div class="card-body">
-    <h5 class="card-title"><i class="bi bi-chat-left-text-fill me-1"></i>Remarks / Conversation</h5>
-    <p class="text-muted small">The back-and-forth between whoever returned this claim and the Preparer -- visible to everyone who can view this claim.</p>
-    {% for corr in remarks %}
-      {% set is_return = corr.new_value == 'returned' %}
-      <div class="d-flex mb-2 {{ 'justify-content-start' if is_return else 'justify-content-end' }}">
-        <div class="p-2 rounded remark-bubble {{ 'remark-bubble-return' if is_return else 'remark-bubble-response' }}">
-          <div class="fw-bold small {{ 'text-danger' if is_return else 'text-primary' }}">{{ 'Reason / Remarks' if is_return else 'Response' }}</div>
-          <div>{{ corr.reason }}</div>
-          <div class="text-muted small mt-1">{{ corr.corrected_by.full_name }} &mdash; {{ corr.corrected_at.strftime('%Y-%m-%d %I:%M %p') if corr.corrected_at else '' }}</div>
-        </div>
+<div class="row mb-3">
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title"><i class="bi bi-chat-left-text-fill me-1"></i>Remarks / Conversation</h5>
+        <p class="text-muted small">The back-and-forth between whoever returned this claim and the Preparer -- visible to everyone who can view this claim.</p>
+        {% for corr in remarks %}
+          {% set is_return = corr.new_value == 'returned' %}
+          <div class="d-flex mb-2 {{ 'justify-content-start' if is_return else 'justify-content-end' }}">
+            <div class="p-2 rounded remark-bubble {{ 'remark-bubble-return' if is_return else 'remark-bubble-response' }}">
+              <div class="fw-bold small {{ 'text-danger' if is_return else 'text-primary' }}">{{ 'Reason / Remarks' if is_return else 'Response' }}</div>
+              <div>{{ corr.reason }}</div>
+              <div class="text-muted small mt-1">{{ corr.corrected_by.full_name }} &mdash; {{ corr.corrected_at.strftime('%Y-%m-%d %I:%M %p') if corr.corrected_at else '' }}</div>
+            </div>
+          </div>
+        {% endfor %}
       </div>
-    {% endfor %}
+    </div>
   </div>
 </div>
 {% endif %}

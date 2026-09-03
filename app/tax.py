@@ -278,8 +278,33 @@ def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_id
                 nontaxable = min(net_capped, max(remaining_pool, Decimal("0")))
                 taxable = net_capped - nontaxable
                 tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                net_reimbursable = net_capped
-                reportable_claim = (net_capped + tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                if nontaxable == 0:
+                    # No pool exemption applies here -- the whole claim is
+                    # taxable, so unwinding capped_gross to net and then
+                    # re-grossing it back up (net_capped + tax_amount) is a
+                    # round trip that SHOULD reconstruct capped_gross exactly,
+                    # but two independently-.01-rounded halves don't always
+                    # sum back to a third independently-rounded whole (e.g.
+                    # capped_gross=100.03 at a 20% rate: net_capped=83.36,
+                    # tax=16.67, sum=100.03 -- fine, but plenty of other cent
+                    # values land a cent off either way). That's exactly the
+                    # Table-of-Claims-vs-Tax-Breakdown .01 mismatch reported
+                    # on the printed forms. Since nothing here was spared tax,
+                    # there's no reason for the reported claim to differ from
+                    # capped_gross at all, so skip the round trip: anchor
+                    # reportable_claim to capped_gross directly and derive
+                    # net_reimbursable from it (rather than net_capped) so
+                    # net_reimbursable + tax_amount still reconciles exactly
+                    # with reportable_claim on the same printed row. Confined
+                    # to this branch/condition only -- every currently-tested
+                    # pool-covered scenario (nontaxable > 0) is a deliberate,
+                    # often much-larger difference (real tax savings, not a
+                    # rounding artifact) and is left exactly as before.
+                    reportable_claim = capped_gross
+                    net_reimbursable = (reportable_claim - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                else:
+                    net_reimbursable = net_capped
+                    reportable_claim = (net_capped + tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
                 # Only the portion actually cut off by the ceiling counts as
                 # "excess" -- NOT the gap between gross and reportable_claim,
                 # which also shrinks whenever the pool spares part of the

@@ -712,6 +712,42 @@ class Claim(db.Model):
         return self.description_items.split(",") if self.description_items else []
 
     @property
+    def remarks_timeline(self):
+        """Every distinct correction "event" recorded against this claim,
+        formatted as "(Role: Date) Reason" in the order they actually
+        happened -- e.g. what the Checker flagged, then what Audit flagged.
+        Replaces the old single audit_correction_reason field (still kept,
+        and still updated by _apply_corrections for audit_trail.py's own
+        use) for display purposes, since that field only ever held the
+        LATEST reason and silently discarded every earlier stage's remark.
+
+        One correction event often touches several fields at once, each
+        getting its own ClaimCorrection row sharing the same corrector/
+        reason -- those are collapsed into a single entry here by grouping
+        on (corrected_by, reason, day), since corrected_at is set per-row
+        by an independent datetime.utcnow() default and can differ by a
+        few microseconds within the same event; day-level grouping also
+        matches the date-only granularity actually shown."""
+        entries = []
+        seen = set()
+        for c in self.corrections:
+            if not c.reason:
+                continue
+            day = c.corrected_at.date() if c.corrected_at else None
+            key = (c.corrected_by_id, c.reason, day)
+            if key in seen:
+                continue
+            seen.add(key)
+            role = role_label(c.corrected_by.role) if c.corrected_by else "Unknown"
+            date_str = c.corrected_at.strftime("%m/%d/%Y") if c.corrected_at else ""
+            entries.append(f"({role}: {date_str}) {c.reason}")
+        return entries
+
+    @property
+    def remarks_summary(self):
+        return "; ".join(self.remarks_timeline)
+
+    @property
     def description_choices(self):
         if self.benefit_type == BenefitType.OPTICAL.value:
             return OPTICAL_DESCRIPTION_CHOICES

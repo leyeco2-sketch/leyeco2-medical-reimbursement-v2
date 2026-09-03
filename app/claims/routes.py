@@ -2533,10 +2533,32 @@ def checker_review(claim_id):
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
 
         old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_cash_advance=False)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+
+        # Medical/Hospital's Amount Claimed is auto-computed from their own
+        # itemized rows (Doctor's Prescription / Table of Claims), never
+        # typed in directly -- see the hidden amount_claimed input in
+        # checker_review.html's macro. Same original-type gating as
+        # admin_edit()'s own equivalent block: the template only ever
+        # rendered/submitted these rows for whatever type the claim WAS when
+        # the page loaded. Never applies to the linked side -- Optical &
+        # Dental's shared sibling is never Medical or Hospital.
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
 
         linked_old_effective_year = None
         if linked_claim:
@@ -2645,10 +2667,32 @@ def audit_review(claim_id):
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
 
         old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_cash_advance=False)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+
+        # Medical/Hospital's Amount Claimed is auto-computed from their own
+        # itemized rows (Doctor's Prescription / Table of Claims), never
+        # typed in directly -- see the hidden amount_claimed input in
+        # audit_review.html's macro. Same original-type gating as
+        # admin_edit()'s own equivalent block: the template only ever
+        # rendered/submitted these rows for whatever type the claim WAS when
+        # the page loaded. Never applies to the linked side -- Optical &
+        # Dental's shared sibling is never Medical or Hospital.
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
 
         linked_old_effective_year = None
         if linked_claim:

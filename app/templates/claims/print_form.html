@@ -156,11 +156,11 @@
     {% if not optical_amount_correction and not dental_amount_correction %}&nbsp;{% endif %}
   </p>
 
-  <p class="fw-bold mb-1">Audit Remarks:</p>
+  <p class="fw-bold mb-1">Remarks:</p>
   <div class="print-line">
     {% set remarks = [] %}
-    {% if optical_claim and optical_claim.audit_correction_reason %}{{ remarks.append('Optical: ' ~ optical_claim.audit_correction_reason) or '' }}{% endif %}
-    {% if dental_claim and dental_claim.audit_correction_reason %}{{ remarks.append('Dental: ' ~ dental_claim.audit_correction_reason) or '' }}{% endif %}
+    {% if optical_claim and optical_claim.remarks_summary %}{{ remarks.append('Optical: ' ~ optical_claim.remarks_summary) or '' }}{% endif %}
+    {% if dental_claim and dental_claim.remarks_summary %}{{ remarks.append('Dental: ' ~ dental_claim.remarks_summary) or '' }}{% endif %}
     {{ remarks|join(' -- ') }}
   </div>
   <div class="print-line">&nbsp;</div>

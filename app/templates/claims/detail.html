@@ -307,66 +307,83 @@
     {% if linked_claim %}Optical &amp; Dental Claim{% else %}Claim #{{ claim.id }}{% endif %}
     &mdash; {{ claim.employee.full_name }}
   </h3>
-  <div>
-    {% if claim.benefit_type in ['optical', 'dental', 'medical'] %}
-      <a class="btn btn-outline-primary btn-sm fw-bold" href="{{ url_for('claims.print_form', claim_id=claim.id) }}" target="_blank"><i class="bi bi-printer-fill"></i> Print Form</a>
-    {% endif %}
-    {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and claim.status == 'submitted' %}
-      <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.checker_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Check / Correct</a>
-    {% endif %}
-    {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and claim.status == 'checked' %}
-      <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Audit / Correct</a>
-    {% endif %}
-    {% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
-      <button class="btn btn-outline-danger btn-sm fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#disapproveBox">
-        <i class="bi bi-reply-fill"></i> Disapprove / Return to Preparer
-      </button>
-    {% endif %}
-    {% if claim.status == 'returned' and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
-      <a class="btn btn-primary btn-sm fw-bold" href="{{ url_for('claims.resubmit_claim', claim_id=claim.id) }}"><i class="bi bi-send-check-fill"></i> Resubmit Claim</a>
-    {% endif %}
-    {% if current_user.role in ['admin', 'tax_compliance'] and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
-      <a class="btn btn-outline-dark btn-sm fw-bold" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill"></i> Admin Edit</a>
-    {% endif %}
+  <div class="d-flex align-items-center gap-2">
     {% if current_user.role in ['admin', 'tax_compliance'] and claim.status in ['payroll_generated', 'paid', 'closed'] %}
       <span class="badge bg-dark fw-bold"><i class="bi bi-lock-fill"></i> Figures Locked</span>
     {% endif %}
-    {% if claim.status == 'payroll_generated' and current_user.role in ['audit', 'payroll', 'admin', 'tax_compliance'] %}
-      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertPayrollClaimForm" class="d-inline">
-        <input type="hidden" name="reason" id="revertPayrollClaimReason">
-        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
-                onclick="submitWithReason('revertPayrollClaimForm','revertPayrollClaimReason','Revert this claim to unaudited? It will be removed from its payroll batch and go back to the Audit Queue.')">
-          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unaudited
-        </button>
-      </form>
-    {% endif %}
-    {% if claim.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
-      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm" class="d-inline">
-        <input type="hidden" name="reason" id="revertClaimReason">
-        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
-                onclick="submitWithReason('revertClaimForm','revertClaimReason','Revert this claim to unaudited? It will go back to the Audit Queue.')">
-          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unaudited
-        </button>
-      </form>
-    {% endif %}
-    {% if claim.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance'] %}
-      <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertCheckedClaimForm" class="d-inline">
-        <input type="hidden" name="reason" id="revertCheckedClaimReason">
-        <button type="button" class="btn btn-outline-secondary btn-sm fw-bold"
-                onclick="submitWithReason('revertCheckedClaimForm','revertCheckedClaimReason','Revert this claim to unchecked? It will go back to the Checker Queue.')">
-          <i class="bi bi-arrow-counterclockwise"></i> Revert to Unchecked
-        </button>
-      </form>
-    {% endif %}
-    {% if claim.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
-      <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=claim.id) }}" id="deleteClaimForm" class="d-inline">
-        <input type="hidden" name="reason" id="deleteClaimReason">
-        <button type="button" class="btn btn-outline-danger btn-sm fw-bold"
-                onclick="submitWithReason('deleteClaimForm','deleteClaimReason','Delete Claim #{{ claim.id }}? This removes it from the workflow; it cannot be undone.')">
-          <i class="bi bi-trash-fill"></i> Delete Claim
-        </button>
-      </form>
-    {% endif %}
+    <div class="dropdown">
+      <button class="btn btn-dark btn-sm fw-bold dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-list-ul"></i> Action
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        {% if claim.benefit_type in ['optical', 'dental', 'medical'] %}
+        <li><a class="dropdown-item" href="{{ url_for('claims.print_form', claim_id=claim.id) }}" target="_blank"><i class="bi bi-printer-fill me-2"></i>Print Form</a></li>
+        {% endif %}
+        {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and claim.status == 'submitted' %}
+        <li><a class="dropdown-item" href="{{ url_for('claims.checker_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square me-2"></i>Check / Correct</a></li>
+        {% endif %}
+        {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and claim.status == 'checked' %}
+        <li><a class="dropdown-item" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square me-2"></i>Audit / Correct</a></li>
+        {% endif %}
+        {% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
+        <li>
+          <button class="dropdown-item text-danger" type="button" data-bs-toggle="collapse" data-bs-target="#disapproveBox">
+            <i class="bi bi-reply-fill me-2"></i>Disapprove / Return to Preparer
+          </button>
+        </li>
+        {% endif %}
+        {% if claim.status == 'returned' and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+        <li><a class="dropdown-item" href="{{ url_for('claims.resubmit_claim', claim_id=claim.id) }}"><i class="bi bi-send-check-fill me-2"></i>Resubmit Claim</a></li>
+        {% endif %}
+        {% if current_user.role in ['admin', 'tax_compliance'] and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
+        <li><a class="dropdown-item" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill me-2"></i>Admin Edit</a></li>
+        {% endif %}
+        {% if claim.status == 'payroll_generated' and current_user.role in ['audit', 'payroll', 'admin', 'tax_compliance'] %}
+        <li>
+          <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertPayrollClaimForm">
+            <input type="hidden" name="reason" id="revertPayrollClaimReason">
+            <button type="button" class="dropdown-item"
+                    onclick="submitWithReason('revertPayrollClaimForm','revertPayrollClaimReason','Revert this claim to unaudited? It will be removed from its payroll batch and go back to the Audit Queue.')">
+              <i class="bi bi-arrow-counterclockwise me-2"></i>Revert to Unaudited
+            </button>
+          </form>
+        </li>
+        {% endif %}
+        {% if claim.status == 'audited' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
+        <li>
+          <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertClaimForm">
+            <input type="hidden" name="reason" id="revertClaimReason">
+            <button type="button" class="dropdown-item"
+                    onclick="submitWithReason('revertClaimForm','revertClaimReason','Revert this claim to unaudited? It will go back to the Audit Queue.')">
+              <i class="bi bi-arrow-counterclockwise me-2"></i>Revert to Unaudited
+            </button>
+          </form>
+        </li>
+        {% endif %}
+        {% if claim.status == 'checked' and current_user.role in ['checker', 'admin', 'tax_compliance'] %}
+        <li>
+          <form method="post" action="{{ url_for('claims.revert_claim', claim_id=claim.id) }}" id="revertCheckedClaimForm">
+            <input type="hidden" name="reason" id="revertCheckedClaimReason">
+            <button type="button" class="dropdown-item"
+                    onclick="submitWithReason('revertCheckedClaimForm','revertCheckedClaimReason','Revert this claim to unchecked? It will go back to the Checker Queue.')">
+              <i class="bi bi-arrow-counterclockwise me-2"></i>Revert to Unchecked
+            </button>
+          </form>
+        </li>
+        {% endif %}
+        {% if claim.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+        <li>
+          <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=claim.id) }}" id="deleteClaimForm">
+            <input type="hidden" name="reason" id="deleteClaimReason">
+            <button type="button" class="dropdown-item text-danger"
+                    onclick="submitWithReason('deleteClaimForm','deleteClaimReason','Delete Claim #{{ claim.id }}? This removes it from the workflow; it cannot be undone.')">
+              <i class="bi bi-trash-fill me-2"></i>Delete Claim
+            </button>
+          </form>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
   </div>
 </div>
 

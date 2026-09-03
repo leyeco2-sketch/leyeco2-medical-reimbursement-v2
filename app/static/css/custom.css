@@ -9,14 +9,14 @@
 :root {
   --brand-navy: #0b2c55;
   --brand-navy-dark: #082042;
-  --brand-navy-tint: #eef2f8;
+  --brand-navy-tint: #e2e9f4;
   --brand-gold: #e8a400;
   --brand-gold-deep: #9c6f00;
   --surface: #ffffff;
-  --bg: #f2f4f9;
+  --bg: #ffffff;
   --text: #1c2530;
   --text-muted: #64707c;
-  --border: #e1e5ec;
+  --border: #ccd3e0;
 
   --bs-primary: var(--brand-navy);
   --bs-primary-rgb: 11, 44, 85;
@@ -215,7 +215,7 @@ h1, h2, h3, h4, h5, h6,
 
 .card {
   border-color: var(--border);
-  box-shadow: 0 1px 3px rgba(28, 37, 48, 0.06);
+  box-shadow: 0 2px 6px rgba(28, 37, 48, 0.1);
 }
 
 /* Clickable KPI cards on the Dashboard's "Needs Attention" row -- a
@@ -259,11 +259,11 @@ h1, h2, h3, h4, h5, h6,
   color: var(--brand-navy);
 }
 .stat-icon-gold {
-  background: rgba(232, 164, 0, .14);
+  background: rgba(232, 164, 0, .22);
   color: var(--brand-gold-deep);
 }
 .stat-icon-danger {
-  background: rgba(192, 57, 43, .12);
+  background: rgba(192, 57, 43, .18);
   color: #c0392b;
 }
 

@@ -16,49 +16,73 @@
 
   {% include "claims/_print_header.html" %}
 
-  <h4 class="text-center fw-bold mb-1">CASH ADVANCE LIQUIDATION FORM</h4>
-  <div class="text-center mb-3">
-    <strong>CV No.:</strong> {{ advance.control_number }} &nbsp;&nbsp;&nbsp;
-    <strong>CV Date:</strong> {{ advance.cv_date.strftime('%Y-%m-%d') if advance.cv_date else '—' }} &nbsp;&nbsp;&nbsp;
-    <strong>Date Disbursed:</strong> {{ advance.date_advanced.strftime('%Y-%m-%d') if advance.date_advanced else '—' }}
-  </div>
-  <hr>
+  <h4 class="text-center fw-bold mb-1">LIQUIDATION OF CASH ADVANCE</h4>
+  <div class="text-center mb-3">(Hospitalization Benefit)</div>
 
-  <table class="table table-bordered table-sm print-table">
-    <tr><th style="width:30%">Requested By</th><td>{{ advance.requested_by or '—' }}</td></tr>
-    <tr><th>Registered By</th><td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}</td></tr>
-    <tr><th>Amount Advanced</th><td>{{ advance.amount|money }}</td></tr>
+  <table class="table table-borderless table-sm print-table mb-2">
+    <tr>
+      <th style="width:12%">Date</th>
+      <td>{{ (advance.liquidation_requested_at or advance.liquidated_at).strftime('%B %d, %Y') if (advance.liquidation_requested_at or advance.liquidated_at) else '—' }}</td>
+    </tr>
+    <tr>
+      <th>Name</th>
+      <td>{{ advance.requested_by or '—' }}</td>
+    </tr>
   </table>
+  <table class="table table-bordered table-sm print-table">
+    <tr>
+      <th style="width:16%">CV #</th><td>{{ advance.control_number or '—' }}</td>
+      <th style="width:12%">Date</th><td>{{ advance.cv_date.strftime('%Y-%m-%d') if advance.cv_date else '—' }}</td>
+      <th style="width:16%">Date Disbursed</th><td>{{ advance.date_advanced.strftime('%Y-%m-%d') if advance.date_advanced else '—' }}</td>
+    </tr>
+    <tr>
+      <th>Total Cash Advance</th><td colspan="5" class="fw-bold">{{ advance.amount|money }}</td>
+    </tr>
+  </table>
+  <p class="small text-muted mb-3">Registered by {{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}.</p>
 
-  <h6 class="fw-bold mt-3">CLAIMS CHARGED AGAINST THIS ADVANCE</h6>
+  <h6 class="fw-bold mt-3">HOSPITALIZATION EXPENSES</h6>
   {% if advance.active_charges %}
-  <div class="table-responsive mb-2">
-    <table class="table table-bordered table-sm print-table">
-      <thead>
-        <tr>
-          <th>Control No.</th>
-          <th>Employee</th>
-          <th>Patient</th>
-          <th>Date of Claim</th>
-          <th class="text-end">Amount Charged to This CV</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for charge in advance.active_charges %}
-        {% set c = charge.claim %}
-        <tr>
-          <td>{{ c.form_number or '—' }}</td>
-          <td class="employee-name-cell">{{ c.employee.full_name }}</td>
-          <td>{{ c.patient_name or '—' }}</td>
-          <td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td>
-          <td class="text-end">{{ charge.amount|money }}</td>
-          <td>{{ c.status }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+  {% for charge in advance.active_charges %}
+  {% set c = charge.claim %}
+  <div class="mb-1">
+    <strong>{{ c.patient_name or '—' }}</strong>
+    <span class="text-muted small">
+      &mdash; {{ c.provider_name or '—' }}
+      &middot; Admission {{ c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—' }}
+      &middot; Discharge {{ c.date_of_discharge.strftime('%Y-%m-%d') if c.date_of_discharge else '—' }}
+    </span>
+    {% if c.is_chargeable_to_office %}<span class="badge bg-secondary ms-1">NOTE: CHARGE TO OFFICE</span>{% endif %}
   </div>
+  <table class="table table-bordered table-sm print-table mb-3">
+    <thead>
+      <tr>
+        <th style="width:12%">Date</th>
+        <th style="width:20%">OR #</th>
+        <th>Particulars</th>
+        <th class="text-end" style="width:15%">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for item in c.hospital_charges %}
+      <tr>
+        <td>{{ item.date.strftime('%Y-%m-%d') if item.date else '—' }}</td>
+        <td>{{ item.invoice_number or '—' }}</td>
+        <td>{{ item.particulars or '—' }}</td>
+        <td class="text-end">{{ item.amount|money }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="text-muted">No itemized charges on file for this claim.</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="table-active fw-bold">
+        <td colspan="3" class="text-end">Total</td>
+        <td class="text-end">{{ c.invoice_amount|money if c.invoice_amount is not none else charge.amount|money }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {% endfor %}
   {% else %}
   <p class="text-muted small mb-2">No active claims have been charged against this advance.</p>
   {% endif %}
@@ -66,9 +90,9 @@
   {% set unused_balance = advance.remaining_balance if advance.remaining_balance > 0 else 0 %}
   {% set total_recoverable = unused_balance + tax_ceiling_shortfall %}
   <table class="table table-bordered table-sm print-table text-end mt-3">
-    <tr><th class="text-start" style="width:70%">Amount Advanced</th><td>{{ advance.amount|money }}</td></tr>
-    <tr><th class="text-start">Total Amount Utilized (Active Claims Charged)</th><td>{{ advance.charged_total|money }}</td></tr>
-    <tr><th class="text-start">Unused Balance (never charged to any claim)</th><td>{{ advance.remaining_balance|money }}</td></tr>
+    <tr><th class="text-start" style="width:70%">Total Cash Advance</th><td>{{ advance.amount|money }}</td></tr>
+    <tr><th class="text-start">TOTAL HOSPITALIZATION EXPENSES</th><td>{{ advance.charged_total|money }}</td></tr>
+    <tr><th class="text-start">Amount Refundable/(Reimbursable)</th><td>{{ advance.remaining_balance|money }}</td></tr>
     {% if tax_ceiling_shortfall > 0 %}
     <tr>
       <th class="text-start">

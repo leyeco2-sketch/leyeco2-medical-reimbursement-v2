@@ -527,6 +527,40 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             .filter(PrescriptionItem.particulars.isnot(None), PrescriptionItem.particulars != "")
             .distinct().order_by(PrescriptionItem.particulars).limit(500).all()
         ]
+        # Same reasoning/pattern as medicine_suggestions above -- no curated
+        # source exists for any of these, so each reuses every distinct
+        # value already on file system-wide, via its own <datalist> in
+        # workspace.html. Doctor's Name/Brand are Medical-only;
+        # Particulars/Patient Name/Name of Hospital (provider_name) below
+        # are scoped to Hospital's own itemized rows -- Medical's Particulars
+        # (medicine names) is an entirely different vocabulary, kept separate.
+        context["doctor_name_suggestions"] = [
+            row[0] for row in db.session.query(Prescription.doctor_name)
+            .filter(Prescription.doctor_name.isnot(None), Prescription.doctor_name != "")
+            .distinct().order_by(Prescription.doctor_name).limit(500).all()
+        ]
+        context["medicine_brand_suggestions"] = [
+            row[0] for row in db.session.query(ClaimPrescriptionCharge.brand)
+            .filter(ClaimPrescriptionCharge.brand.isnot(None), ClaimPrescriptionCharge.brand != "")
+            .distinct().order_by(ClaimPrescriptionCharge.brand).limit(500).all()
+        ]
+        context["hospital_particulars_suggestions"] = [
+            row[0] for row in db.session.query(ClaimHospitalCharge.particulars)
+            .filter(ClaimHospitalCharge.particulars.isnot(None), ClaimHospitalCharge.particulars != "")
+            .distinct().order_by(ClaimHospitalCharge.particulars).limit(500).all()
+        ]
+        context["patient_name_suggestions"] = [
+            row[0] for row in db.session.query(Claim.patient_name)
+            .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                    Claim.patient_name.isnot(None), Claim.patient_name != "")
+            .distinct().order_by(Claim.patient_name).limit(500).all()
+        ]
+        context["hospital_name_suggestions"] = [
+            row[0] for row in db.session.query(Claim.provider_name)
+            .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                    Claim.provider_name.isnot(None), Claim.provider_name != "")
+            .distinct().order_by(Claim.provider_name).limit(500).all()
+        ]
         employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in all_employees]
         if not employee_choices:
             context["no_employees"] = True

@@ -151,7 +151,7 @@
                 <div id="rxNewHeaderGroup" class="row g-2 mb-2">
                   <div class="col-md-6">
                     {{ new_claim_form.rx_doctor_name.label(class="form-label") }}
-                    {{ new_claim_form.rx_doctor_name(class="form-control") }}
+                    {{ new_claim_form.rx_doctor_name(class="form-control", list="doctorNameSuggestions") }}
                   </div>
                   <div class="col-md-6">
                     {{ new_claim_form.rx_date_issued.label(class="form-label") }}
@@ -303,6 +303,31 @@
               <option value="{{ name }}">
               {% endfor %}
             </datalist>
+            <datalist id="doctorNameSuggestions">
+              {% for name in doctor_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="medicineBrandSuggestions">
+              {% for name in medicine_brand_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="hospitalParticularsSuggestions">
+              {% for name in hospital_particulars_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="patientNameSuggestions">
+              {% for name in patient_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="hospitalNameSuggestions">
+              {% for name in hospital_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
             <script type="application/json" id="employeePrescriptionsData">{{ employee_prescriptions|default([])|tojson }}</script>
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
@@ -410,14 +435,14 @@
                   </div>
                   <div class="col-md-6">
                     <label class="form-label">Name of Patient</label>
-                    {{ new_claim_form.patient_name(class="form-control") }}
+                    {{ new_claim_form.patient_name(class="form-control", list="patientNameSuggestions") }}
                   </div>
                 </div>
 
                 <div class="row g-2 mb-2">
                   <div class="col-md-6">
                     <label class="form-label">Name of Hospital</label>
-                    {{ new_claim_form.provider_name(class="form-control") }}
+                    {{ new_claim_form.provider_name(class="form-control", list="hospitalNameSuggestions") }}
                   </div>
                 </div>
 
@@ -1573,7 +1598,7 @@
       '<td><input type="date" class="form-control form-control-sm" name="hospital_item_date"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="hospital_item_invoice_number"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="hospital_item_supplier_name"></td>' +
-      '<td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1"></textarea></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="hospital_item_particulars" list="hospitalParticularsSuggestions"></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end hospital-amount-input" name="hospital_item_amount"></td>' +
       '<td><button type="button" class="btn btn-sm btn-outline-danger hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>';
     hospitalItemsTableBody.appendChild(row);
@@ -1894,7 +1919,7 @@
       '<td class="rx-max-benefit-cell text-muted small">&mdash;</td>' +
       '<td><input type="text" class="form-control form-control-sm rx-invoice-input" name="rx_item_invoice_number"></td>' +
       '<td><input type="date" class="form-control form-control-sm" name="rx_item_invoice_date"></td>' +
-      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_item_brand"></td>' +
+      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_item_brand" list="medicineBrandSuggestions"></td>' +
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-qty-input" name="rx_item_quantity_claimed"></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_item_amount"></td>' +
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_item_supplier_vat_registered" value="yes" title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +

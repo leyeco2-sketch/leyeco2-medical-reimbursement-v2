@@ -3,67 +3,6 @@
 {% block content %}
 <h3 class="fw-bold mb-3"><i class="bi bi-file-earmark-text me-2"></i>Claims Workspace</h3>
 
-<ul class="nav nav-tabs mb-3" id="claimsTab" role="tablist">
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'all' else '' }}" id="all-tab"
-            data-bs-toggle="tab" data-bs-target="#all-pane" type="button" role="tab">
-      <i class="bi bi-list-ul me-1"></i>All Claims
-    </button>
-  </li>
-  {% if new_claim_form or no_employees %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'new' else '' }}" id="new-tab"
-            data-bs-toggle="tab" data-bs-target="#new-pane" type="button" role="tab">
-      <i class="bi bi-file-earmark-plus me-1"></i>New Claim
-    </button>
-  </li>
-  {% endif %}
-  {% if checker_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'checker' else '' }}" id="checker-tab"
-            data-bs-toggle="tab" data-bs-target="#checker-pane" type="button" role="tab">
-      <i class="bi bi-clipboard-data me-1"></i>Checker Queue
-      {% if checker_claims %}<span class="badge bg-danger">{{ checker_claims|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if audit_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'audit' else '' }}" id="audit-tab"
-            data-bs-toggle="tab" data-bs-target="#audit-pane" type="button" role="tab">
-      <i class="bi bi-clipboard-check me-1"></i>Audit Queue
-      {% if audit_claims %}<span class="badge bg-danger">{{ audit_claims|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if payroll_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'payroll' else '' }}" id="payroll-tab"
-            data-bs-toggle="tab" data-bs-target="#payroll-pane" type="button" role="tab">
-      <i class="bi bi-cash-coin me-1"></i>Payroll
-    </button>
-  </li>
-  {% endif %}
-  {% if cash_advance_form is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'cash_advances' else '' }}" id="cash-advances-tab"
-            data-bs-toggle="tab" data-bs-target="#cash-advances-pane" type="button" role="tab">
-      <i class="bi bi-hospital me-1"></i>Cash Advances
-      {% if cash_advances %}<span class="badge bg-info text-dark">{{ cash_advances|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if detected_gaps is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'adjustments' else '' }}" id="adjustments-tab"
-            data-bs-toggle="tab" data-bs-target="#adjustments-pane" type="button" role="tab">
-      <i class="bi bi-arrow-left-right me-1"></i>Adjustments
-      {% if detected_gaps or pending_adjustments %}<span class="badge bg-danger">{{ (detected_gaps|length) + (pending_adjustments|length) }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-</ul>
-
 <div class="tab-content" id="claimsTabContent">
 
   <div class="tab-pane fade {{ 'show active' if active_tab == 'all' else '' }}" id="all-pane" role="tabpanel">

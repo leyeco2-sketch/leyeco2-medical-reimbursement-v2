@@ -35,6 +35,15 @@ body {
   font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* Checkboxes app-wide, screen only -- Bootstrap's default checked-box blue
+   was hard to spot at a glance across the checker/audit forms and the
+   printable forms alike; green reads as a clear "checked/confirmed" signal
+   and stays consistent everywhere a checkbox appears. See @media print
+   below for the same intent applied to the printed page. */
+input[type="checkbox"] {
+  accent-color: #1e7e34;
+}
+
 h1, h2, h3, h4, h5, h6,
 .navbar-brand, .card-title, .display-6 {
   font-family: "Manrope", "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -741,5 +750,13 @@ h3, h5.card-title {
   }
   .audit-stamp-detail {
     font-size: .55rem;
+  }
+  /* Printed browsers otherwise strip accent-color and render a checked box
+     as a bare, easy-to-miss outline -- forcing exact color adjustment keeps
+     the same green fill on the printed page that shows on screen. */
+  input[type="checkbox"] {
+    accent-color: #1e7e34;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

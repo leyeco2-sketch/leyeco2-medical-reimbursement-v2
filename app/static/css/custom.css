@@ -531,6 +531,127 @@ h3, h5.card-title {
   page: legal-landscape;
 }
 
+/* ============================================================
+   New Claim form -- icon-labeled fields, a green "available balance"
+   banner (distinct from the blue informational notes), pill-style
+   checkboxes, a drag-and-drop upload zone, and a polished submit button.
+   Screen-only, same as everything else above this point. ============ */
+.claim-header-card {
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.claim-field-label {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.claim-icon-field .input-group-text {
+  background: var(--brand-navy-tint);
+  color: var(--brand-navy);
+  border-color: var(--border);
+}
+.claim-info-note {
+  background: var(--brand-navy-tint);
+  border: 1px solid #cfdbec;
+  color: var(--brand-navy-dark);
+}
+.claim-balance-banner {
+  background: #eaf6ec;
+  border: 1px solid #bfe3c6;
+  color: #1e6b31;
+}
+.claim-checkbox-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.claim-checkbox-pills li {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: .35rem .85rem;
+  font-size: .85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+.claim-checkbox-pills label {
+  cursor: pointer;
+  margin: 0;
+}
+.claim-checkbox-pills input {
+  margin: 0;
+}
+.claim-checkbox-pills li:has(input:checked) {
+  background: var(--brand-navy-tint);
+  border-color: var(--brand-navy);
+  color: var(--brand-navy-dark);
+}
+.claim-dropzone {
+  display: block;
+  border: 1.5px dashed var(--border);
+  border-radius: .75rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: .85rem;
+  transition: border-color .12s ease, background-color .12s ease;
+  margin-bottom: 0;
+}
+.claim-dropzone:hover,
+.claim-dropzone.claim-dropzone-active {
+  border-color: var(--brand-navy);
+  background: var(--brand-navy-tint);
+}
+.claim-dropzone i {
+  font-size: 1.6rem;
+  color: var(--brand-navy);
+  display: block;
+  margin-bottom: .35rem;
+}
+.claim-dropzone-browse {
+  color: var(--brand-navy);
+  font-weight: 600;
+}
+.claim-dropzone-hint {
+  font-size: .75rem;
+  margin-top: .15rem;
+}
+.claim-uploaded-files {
+  list-style: none;
+  padding: 0;
+  margin: .75rem 0 0;
+  font-size: .85rem;
+}
+.claim-uploaded-files li {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .3rem 0;
+}
+.claim-uploaded-files li i {
+  color: var(--brand-navy);
+}
+.claim-submit-btn {
+  border-radius: .6rem;
+  padding: .65rem 1rem;
+  font-weight: 600;
+}
+.claim-security-note {
+  text-align: center;
+  font-size: .78rem;
+  color: var(--text-muted);
+  margin-top: .6rem;
+}
+
 @media print {
   /* .app-sidebar is a <div> (Bootstrap's offcanvas-lg pattern), not a
      <nav>, so it needs its own entry here -- the old top navbar was a

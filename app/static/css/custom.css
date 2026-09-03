@@ -759,4 +759,12 @@ h3, h5.card-title {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+  /* Bootstrap's .text-muted is a light gray tuned for screens -- on a
+     printed (or photocopied) page it washes out to near-illegible. Every
+     printed form's supporting/explanatory text should read as plainly as
+     its primary data; anything that genuinely needs to stand out uses an
+     explicit color (green/blue/etc.), not muted gray. */
+  .print-sheet .text-muted {
+    color: #000 !important;
+  }
 }

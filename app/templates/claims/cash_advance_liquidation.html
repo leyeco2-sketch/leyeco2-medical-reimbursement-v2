@@ -52,7 +52,7 @@
       &middot; Admission {{ c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—' }}
       &middot; Discharge {{ c.date_of_discharge.strftime('%Y-%m-%d') if c.date_of_discharge else '—' }}
     </span>
-    {% if c.is_chargeable_to_office %}<span class="badge bg-secondary ms-1">NOTE: CHARGE TO OFFICE</span>{% endif %}
+    {% if c.is_chargeable_to_office %}<strong class="ms-1">(NOTE: CHARGE TO OFFICE)</strong>{% endif %}
   </div>
   <table class="table table-bordered table-sm print-table mb-3">
     <thead>

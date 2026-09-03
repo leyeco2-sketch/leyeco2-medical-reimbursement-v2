@@ -24,6 +24,11 @@
           current year. Reported in: {{ c.reporting_year }}.
         </div>
       </div>
+      <div class="mb-2">
+        {{ f.cba_year.label(class="form-label") }}
+        {{ f.cba_year(class="form-control") }}
+        {% for e in f.cba_year.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+      </div>
 
       {% if c.benefit_type == 'medical' %}
       <div class="card mb-3">

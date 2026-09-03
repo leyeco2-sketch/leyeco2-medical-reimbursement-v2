@@ -95,6 +95,15 @@
                     </div>
                   </div>
                 </div>
+                <div class="row g-2 mt-2">
+                  <div class="col-md-5">
+                    <label class="form-label claim-field-label">CBA Year</label>
+                    <div class="input-group claim-icon-field">
+                      <span class="input-group-text"><i class="bi bi-journal-text"></i></span>
+                      {{ new_claim_form.cba_year(class="form-control", placeholder="e.g. 2024-2026") }}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -484,6 +493,12 @@
                 </div>
               </div>
             </div>
+            <div class="card claim-header-card mb-3" id="opticalDentalNotesField" style="display:none;">
+              <div class="card-body">
+                {{ new_claim_form.notes.label(class="form-label claim-field-label") }}
+                {{ new_claim_form.notes(class="form-control", rows="3", placeholder="Any additional notes about this claim...") }}
+              </div>
+            </div>
             <div class="card claim-header-card mb-3">
               <div class="card-body">
                 {{ new_claim_form.documents.label(class="form-label claim-field-label") }}
@@ -516,15 +531,19 @@
               <h6 class="fw-bold mb-3" id="batchHeading"><i class="bi bi-cash-stack me-1"></i>Batch Entry</h6>
               <p class="text-muted small">Medical Allowance and HMO Premium are recurring allowances paid to many employees at once, so both use this same payroll-style batch screen.</p>
               <div class="row mb-2 align-items-end">
-                <div class="col-md-4">
+                <div class="col-md-3">
                   <label class="form-label">Claim Year</label>
                   <input type="number" name="claim_year" id="batchClaimYear" class="form-control" value="{{ new_claim_form.claim_year.data }}">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
+                  <label class="form-label">CBA Year</label>
+                  <input type="text" name="cba_year" id="batchCbaYear" class="form-control" placeholder="e.g. 2024-2026">
+                </div>
+                <div class="col-md-3">
                   <label class="form-label">Default Amount (&#8369;)</label>
                   <input type="number" step="0.01" min="0" id="batchDefaultAmount" class="form-control" placeholder="e.g. 2000.00">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                   <button type="button" id="applyDefaultAmountBtn" class="btn btn-outline-secondary w-100">Apply to Checked</button>
                 </div>
               </div>
@@ -1189,6 +1208,7 @@
   var opticalDentalBalanceLabel = document.getElementById('opticalDentalBalanceLabel');
   var medicalFields = document.getElementById('medicalPrescriptionFields');
   var amountClaimedField = document.getElementById('amountClaimedField');
+  var opticalDentalNotesField = document.getElementById('opticalDentalNotesField');
   var newClaimFormCol = document.getElementById('newClaimFormCol');
   var RECURRING_BENEFIT_LABELS = { medical_allowance: 'Medical Allowance', hmo_premium: 'HMO Premium' };
 
@@ -1321,6 +1341,7 @@
     if (medicalFields) medicalFields.style.display = isMedical ? '' : 'none';
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
+    if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
     Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
     // The prescription table is wide (11+ columns) -- give it the full

@@ -1317,6 +1317,7 @@ def new():
             employee_id=employee.id,
             benefit_type=bt,
             claim_year=form.claim_year.data,
+            cba_year=(form.cba_year.data or "").strip() or None,
             amount_claimed=amount_claimed,
             prepared_by_id=current_user.id,
             status=ClaimStatus.SUBMITTED.value,
@@ -1328,6 +1329,7 @@ def new():
             is_chargeable_to_office=is_chargeable_to_office,
             description_items=",".join(description_items) if description_items else None,
             description_other=form.description_other.data if is_optical_or_dental else None,
+            notes=((form.notes.data or "").strip() or None) if is_optical_or_dental else None,
             patient_name=form.patient_name.data.strip() if is_hospital else None,
             date_of_admission=form.date_of_admission.data if is_hospital else None,
             date_of_discharge=form.date_of_discharge.data if is_hospital else None,
@@ -1598,6 +1600,7 @@ def new_recurring_benefit_batch():
     benefit_label = dict(BenefitType.choices())[bt]
 
     claim_year = request.form.get("claim_year", type=int) or current_year()
+    cba_year = (request.form.get("cba_year", "") or "").strip() or None
     selected_ids = request.form.getlist("selected_employee_ids", type=int)
 
     if not selected_ids:
@@ -1660,6 +1663,7 @@ def new_recurring_benefit_batch():
             employee_id=employee.id,
             benefit_type=bt,
             claim_year=claim_year,
+            cba_year=cba_year,
             amount_claimed=amount,
             prepared_by_id=current_user.id,
             prepared_at=prepared_at,
@@ -2391,6 +2395,7 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
         check("benefit_type", form.benefit_type.data)
     check("amount_claimed", form.amount_claimed.data)
     check("claim_year", form.claim_year.data)
+    check("cba_year", (form.cba_year.data or "").strip() or None)
     if include_cash_advance:
         check(
             "cash_advanced_amount",
@@ -2430,6 +2435,7 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
             )
             check("description_items", ",".join(selected_items) if selected_items else None)
             check("description_other", (form.description_other.data or "").strip() or None)
+            check("notes", (form.notes.data or "").strip() or None)
 
     # Hospital only -- same original-type gating as Optical/Dental above.
     # The Table of Claims itself (a variable-length set of ClaimHospitalCharge

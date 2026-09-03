@@ -11,6 +11,12 @@
           <tr><th>Benefit Type</th><td>{{ c.benefit_type_enum.value.replace('_',' ').title() }}</td></tr>
           <tr><th>Benefit Claim Control No.</th><td>{{ c.form_number or '—' }}</td></tr>
           <tr><th>Claim Year (Benefit Year)</th><td>{{ c.claim_year }}</td></tr>
+          {% if c.cba_year %}
+          <tr><th>CBA Year</th><td>{{ c.cba_year }}</td></tr>
+          {% endif %}
+          {% if c.benefit_type in ['optical', 'dental'] and c.notes %}
+          <tr><th>Additional Notes</th><td>{{ c.notes }}</td></tr>
+          {% endif %}
           <tr><th>Reported In</th><td>{{ c.reporting_year }}</td></tr>
           {% if c.is_prior_year_charge %}
           <tr><th>Chargeable to Prior Year</th><td>YES <span class="text-muted small">(ceiling/pool checked against {{ c.claim_year }}, not {{ c.reporting_year }})</span></td></tr>

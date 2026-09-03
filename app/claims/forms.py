@@ -23,6 +23,10 @@ class ClaimForm(FlaskForm):
     claim_year = IntegerField(
         "Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)],
     )
+    # Plain informational label for which Collective Bargaining Agreement
+    # period this claim falls under -- never read by any ceiling/pool/tax
+    # computation, purely a reference field.
+    cba_year = StringField("CBA Year", validators=[Optional(), Length(max=20)])
     # Optional at the WTForms level -- required for every benefit type except
     # Medical, where it's computed automatically from the prescription items'
     # Gross Benefit (see claims/routes.py) rather than typed in directly.
@@ -43,6 +47,8 @@ class ClaimForm(FlaskForm):
     optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
     dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
     description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
+    # Optical/Dental only -- free-text notes from the preparer about the claim.
+    notes = TextAreaField("Additional Notes", validators=[Optional(), Length(max=2000)])
 
     # Hospitalization claims only. service_date/provider_name above are
     # reused here (Date of Claim / Name of Hospital) -- same pattern as
@@ -121,6 +127,7 @@ class AuditForm(FlaskForm):
     claim_year = IntegerField(
         "Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)],
     )
+    cba_year = StringField("CBA Year", validators=[Optional(), Length(max=20)])
     has_requisition_voucher = BooleanField("Requisition Voucher")
     has_supporting_invoice = BooleanField("Supporting Invoice")
     has_other_documents = BooleanField("Others")
@@ -148,6 +155,7 @@ class AdminEditForm(AuditForm):
     optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
     dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
     description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
+    notes = TextAreaField("Additional Notes", validators=[Optional(), Length(max=2000)])
 
     # Hospitalization Details (Hospital claims only)
     patient_name = StringField("Name of Patient", validators=[Optional(), Length(max=150)])

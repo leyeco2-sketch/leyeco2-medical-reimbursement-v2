@@ -34,7 +34,7 @@
           </td>
           <td>{{ c.amount_claimed|money }}</td>
           <td>{{ c.net_reimbursable|money }}</td>
-          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status_label }}</span></td>
+          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status_label }}</span></td>
           <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
           <td>{{ c.prepared_by.full_name }}</td>
           <td>
@@ -737,6 +737,38 @@
         </tr>
       {% else %}
         <tr><td colspan="6" class="text-muted text-center">No payroll batches yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if returned_claims is defined %}
+  <div class="tab-pane fade {{ 'show active' if active_tab == 'returned' else '' }}" id="returned-pane" role="tabpanel">
+    <p class="text-muted">Claims that were disapproved or flagged, returned to the Preparer for revision.</p>
+    <table class="table table-bordered bg-white">
+      <thead><tr>
+        <th>Benefit Type</th><th>Control No.</th><th>Employee</th><th>Returned By</th><th>Date Returned</th><th>Days on Process</th><th></th>
+      </tr></thead>
+      <tbody>
+      {% for c in returned_claims %}
+        <tr>
+          <td>{{ c.benefit_label }}</td>
+          <td>{{ c.form_number or '—' }}</td>
+          <td>{{ c.employee_display }}</td>
+          <td>{{ c.returned_by.full_name if c.returned_by else '—' }}</td>
+          <td>{{ c.returned_at.strftime('%Y-%m-%d') if c.returned_at else '—' }}</td>
+          <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
+          <td>
+            {% if current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.first.prepared_by_id == current_user.id) %}
+            <a class="btn btn-sm btn-primary" href="{{ url_for('claims.resubmit_claim', claim_id=c.first.id) }}"><i class="bi bi-send-check-fill"></i> Resubmit</a>
+            {% else %}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.first.id) }}">View</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="text-muted text-center">No claims currently returned for revision.</td></tr>
       {% endfor %}
       </tbody>
     </table>

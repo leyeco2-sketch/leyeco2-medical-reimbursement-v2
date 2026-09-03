@@ -95,6 +95,18 @@
     </a>
   </div>
   {% endif %}
+  {% if 'returned_for_revision_count' in needs_attention %}
+  <div class="col-md-3 col-sm-6">
+    <a class="text-decoration-none" href="{{ url_for('claims.index', tab='returned') }}">
+      <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.returned_for_revision_count > 0 }}">
+        <div class="card-body text-center">
+          <div class="display-6 kpi-figure {{ '' if needs_attention.returned_for_revision_count > 0 else 'text-muted' }}" style="{{ 'color: var(--brand-gold-deep);' if needs_attention.returned_for_revision_count > 0 }}">{{ needs_attention.returned_for_revision_count }}</div>
+          <div class="small text-muted">Claim(s) Returned for Revision</div>
+        </div>
+      </div>
+    </a>
+  </div>
+  {% endif %}
   {% if 'pending_liquidation_count' in needs_attention %}
   <div class="col-md-3 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='cash_advances') }}">

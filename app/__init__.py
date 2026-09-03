@@ -75,6 +75,7 @@ def create_app(config_class=Config):
                 "checker": role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "audit": role in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "payroll": role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "returned": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "cash_advances": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "adjustments": role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
             },

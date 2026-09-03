@@ -26,7 +26,7 @@
 ] %}
 {% set on_claims_page = request.endpoint and request.endpoint.startswith('claims.') %}
 {% set on_registered_claims = active_tab is defined and active_tab == 'all' %}
-{% set on_process_claims = active_tab is defined and active_tab in ('checker', 'audit', 'payroll') %}
+{% set on_process_claims = active_tab is defined and active_tab in ('checker', 'audit', 'payroll', 'returned') %}
 {% set nav_visibility = claims_nav_visibility|default({}) %}
 
 <nav class="navbar navbar-dark app-mobile-topbar d-lg-none">
@@ -125,6 +125,11 @@
                     {% if nav_visibility.payroll %}
                     <li class="nav-item">
                       <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'payroll' }}" href="{{ url_for('claims.index', tab='payroll') }}">Payroll</a>
+                    </li>
+                    {% endif %}
+                    {% if nav_visibility.returned %}
+                    <li class="nav-item">
+                      <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'returned' }}" href="{{ url_for('claims.index', tab='returned') }}">Returned</a>
                     </li>
                     {% endif %}
                   </ul>

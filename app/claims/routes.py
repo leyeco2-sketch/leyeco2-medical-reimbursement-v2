@@ -270,6 +270,7 @@ class _ClaimEntry:
         ClaimStatus.PAID.value: "Paid",
         ClaimStatus.CLOSED.value: "Closed",
         ClaimStatus.CANCELLED.value: "Cancelled",
+        ClaimStatus.RETURNED.value: "Returned for Revision",
         "mixed": "Mixed",
     }
 
@@ -283,6 +284,7 @@ class _ClaimEntry:
         ClaimStatus.SUBMITTED.value: "prepared_at",
         ClaimStatus.CHECKED.value: "checked_at",
         ClaimStatus.AUDITED.value: "audited_at",
+        ClaimStatus.RETURNED.value: "returned_at",
     }
 
     @property
@@ -549,6 +551,16 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         context["payroll_batches"] = PayrollBatch.query.order_by(PayrollBatch.generated_at.desc()).all()
 
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # A Preparer only ever needs to act on their OWN returned claims;
+        # Admin/TCO see every one, for oversight (same broad-access pattern
+        # as every other tab here).
+        returned_query = Claim.query.filter_by(status=ClaimStatus.RETURNED.value)
+        if current_user.role == Role.PREPARER.value:
+            returned_query = returned_query.filter_by(prepared_by_id=current_user.id)
+        context["returned_claims"] = sorted(
+            _group_claims_for_display(returned_query.all()), key=lambda e: e.first.returned_at or datetime.min
+        )
+
         context["cash_advance_form"] = CashAdvanceForm(formdata=None)
         all_advances = CashAdvance.query.order_by(CashAdvance.date_advanced.desc()).all()
         context["cash_advances"] = all_advances
@@ -1945,6 +1957,159 @@ def revert_claim(claim_id):
         message += f" Its linked claim #{sibling.id} was reverted too."
     flash(message, "success")
     return redirect(url_for("claims.detail", claim_id=claim.id))
+
+
+@claims_bp.route("/<int:claim_id>/return", methods=["POST"])
+@login_required
+@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def return_to_preparer(claim_id):
+    """Checker/Audit disapproves a claim currently in their own queue,
+    sending it back to the Preparer for revision -- distinct from
+    revert_claim's same-role undo (which drops a claim back into the
+    ordinary queue, indistinguishable from a fresh submission). The
+    Preparer sees it on their own Returned tab/dashboard card and fixes +
+    resubmits it via resubmit_claim, which sends it back to whichever
+    stage returned_from_status records."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+
+    if claim.status == ClaimStatus.SUBMITTED.value:
+        if current_user.role not in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+            abort(403)
+    elif claim.status == ClaimStatus.CHECKED.value:
+        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+            abort(403)
+    else:
+        flash("Only a claim currently in the Checker or Audit Queue can be returned to the Preparer.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to return a claim to the Preparer.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    original_status = claim.status
+    now = datetime.utcnow()
+
+    def _return(c):
+        db.session.add(ClaimCorrection(
+            claim_id=c.id, field_changed="status",
+            old_value=c.status, new_value=ClaimStatus.RETURNED.value,
+            reason=reason, corrected_by_id=current_user.id,
+        ))
+        c.returned_from_status = c.status
+        c.status = ClaimStatus.RETURNED.value
+        c.return_reason = reason
+        c.returned_by_id = current_user.id
+        c.returned_at = now
+
+    _return(claim)
+
+    # Same lockstep handling as revert_claim: an Optical & Dental pair only
+    # moves together while both sides are still genuinely at the same stage.
+    sibling = _optical_dental_sibling(claim)
+    sibling_returned = bool(sibling and sibling.status == original_status)
+    if sibling_returned:
+        _return(sibling)
+
+    db.session.commit()
+    message = f"Claim #{claim.id} returned to the Preparer for revision."
+    if sibling_returned:
+        message += f" Its linked claim #{sibling.id} was returned too."
+    flash(message, "success")
+    return redirect(url_for("claims.detail", claim_id=claim.id))
+
+
+@claims_bp.route("/<int:claim_id>/resubmit", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def resubmit_claim(claim_id):
+    """The Preparer's side of return_to_preparer: fix whatever the Checker/
+    Audit remarks called out, add a response, and send it back to
+    whichever stage it was returned from. Reuses the exact same field-
+    correction machinery admin_edit() uses (_apply_corrections and the
+    per-type dynamic-row helpers) rather than duplicating it -- only the
+    surrounding permission and status-transition policy differs, since
+    admin_edit's own SUBMITTED->AUDITED auto-promotion is specific to an
+    Admin's edit standing in for a full re-review, not what a Preparer
+    resubmission means."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+
+    if current_user.role == Role.PREPARER.value and claim.prepared_by_id != current_user.id:
+        abort(403)
+
+    if claim.status != ClaimStatus.RETURNED.value:
+        flash("Only a claim currently returned for revision can be resubmitted.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    open_cash_advances = []
+    if claim.benefit_type == BenefitType.HOSPITAL.value and not claim.cash_advance_charges:
+        open_cash_advances = sorted(
+            (a for a in CashAdvance.query.all() if a.is_open_for_charging and a.remaining_balance > 0),
+            key=lambda a: a.date_advanced,
+        )
+
+    form = AdminEditForm(obj=claim)
+    if request.method == "GET" and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+        if claim.benefit_type == BenefitType.DENTAL.value:
+            form.dental_description_items.data = claim.description_items_list
+        else:
+            form.optical_description_items.data = claim.description_items_list
+
+    if form.validate_on_submit():
+        year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
+        if year_error:
+            flash(year_error, "danger")
+            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+
+        old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
+        changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
+        if changes is None:
+            flash("A response is required (it's also the reason recorded against anything you changed).", "danger")
+            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
+
+            ca_changes, ca_error = _apply_hospital_cash_advance_draw(claim, current_user.id, form.correction_reason.data)
+            if ca_error:
+                flash(ca_error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + ca_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
+
+        response_text = (form.correction_reason.data or "").strip()
+        destination_status = claim.returned_from_status or ClaimStatus.SUBMITTED.value
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="status",
+            old_value=ClaimStatus.RETURNED.value, new_value=destination_status,
+            reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
+        ))
+        claim.status = destination_status
+
+        affected_years = {old_effective_year, claim.effective_ceiling_year}
+        missing_years = _recalc_effective_years(claim.employee, affected_years, force_claim_ids={claim.id})
+        for year in missing_years:
+            flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
+
+        db.session.commit()
+        flash("Claim resubmitted.", "success")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
 
 
 @claims_bp.route("/<int:claim_id>/print")

@@ -245,6 +245,21 @@
   <i class="bi bi-check-circle-fill me-1"></i>
   {% if linked_claim %}Confirm Both Claims (#{{ claim.id }} &amp; #{{ linked_claim.id }}){% else %}Confirm Claim #{{ claim.id }}{% endif %}
 </button>
+<button class="btn btn-outline-danger fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#disapproveBox">
+  <i class="bi bi-reply-fill me-1"></i>Disapprove / Return to Preparer
+</button>
 <a class="btn btn-secondary" href="{{ url_for('claims.index', tab='checker') }}">Cancel</a>
 </form>
+
+<div class="collapse mt-3" id="disapproveBox">
+  <div class="card border-danger">
+    <div class="card-body">
+      <form method="post" action="{{ url_for('claims.return_to_preparer', claim_id=claim.id) }}">
+        <label class="form-label fw-bold">Remarks -- reason for returning this claim</label>
+        <textarea class="form-control mb-2" name="reason" rows="3" required placeholder="What needs to be fixed before this can be checked again"></textarea>
+        <button class="btn btn-danger fw-bold" type="submit"><i class="bi bi-reply-fill me-1"></i>Return to Preparer</button>
+      </form>
+    </div>
+  </div>
+</div>
 {% endblock %}

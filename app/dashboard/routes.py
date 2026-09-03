@@ -174,6 +174,14 @@ def index():
         ).count()
     if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
+    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # A Preparer only needs to know about THEIR OWN returned claims;
+        # Admin/TCO see every one, for oversight -- same scoping as the
+        # Returned tab itself (claims.routes._build_workspace_context).
+        returned_query = Claim.query.filter_by(status=ClaimStatus.RETURNED.value)
+        if current_user.role == Role.PREPARER.value:
+            returned_query = returned_query.filter_by(prepared_by_id=current_user.id)
+        needs_attention["returned_for_revision_count"] = returned_query.count()
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {
             a.claim_id for a in BenefitAdjustment.query.filter(

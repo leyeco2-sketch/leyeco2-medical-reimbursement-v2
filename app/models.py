@@ -143,6 +143,10 @@ class ClaimStatus(str, enum.Enum):
     CANCELLED = "cancelled"  # Preparer/Admin "delete" of an unaudited claim -- a
     # soft delete so the audit trail (corrections, uploaded documents) survives;
     # excluded from all tax/ceiling computation and from dashboard/ledger totals.
+    RETURNED = "returned"  # Checker/Audit disapproved it -- back with the Preparer
+    # for revision (see Claim.return_reason/returned_from_status below), distinct
+    # from revert_claim()'s same-role undo which drops a claim back into the
+    # ordinary queue indistinguishable from a fresh submission.
 
 
 class User(UserMixin, db.Model):
@@ -614,6 +618,17 @@ class Claim(db.Model):
     cancelled_at = db.Column(db.DateTime, nullable=True)
     cancel_reason = db.Column(db.Text, nullable=True)
 
+    # Set when Checker/Audit disapproves a claim (status -> RETURNED, see
+    # claims.return_to_preparer) -- returned_from_status ('submitted' or
+    # 'checked') is which queue resubmit_claim() sends it back into. Not
+    # cleared on resubmission -- they stay as "this claim was returned once,
+    # here's why/when"; the full back-and-forth (this reason, then the
+    # Preparer's response) is what ClaimCorrection already records.
+    return_reason = db.Column(db.Text, nullable=True)
+    returned_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    returned_at = db.Column(db.DateTime, nullable=True)
+    returned_from_status = db.Column(db.String(20), nullable=True)
+
     employee = db.relationship("Employee", back_populates="claims")
     # Superseded by cash_advance_charges below (a Hospital claim can now
     # draw from more than one cash advance) -- this single FK/relationship
@@ -634,6 +649,7 @@ class Claim(db.Model):
     audited_by = db.relationship("User", foreign_keys=[audited_by_id])
     admin_reviewed_by = db.relationship("User", foreign_keys=[admin_reviewed_by_id])
     cancelled_by = db.relationship("User", foreign_keys=[cancelled_by_id])
+    returned_by = db.relationship("User", foreign_keys=[returned_by_id])
     documents = db.relationship("ClaimDocument", back_populates="claim", cascade="all, delete-orphan")
     corrections = db.relationship("ClaimCorrection", back_populates="claim", cascade="all, delete-orphan",
                                    order_by="ClaimCorrection.corrected_at")

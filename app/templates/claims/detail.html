@@ -282,6 +282,14 @@
     {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and claim.status == 'checked' %}
       <a class="btn btn-warning btn-sm fw-bold" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square"></i> Audit / Correct</a>
     {% endif %}
+    {% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
+      <button class="btn btn-outline-danger btn-sm fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#disapproveBox">
+        <i class="bi bi-reply-fill"></i> Disapprove / Return to Preparer
+      </button>
+    {% endif %}
+    {% if claim.status == 'returned' and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+      <a class="btn btn-primary btn-sm fw-bold" href="{{ url_for('claims.resubmit_claim', claim_id=claim.id) }}"><i class="bi bi-send-check-fill"></i> Resubmit Claim</a>
+    {% endif %}
     {% if current_user.role in ['admin', 'tax_compliance'] and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
       <a class="btn btn-outline-dark btn-sm fw-bold" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill"></i> Admin Edit</a>
     {% endif %}
@@ -327,11 +335,34 @@
   </div>
 </div>
 
+{% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
+<div class="collapse mb-3" id="disapproveBox">
+  <div class="card border-danger">
+    <div class="card-body">
+      <form method="post" action="{{ url_for('claims.return_to_preparer', claim_id=claim.id) }}">
+        <label class="form-label fw-bold">Remarks -- reason for returning this claim</label>
+        <textarea class="form-control mb-2" name="reason" rows="3" required placeholder="What needs to be fixed before this can be reviewed again"></textarea>
+        <button class="btn btn-danger fw-bold" type="submit"><i class="bi bi-reply-fill me-1"></i>Return to Preparer</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if claim.is_cancelled %}
 <div class="alert alert-danger">
   <strong>This claim was deleted</strong> by {{ claim.cancelled_by.full_name if claim.cancelled_by else 'unknown' }}
   on {{ claim.cancelled_at.strftime('%Y-%m-%d') if claim.cancelled_at else '' }}.
   Reason: {{ claim.cancel_reason }}
+</div>
+{% endif %}
+
+{% if claim.status == 'returned' %}
+<div class="alert alert-warning">
+  <strong><i class="bi bi-arrow-return-left me-1"></i>Returned to the Preparer</strong>
+  by {{ claim.returned_by.full_name if claim.returned_by else 'unknown' }}
+  {% if claim.returned_at %}on {{ claim.returned_at.strftime('%Y-%m-%d') }}{% endif %}.
+  Reason: {{ claim.return_reason }}
 </div>
 {% endif %}
 

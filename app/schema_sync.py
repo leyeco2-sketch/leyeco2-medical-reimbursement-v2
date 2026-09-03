@@ -37,6 +37,10 @@ ADDITIVE_COLUMNS = [
     ("employees", "retired_at", "TIMESTAMP"),
     ("employees", "retired_by_id", "INTEGER"),
     ("claim_hospital_charges", "supplier_name", "VARCHAR(255)"),
+    ("claims", "return_reason", "TEXT"),
+    ("claims", "returned_by_id", "INTEGER"),
+    ("claims", "returned_at", "TIMESTAMP"),
+    ("claims", "returned_from_status", "VARCHAR(20)"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

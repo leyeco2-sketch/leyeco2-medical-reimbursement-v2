@@ -67,31 +67,13 @@
 <div class="tab-content" id="claimsTabContent">
 
   <div class="tab-pane fade {{ 'show active' if active_tab == 'all' else '' }}" id="all-pane" role="tabpanel">
-    {% if claims is none %}
-    <p class="text-muted">Pick a benefit type to browse its claims -- every claim of that type, any status, any preparer.</p>
-    <p class="text-muted small mb-2" id="allClaimsResume" style="display:none;"></p>
-    <div class="d-flex flex-wrap gap-2 mb-3">
-      {% for value, label in benefit_type_choices %}
-      <a class="btn btn-outline-primary" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
-      {% endfor %}
-      <a class="btn btn-outline-secondary" href="{{ url_for('claims.index', tab='all', benefit_type='__all__') }}">
-        <i class="bi bi-collection me-1"></i>All Types
-      </a>
-    </div>
-    {% else %}
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"
-         data-remember-benefit-type="{{ selected_benefit_type }}"
-         data-remember-benefit-label="{% if selected_benefit_type == '__all__' %}All Types{% else %}{{ benefit_type_choices|selectattr(0, 'equalto', selected_benefit_type)|map(attribute=1)|first }}{% endif %}">
-      <div>
-        <span class="text-muted">Benefit Type:</span>
-        <strong>
-          {% if selected_benefit_type == '__all__' %}All Types
-          {% else %}{{ benefit_type_choices|selectattr(0, 'equalto', selected_benefit_type)|map(attribute=1)|first }}
-          {% endif %}
-        </strong>
-        <a class="btn btn-sm btn-outline-secondary ms-2" href="{{ url_for('claims.index', tab='all') }}">
-          <i class="bi bi-arrow-left-right me-1"></i>Change
-        </a>
+    <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="text-muted me-1">Benefit Type:</span>
+        <a class="btn btn-sm {{ 'btn-primary' if not selected_benefit_type else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all') }}">All Types</a>
+        {% for value, label in benefit_type_choices %}
+        <a class="btn btn-sm {{ 'btn-primary' if selected_benefit_type == value else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+        {% endfor %}
       </div>
       {% if claims %}
       <div class="input-group" style="max-width: 400px;">
@@ -125,12 +107,11 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="10" class="text-muted text-center">No claims of this type yet.</td></tr>
+        <tr><td colspan="10" class="text-muted text-center">{% if selected_benefit_type %}No claims of this type yet.{% else %}No claims yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
     <p id="allClaimsNoMatch" class="text-muted text-center" style="display:none;">No claims match your search.</p>
-    {% endif %}
   </div>
 
   {% if new_claim_form %}
@@ -2123,36 +2104,6 @@
   initTableSearch('checkerQueueSearch', 'checkerQueueTableBody', 'checkerQueueNoMatch');
   initTableSearch('auditQueueSearch', 'auditQueueTableBody', 'auditQueueNoMatch');
   initTableSearch('batchEmployeeSearch', 'batchEmployeeTableBody', null);
-
-  // Remembers whichever benefit type was last picked on All Claims, purely
-  // as a same-tab convenience -- if a later page load (e.g. after a failed
-  // New Claim submission re-renders the whole Workspace with the New Claim
-  // tab active) lands on All Claims' bare picker with no ?benefit_type in
-  // this particular request, offer a one-click way back instead of forcing
-  // the user to remember and re-click their type. Never touches which tab
-  // is actually active on load -- that stays exactly what the server sent.
-  try {
-    var rememberEl = document.querySelector('[data-remember-benefit-type]');
-    if (rememberEl) {
-      sessionStorage.setItem('allClaimsBenefitType', JSON.stringify({
-        value: rememberEl.getAttribute('data-remember-benefit-type'),
-        label: rememberEl.getAttribute('data-remember-benefit-label'),
-      }));
-    }
-    var resumeEl = document.getElementById('allClaimsResume');
-    if (resumeEl) {
-      var saved = JSON.parse(sessionStorage.getItem('allClaimsBenefitType') || 'null');
-      if (saved && saved.value) {
-        var url = '{{ url_for("claims.index", tab="all") }}' + '&benefit_type=' + encodeURIComponent(saved.value);
-        resumeEl.textContent = 'Continue browsing: ';
-        var resumeLink = document.createElement('a');
-        resumeLink.href = url;
-        resumeLink.textContent = saved.label;
-        resumeEl.appendChild(resumeLink);
-        resumeEl.style.display = '';
-      }
-    }
-  } catch (e) { /* sessionStorage unavailable (private browsing, etc.) -- picker still works without it */ }
 })();
 </script>
 

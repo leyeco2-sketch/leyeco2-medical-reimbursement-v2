@@ -532,6 +532,22 @@ h3, h5.card-title {
 }
 
 /* ============================================================
+   Claim detail -- Remarks / Conversation thread: chat-style bubbles for
+   the return-to-preparer reason (left, red-tinted) and the Preparer's
+   response (right, blue-tinted). ============================== */
+.remark-bubble {
+  max-width: 75%;
+}
+.remark-bubble-return {
+  background: #fdecea;
+  border-left: 4px solid #dc3545;
+}
+.remark-bubble-response {
+  background: #e7f1ff;
+  border-left: 4px solid #0d6efd;
+}
+
+/* ============================================================
    New Claim form -- icon-labeled fields, a green "available balance"
    banner (distinct from the blue informational notes), pill-style
    checkboxes, a drag-and-drop upload zone, and a polished submit button.

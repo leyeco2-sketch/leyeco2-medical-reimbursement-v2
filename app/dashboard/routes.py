@@ -9,6 +9,7 @@ from app.models import (
 )
 from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps, HARD_LOCKED_STATUSES
 from app.utils import current_year
+from app.claims.routes import _group_claims_for_display
 
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
@@ -90,15 +91,6 @@ def index():
         elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
             status_breakdown["paid"] += 1
 
-    # 12-point net-reimbursed-per-month series (all benefit types combined)
-    # for the trend chart -- same reporting-month basis as `monthly` above,
-    # just summed across types instead of broken out by type.
-    monthly_trend = [0.0] * 12
-    for c in claims:
-        snap = c.tax_snapshot
-        net = snap["net_reimbursable"] if snap else 0.0
-        monthly_trend[c.prepared_at.month - 1] += net
-
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
     # intended, not an error) but genuine overpayment: an employee whose
@@ -174,6 +166,7 @@ def index():
         ).count()
     if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
+    returned_claims = []
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         # A Preparer only needs to know about THEIR OWN returned claims;
         # Admin/TCO see every one, for oversight -- same scoping as the
@@ -181,7 +174,10 @@ def index():
         returned_query = Claim.query.filter_by(status=ClaimStatus.RETURNED.value)
         if current_user.role == Role.PREPARER.value:
             returned_query = returned_query.filter_by(prepared_by_id=current_user.id)
-        needs_attention["returned_for_revision_count"] = returned_query.count()
+        returned_claims = sorted(
+            _group_claims_for_display(returned_query.all()), key=lambda e: e.first.returned_at or datetime.min
+        )
+        needs_attention["returned_for_revision_count"] = len(returned_claims)
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {
             a.claim_id for a in BenefitAdjustment.query.filter(
@@ -209,5 +205,5 @@ def index():
         total_claims_count=total_claims_count,
         total_net_reimbursed=total_net_reimbursed,
         status_breakdown=status_breakdown,
-        monthly_trend=monthly_trend,
+        returned_claims=returned_claims,
     )

@@ -16,7 +16,7 @@
           <tr><th>Chargeable to Prior Year</th><td>YES <span class="text-muted small">(ceiling/pool checked against {{ c.claim_year }}, not {{ c.reporting_year }})</span></td></tr>
           {% endif %}
           <tr><th>Gross Amount Claimed</th><td>{{ c.amount_claimed|money }}</td></tr>
-          <tr><th>Status</th><td><span class="badge {{ 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td></tr>
+          <tr><th>Status</th><td><span class="badge {{ 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td></tr>
           <tr><th>Prepared By</th><td>{{ c.prepared_by.full_name }} on {{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td></tr>
           {% if c.checked_by %}
           <tr><th>Checked By</th><td>{{ c.checked_by.full_name }} on {{ c.checked_at.strftime('%Y-%m-%d') if c.checked_at else '' }}</td></tr>
@@ -264,6 +264,31 @@
     </div>
   </div>
 </div>
+
+{% set remarks = [] %}
+{% for corr in c.corrections %}
+  {% if corr.field_changed == 'status' and (corr.new_value == 'returned' or corr.old_value == 'returned') %}
+    {% set _ = remarks.append(corr) %}
+  {% endif %}
+{% endfor %}
+{% if remarks %}
+<div class="card mb-3">
+  <div class="card-body">
+    <h5 class="card-title"><i class="bi bi-chat-left-text-fill me-1"></i>Remarks / Conversation</h5>
+    <p class="text-muted small">The back-and-forth between whoever returned this claim and the Preparer -- visible to everyone who can view this claim.</p>
+    {% for corr in remarks %}
+      {% set is_return = corr.new_value == 'returned' %}
+      <div class="d-flex mb-2 {{ 'justify-content-start' if is_return else 'justify-content-end' }}">
+        <div class="p-2 rounded remark-bubble {{ 'remark-bubble-return' if is_return else 'remark-bubble-response' }}">
+          <div class="fw-bold small {{ 'text-danger' if is_return else 'text-primary' }}">{{ 'Reason / Remarks' if is_return else 'Response' }}</div>
+          <div>{{ corr.reason }}</div>
+          <div class="text-muted small mt-1">{{ corr.corrected_by.full_name }} &mdash; {{ corr.corrected_at.strftime('%Y-%m-%d %I:%M %p') if corr.corrected_at else '' }}</div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 {% endmacro %}
 
 {% block content %}

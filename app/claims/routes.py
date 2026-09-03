@@ -518,6 +518,15 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             }
             for rx in Prescription.query.order_by(Prescription.date_issued.desc()).all()
         ]
+        # Suggestion/autocomplete list for the Medical claim's Particulars
+        # field -- no curated drug database exists, so this reuses every
+        # distinct medicine name already on file system-wide (via a
+        # <datalist>, see workspace.html), capped to a reasonable size.
+        context["medicine_suggestions"] = [
+            row[0] for row in db.session.query(PrescriptionItem.particulars)
+            .filter(PrescriptionItem.particulars.isnot(None), PrescriptionItem.particulars != "")
+            .distinct().order_by(PrescriptionItem.particulars).limit(500).all()
+        ]
         employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in all_employees]
         if not employee_choices:
             context["no_employees"] = True

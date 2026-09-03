@@ -298,6 +298,11 @@
               </div>
             </div>
 
+            <datalist id="medicineSuggestions">
+              {% for name in medicine_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
             <script type="application/json" id="employeePrescriptionsData">{{ employee_prescriptions|default([])|tojson }}</script>
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
@@ -1881,7 +1886,7 @@
     if (!rxItemsTableBody) return;
     var row = document.createElement('tr');
     row.innerHTML =
-      '<td><textarea class="form-control form-control-sm" name="rx_item_particulars" rows="1"></textarea></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="rx_item_particulars" list="medicineSuggestions"></td>' +
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-dosage-input" name="rx_item_dosage_per_day"></td>' +
       '<td><input type="text" class="form-control form-control-sm rx-unit-input" name="rx_item_dosage_unit" placeholder="tablet"></td>' +
       '<td><input type="number" min="1" class="form-control form-control-sm rx-period-input" name="rx_item_prescribed_period_days"></td>' +

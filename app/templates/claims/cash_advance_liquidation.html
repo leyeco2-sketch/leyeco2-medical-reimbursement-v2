@@ -116,32 +116,7 @@
     </tr>
   </table>
 
-  {% if total_recoverable > 0 %}
-  <p class="small mb-1">
-    {{ unused_balance|money }} was never charged to any claim{% if tax_ceiling_shortfall > 0 %}, and an additional {{ tax_ceiling_shortfall|money }} was charged but exceeds the final benefit entitlement once ceiling-capped{% endif %}.
-    The total above must be settled by <strong>one</strong> of the following (mark whichever applies):
-  </p>
-  <table class="table table-bordered table-sm print-table">
-    <tr>
-      <td style="width:5%">&#9744;</td>
-      <td style="width:45%">Returned in cash, proof: Invoice / OR No. __________________</td>
-      <td style="width:5%">&#9744;</td>
-      <td>Forwarded/applied to a subsequent cash advance, CV No. __________________</td>
-    </tr>
-  </table>
-  {% elif advance.remaining_balance < 0 %}
-  <p class="small mb-1">Utilization exceeds the amount advanced (no cash to return, so no Invoice/OR proof is required here). The shortfall above must be settled by <strong>one</strong> of the following (mark whichever applies):</p>
-  <table class="table table-bordered table-sm print-table">
-    <tr>
-      <td style="width:5%">&#9744;</td>
-      <td style="width:45%">Reimbursed directly to the requestor</td>
-      <td style="width:5%">&#9744;</td>
-      <td>Covered by drawing against a subsequent cash advance, CV No. __________________</td>
-    </tr>
-  </table>
-  {% endif %}
-
-  <p class="small text-muted">I certify that the above cash advance has been utilized as itemized, and the balance shown, if any, has been settled as marked above.</p>
+  <p class="small text-muted">I certify that the above cash advance has been utilized as itemized above.</p>
   <hr>
 
   <h6 class="fw-bold">SIGN-OFF</h6>

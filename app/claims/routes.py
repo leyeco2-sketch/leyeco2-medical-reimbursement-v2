@@ -3606,11 +3606,24 @@ def payroll_csv(batch_id):
 # app/tax.py's freeze policy), a cancellation or correction elsewhere can
 # leave a claim's on-file figures diverging from what they'd be if freely
 # recomputed today. detect_all_adjustment_gaps() surfaces that divergence
-# read-only; nothing below ever touches a Claim's own tax_snapshot -- the
-# gap is instead booked as its own BenefitAdjustment, paid out (or recovered
-# from the employee) through its own Adjustment Payroll, mirroring the
-# Claim -> PayrollBatch flow exactly.
+# read-only, for ANY non-cancelled claim regardless of stage, so nothing
+# gets missed -- but nothing below ever touches a Claim's own tax_snapshot,
+# and an actual BenefitAdjustment can only be booked once a claim has
+# actually been PAID (or CLOSED). Before that point, the claim can still be
+# corrected directly and re-approved -- through Checker/Audit's own review
+# (which can be reopened directly on an Audited claim to edit-and-approve),
+# or by reverting it (Payroll can pull a Payroll-Generated claim back to
+# Checked; Audit/Checker can send it further back to the Preparer via
+# Disapprove/Return) -- so a fresh Check/Audit naturally re-freezes it with
+# correct figures, with no separate Adjustment entry needed at all. Once
+# actually paid, that redo is no longer possible (the money's already out),
+# so a supplementary BenefitAdjustment -- paid out (or recovered from the
+# employee) through its own Adjustment Payroll, mirroring the Claim ->
+# PayrollBatch flow -- becomes the only way to true up the difference.
 # ---------------------------------------------------------------------------
+
+ADJUSTMENT_ELIGIBLE_STATUSES = {ClaimStatus.PAID.value, ClaimStatus.CLOSED.value}
+
 
 @claims_bp.route("/adjustments/<int:claim_id>/create", methods=["POST"])
 @login_required
@@ -3619,13 +3632,26 @@ def create_adjustment(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
         abort(404)
-    if claim.status not in HARD_LOCKED_STATUSES:
-        flash(
-            f"Claim #{claim.id} is still '{claim.status}', not yet paid -- correct it directly through "
-            "Admin Edit (or the normal Checker/Audit review) instead of booking a Benefit Adjustment. "
-            "Adjustment entries are only for claims that have already gone through payroll and can no "
-            "longer be corrected any other way.", "warning",
-        )
+    if claim.status not in ADJUSTMENT_ELIGIBLE_STATUSES:
+        if claim.status == ClaimStatus.PAYROLL_GENERATED.value:
+            flash(
+                f"Claim #{claim.id} is still Payroll Generated, not yet paid -- have Payroll revert it out of "
+                "its batch, then have Audit correct and re-approve it (or return it to the Preparer) instead "
+                "of booking a Benefit Adjustment. Adjustment entries are only for claims that have already "
+                "been paid, once a straight correction is no longer possible.", "warning",
+            )
+        elif claim.status == ClaimStatus.AUDITED.value:
+            flash(
+                f"Claim #{claim.id} is still Audited, not yet paid -- reopen Audit/Correct to fix it directly "
+                "and re-approve, or revert it and return it to the Preparer, instead of booking a Benefit "
+                "Adjustment. Adjustment entries are only for claims that have already been paid, once a "
+                "straight correction is no longer possible.", "warning",
+            )
+        else:
+            flash(
+                f"Claim #{claim.id} is still '{claim.status}', not yet audited -- correct it directly through "
+                "the normal Checker/Audit review instead of booking a Benefit Adjustment.", "warning",
+            )
         return redirect(url_for("claims.index", tab="adjustments"))
     if BenefitAdjustment.query.filter(
         BenefitAdjustment.claim_id == claim.id,

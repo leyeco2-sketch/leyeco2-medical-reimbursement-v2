@@ -1048,10 +1048,14 @@
   <div class="tab-pane fade {{ 'show active' if active_tab == 'adjustments' else '' }}" id="adjustments-pane" role="tabpanel">
     <p class="text-muted small">
       The tax engine freezes a claim's figures the moment they're first computed -- cancelling or correcting some
-      OTHER claim never rewrites them. When that freeze leaves a claim's on-file figures diverging from what the
-      de-minimis/ceiling allocation would be if recomputed today, it shows up below as a detected gap. Review each
-      one and, if it's real, create an adjustment entry -- it settles the difference through its own Adjustment
-      Payroll rather than silently changing the original claim.
+      OTHER claim never rewrites them (whether that shifts its ceiling/benefit allocation, its tax, or both). When
+      that freeze leaves a claim's on-file figures diverging from what a fresh recompute would show today, it
+      shows up below as a detected gap, for review regardless of the claim's stage. A claim that hasn't been paid
+      yet is still correctable directly -- reopen Checker/Audit review to fix and re-approve it, or revert it and
+      return it to the Preparer -- so a fresh Check/Audit re-freezes it correctly, no adjustment entry needed. Once
+      a claim has actually been paid, that's no longer possible, so creating an adjustment entry becomes the way to
+      settle the difference -- as its own Adjustment Payroll, whether reimbursable to the employee or chargeable
+      against their next payroll, rather than silently changing the original claim.
     </p>
 
     <h6 class="fw-bold text-uppercase text-muted small mt-3">Detected Gaps</h6>
@@ -1073,11 +1077,19 @@
             <div class="small fw-normal text-muted">{{ 'Reimbursable' if gap.delta_net_reimbursable > 0 else 'Chargeable' }}</div>
           </td>
           <td>
+            {% if gap.claim.status in ('paid', 'closed') %}
             <form method="post" action="{{ url_for('claims.create_adjustment', claim_id=gap.claim.id) }}" class="d-inline">
               <button type="submit" class="btn btn-sm btn-warning fw-bold" onclick="return confirm('Create an adjustment entry for Claim #{{ gap.claim.id }} ({{ '%.2f'|format(gap.delta_net_reimbursable) }})?')">
                 <i class="bi bi-plus-circle"></i> Create Adjustment Entry
               </button>
             </form>
+            {% elif gap.claim.status == 'payroll_generated' %}
+            <span class="text-muted small">Not yet paid -- have Payroll revert it out of its batch, then Audit correct/re-approve or return it to the Preparer.</span>
+            {% elif gap.claim.status == 'audited' %}
+            <span class="text-muted small">Not yet paid -- reopen <a href="{{ url_for('claims.audit_review', claim_id=gap.claim.id) }}">Audit/Correct</a> to fix and re-approve, or return it to the Preparer.</span>
+            {% else %}
+            <span class="text-muted small">Not yet audited -- correct it through the normal Checker/Audit review.</span>
+            {% endif %}
           </td>
         </tr>
       {% endfor %}

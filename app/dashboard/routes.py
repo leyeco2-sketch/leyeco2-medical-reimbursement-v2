@@ -164,8 +164,12 @@ def index():
         needs_attention["pending_liquidation_count"] = CashAdvance.query.filter_by(
             status=CashAdvanceStatus.PENDING_LIQUIDATION.value
         ).count()
-    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
+    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # Hospital claims never reach Payroll -- see the payroll_claims query
+        # in claims.routes._build_workspace_context.
+        needs_attention["payroll_ready_count"] = Claim.query.filter(
+            Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
+        ).count()
     returned_claims = []
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         # A Preparer only needs to know about THEIR OWN returned claims;

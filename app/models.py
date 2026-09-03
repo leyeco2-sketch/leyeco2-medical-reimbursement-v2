@@ -21,6 +21,15 @@ class Role(str, enum.Enum):
     # holding the old value (a stray late registration, etc.), the same way
     # ADDITIVE_COLUMNS entries are never removed once shipped.
     PAYROLL = "payroll"
+    # Marks a payroll batch Paid (see claims.mark_paid) -- Payroll itself
+    # only generates the batch now. Hospital claims never reach a batch at
+    # all (see BOOKKEEPER below), so there's nothing to exclude here.
+    CASHIER = "cashier"
+    # Confirms a Cash Advance liquidation (see claims.confirm_cash_advance_liquidation),
+    # which is also the point a Hospital claim charged to that CV is marked
+    # Paid -- Hospital claims skip Payroll/Cashier entirely, settling here
+    # instead once their CV is liquidated.
+    BOOKKEEPER = "bookkeeper"
     ADMIN = "admin"
     # Full Admin-equivalent privileges (see schema_sync.USER_ROLE_ASSIGNMENTS
     # for the one-time assignment of this role to its first holder). Stored
@@ -556,6 +565,12 @@ class Claim(db.Model):
     date_of_admission = db.Column(db.Date, nullable=True)
     date_of_discharge = db.Column(db.Date, nullable=True)
     invoice_amount = db.Column(db.Numeric(12, 2), nullable=True)
+    # Hospital claims only -- fully tax-exempt and excluded from the
+    # employee's shared ceiling entirely (see app/tax.py's carve-out in
+    # recalc_employee_year/ledger_summary_for_employee/detect_adjustment_gaps).
+    # Doesn't need a Cash Advance the way an ordinary Hospital claim does --
+    # see new()'s validation.
+    is_chargeable_to_office = db.Column(db.Boolean, default=False)
     # Legacy single-CV reference, superseded by ClaimCashAdvanceCharge (a
     # claim can now draw from more than one cash advance). Left in place,
     # unread by current code, purely so old rows keep their original value.
@@ -581,6 +596,16 @@ class Claim(db.Model):
     invoice_date = db.Column(db.Date, nullable=True)
     description_items = db.Column(db.String(255), nullable=True)  # comma-separated choice keys
     description_other = db.Column(db.String(150), nullable=True)
+    # Optical/Dental only -- free-text notes the Preparer adds about the
+    # claim, shown alongside the rest of the claim's own details. Generic
+    # enough to reuse for another benefit type later, but only exposed on
+    # Optical/Dental for now, per how it was requested.
+    notes = db.Column(db.Text, nullable=True)
+
+    # Plain informational label for which Collective Bargaining Agreement
+    # period this claim falls under -- never read by any ceiling/pool/tax
+    # computation, purely a reference field shown alongside the claim.
+    cba_year = db.Column(db.String(20), nullable=True)
 
     # Audit-confirmed supporting-documents checklist (every benefit type
     # except Medical Allowance/HMO Premium, which have no supporting

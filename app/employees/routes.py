@@ -6,7 +6,7 @@ from flask_login import login_required, current_user
 from sqlalchemy import or_
 
 from app.extensions import db
-from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment
+from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment, BenefitType, ClaimStatus
 from app.employees.forms import EmployeeForm
 from app.utils import roles_required, current_year
 from app.tax import ledger_summary_for_employee
@@ -203,6 +203,14 @@ def detail(employee_id):
     history = [c for c in employee.claims if c.reporting_year == year]
     history.sort(key=lambda c: c.prepared_at or 0, reverse=True)
 
+    # Chargeable-to-Office Hospital claims never touch the ceiling/pool (see
+    # app/tax.py's carve-out), so they're deliberately excluded from `ledger`
+    # above and shown here instead, in their own table.
+    office_charged_claims = [
+        c for c in history
+        if c.benefit_type == BenefitType.HOSPITAL.value and c.is_chargeable_to_office and c.status != ClaimStatus.CANCELLED.value
+    ]
+
     # Grouped by prescription (control number) rather than a flat list, so the
     # template can lump items from the same prescription under one rowspan'd
     # Control No. cell instead of repeating it on every line -- ordered by
@@ -227,4 +235,5 @@ def detail(employee_id):
         config=config,
         prescription_groups=prescription_groups,
         can_delete=can_delete,
+        office_charged_claims=office_charged_claims,
     )

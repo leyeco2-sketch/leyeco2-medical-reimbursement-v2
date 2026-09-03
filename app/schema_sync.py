@@ -41,6 +41,9 @@ ADDITIVE_COLUMNS = [
     ("claims", "returned_by_id", "INTEGER"),
     ("claims", "returned_at", "TIMESTAMP"),
     ("claims", "returned_from_status", "VARCHAR(20)"),
+    ("claims", "is_chargeable_to_office", "BOOLEAN"),
+    ("claims", "notes", "TEXT"),
+    ("claims", "cba_year", "VARCHAR(20)"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

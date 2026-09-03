@@ -353,8 +353,18 @@
                   <span class="text-muted">(shared with Medical &amp; HMO Premium, as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
                 </div>
 
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="chargeable_to_office" id="hospitalChargeableToOffice">
+                  <label class="form-check-label fw-bold" for="hospitalChargeableToOffice">Chargeable to Office</label>
+                  <div class="form-text">
+                    A direct company expense, not drawn against the employee's own Cash Advance -- fully
+                    tax-exempt and does not reduce the employee's benefit ceiling. Shown on its own table in
+                    the Employee Ledger instead of the usual benefit breakdown.
+                  </div>
+                </div>
+
                 {% set open_advances = (cash_advances|default([])|selectattr('is_open_for_charging')|selectattr('remaining_balance', 'gt', 0)|list)|sort(attribute='date_advanced') %}
-                <div class="mb-2">
+                <div class="mb-2" id="hospitalCashAdvanceGroup">
                   <label class="form-label">Cash Advance(s) to Use to Reimburse This Claim</label>
                   {% if open_advances %}
                   <div class="border rounded p-2" style="max-height:180px; overflow-y:auto;">
@@ -369,12 +379,13 @@
                     {% endfor %}
                   </div>
                   <div class="form-text">
-                    Optional. Leave all unchecked for a straight reimbursement not charged to any cash advance.
-                    Check more than one if a single advance isn't enough -- the system automatically draws from
-                    the oldest advance first (in the order listed above), never a manually-typed split.
+                    Required unless Chargeable to Office -- every ordinary Hospital claim must be charged to a
+                    Cash Advance. Check more than one if a single advance isn't enough -- the system
+                    automatically draws from the oldest advance first (in the order listed above), never a
+                    manually-typed split.
                   </div>
                   {% else %}
-                  <p class="text-muted small mb-0">No open cash advances available. This claim will be a straight reimbursement.</p>
+                  <p class="text-danger small mb-0">No open cash advances available. Register one under Cash Advances first, or check Chargeable to Office above.</p>
                   {% endif %}
                 </div>
 
@@ -689,21 +700,22 @@
       </div>
     </div>
 
-    <form method="post" action="{{ url_for('claims.generate_payroll') }}">
+    {% if current_user.role in ['payroll', 'admin', 'tax_compliance'] %}
+    <form method="post" action="{{ url_for('claims.generate_payroll') }}" id="payrollGenerateForm">
       <div class="row mb-2">
         <div class="col-md-4">
           <input type="text" name="period_label" class="form-control" placeholder="Period label (e.g. August 2026)">
         </div>
         <div class="col-md-4">
-          <button type="submit" class="btn btn-primary"><i class="bi bi-gear me-1"></i>Generate Payroll Batch</button>
+          <button type="submit" class="btn btn-primary" id="payrollGenerateBtn" disabled><i class="bi bi-gear me-1"></i>Generate Payroll Batch</button>
         </div>
       </div>
       <table class="table table-bordered bg-white">
-        <thead><tr><th></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
+        <thead><tr><th style="width:3%"><input type="checkbox" id="payrollSelectAll" {{ '' if payroll_claims else 'disabled' }}></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
         <tbody>
         {% for c in payroll_claims %}
           <tr>
-            <td><input type="checkbox" name="claim_ids" value="{{ c.ids_csv }}"></td>
+            <td><input type="checkbox" class="payroll-claim-check" name="claim_ids" value="{{ c.ids_csv }}"></td>
             <td>{{ c.benefit_label }}{% if c.is_group and c.spans_multiple_employees %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
             <td>{{ c.form_number or '—' }}</td>
             <td>{{ c.employee_display }}</td>
@@ -721,6 +733,7 @@
         </tbody>
       </table>
     </form>
+    {% endif %}
 
     <h5 class="fw-bold mt-4"><i class="bi bi-archive me-2"></i>Payroll Batches</h5>
     <table class="table table-bordered bg-white">
@@ -912,7 +925,7 @@
               </form>
               {% endif %}
 
-              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
+              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] %}
               <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}" id="confirmLiquidationForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-success fw-bold"
@@ -1432,6 +1445,20 @@
   var hospitalTotalBenefitPreviewEl = document.getElementById('hospitalTotalBenefitPreview');
   var hospitalBreakdownAvailableEl = document.getElementById('hospitalBreakdownAvailable');
   var hospitalBreakdownReimbursableEl = document.getElementById('hospitalBreakdownReimbursable');
+  var hospitalChargeableToOffice = document.getElementById('hospitalChargeableToOffice');
+  var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
+
+  function applyChargeableToOfficeToggle() {
+    if (!hospitalChargeableToOffice || !hospitalCashAdvanceGroup) return;
+    var isOffice = hospitalChargeableToOffice.checked;
+    hospitalCashAdvanceGroup.classList.toggle('d-none', isOffice);
+    Array.prototype.slice.call(hospitalCashAdvanceGroup.querySelectorAll('input[type=checkbox]')).forEach(function (cb) {
+      if (isOffice) cb.checked = false;
+      cb.disabled = isOffice;
+    });
+    recomputeHospitalPreview();
+  }
+  if (hospitalChargeableToOffice) hospitalChargeableToOffice.addEventListener('change', applyChargeableToOfficeToggle);
 
   function currentSharedGrossAvailable() {
     var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
@@ -1457,6 +1484,16 @@
       totalClaim += parseFloat((input.value || '').replace(/,/g, '')) || 0;
     });
     if (hospitalTotalClaimPreviewEl) hospitalTotalClaimPreviewEl.textContent = formatMoney(totalClaim);
+
+    if (hospitalChargeableToOffice && hospitalChargeableToOffice.checked) {
+      // Fully tax-exempt, no ceiling -- mirrors app/tax.py's carve-out.
+      if (hospitalBreakdownAvailableEl) hospitalBreakdownAvailableEl.textContent = 'N/A (Chargeable to Office)';
+      if (hospitalBreakdownReimbursableEl) hospitalBreakdownReimbursableEl.textContent = formatMoney(totalClaim);
+      if (hospitalTaxPreviewEl) hospitalTaxPreviewEl.textContent = formatMoney(0);
+      if (hospitalTotalBenefitPreviewEl) hospitalTotalBenefitPreviewEl.textContent = formatMoney(totalClaim);
+      updateHospitalConfirmTally(totalClaim);
+      return;
+    }
 
     var rate = currentEmployeeTaxRate();
     var availableGross = currentSharedGrossAvailable();
@@ -2135,6 +2172,41 @@
       if (!window.confirm('Audit and approve ' + checkedCount + ' selected claim(s) exactly as submitted, with no corrections?')) {
         e.preventDefault();
       }
+    });
+  }
+
+  refresh();
+})();
+</script>
+{% endif %}
+
+{% if current_user.role in ['payroll', 'admin', 'tax_compliance'] %}
+<script>
+(function () {
+  var selectAll = document.getElementById('payrollSelectAll');
+  var generateBtn = document.getElementById('payrollGenerateBtn');
+  var generateForm = document.getElementById('payrollGenerateForm');
+  if (!selectAll || !generateBtn) return;
+
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.payroll-claim-check'));
+
+  function refresh() {
+    var checkedCount = checks.filter(function (c) { return c.checked; }).length;
+    generateBtn.disabled = checkedCount === 0;
+    selectAll.checked = checkedCount > 0 && checkedCount === checks.length;
+  }
+
+  selectAll.addEventListener('change', function () {
+    checks.forEach(function (c) { c.checked = selectAll.checked; });
+    refresh();
+  });
+
+  checks.forEach(function (c) { c.addEventListener('change', refresh); });
+
+  if (generateForm) {
+    generateForm.addEventListener('submit', function (e) {
+      var checkedCount = checks.filter(function (c) { return c.checked; }).length;
+      if (checkedCount === 0) e.preventDefault();
     });
   }
 

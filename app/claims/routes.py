@@ -543,8 +543,18 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             _group_claims_for_display(audit_claims), key=lambda e: e.first.checked_at or datetime.min
         )
 
-    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        payroll_claims = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).order_by(Claim.audited_at).all()
+    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # Cashier can see this tab too (they need the Payroll Batches list
+        # to reach payroll_detail and mark one Paid) but can't generate a
+        # batch -- see the Generate Payroll Batch section's own role gate in
+        # workspace.html. Hospital claims never reach Payroll -- they're
+        # charged to a Cash Advance and settle when that CV's liquidation is
+        # confirmed instead (see claims.confirm_cash_advance_liquidation),
+        # or, if Chargeable to Office, they're already tax-exempt and
+        # outside this whole workflow.
+        payroll_claims = Claim.query.filter(
+            Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
+        ).order_by(Claim.audited_at).all()
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
         )
@@ -561,6 +571,14 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             _group_claims_for_display(returned_query.all()), key=lambda e: e.first.returned_at or datetime.min
         )
 
+    if current_user.role in (
+        Role.PREPARER.value, Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    ):
+        # Audit/Bookkeeper need this tab for its Confirm Liquidation button
+        # (see claims.confirm_cash_advance_liquidation) -- the "Register a
+        # Cash Advance" form is really a Preparer action, but showing it to
+        # Audit/Bookkeeper too is harmless (new_cash_advance's own role
+        # gate still rejects them if they somehow submitted it).
         context["cash_advance_form"] = CashAdvanceForm(formdata=None)
         all_advances = CashAdvance.query.order_by(CashAdvance.date_advanced.desc()).all()
         context["cash_advances"] = all_advances
@@ -666,6 +684,7 @@ def new():
         hospital_gross_benefit = None
         hospital_charge_rows = []  # dicts: date, invoice_number, supplier_name, particulars, amount
         hospital_total_claim = Decimal("0")
+        is_chargeable_to_office = False
         if bt == BenefitType.HOSPITAL.value:
             if not (form.patient_name.data and form.patient_name.data.strip()):
                 flash("Name of Patient is required for a Hospitalization claim.", "danger")
@@ -713,6 +732,12 @@ def new():
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
 
+            # Chargeable to Office skips the ceiling and tax entirely (see
+            # app/tax.py's carve-out) and, unlike an ordinary Hospital claim,
+            # doesn't need a Cash Advance -- it's a direct company expense,
+            # not something drawn against an employee's own CV.
+            is_chargeable_to_office = bool(request.form.get("chargeable_to_office"))
+
             # A claim can draw from more than one open cash advance if a
             # single CV's remaining balance isn't enough to cover it -- the
             # split across whichever CV(s) the preparer selects is always
@@ -720,6 +745,10 @@ def new():
             # can never fail to sum to the claim total or overdraw any one
             # CV's own remaining balance (see ClaimCashAdvanceCharge).
             raw_cash_advance_ids = request.form.getlist("cash_advance_ids")
+            if not raw_cash_advance_ids and not is_chargeable_to_office:
+                flash("Hospital claims must be charged to a Cash Advance, unless Chargeable to Office.", "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
             if raw_cash_advance_ids:
                 selected_advances = []
                 seen_advance_ids = set()
@@ -768,7 +797,13 @@ def new():
             # was actually invoiced/advanced, grossed back up to the
             # tax-inclusive figure the claim itself is recorded at, then fed
             # into the normal de-minimis waterfall like any other claim.
-            hospital_gross_benefit = compute_gross_benefit(hospital_total_claim, Decimal("0"), employee.tax_rate)
+            # Chargeable to Office is fully tax-exempt (see app/tax.py's
+            # carve-out), so there's no tax to gross up for -- amount_claimed
+            # is just the raw invoiced total.
+            if is_chargeable_to_office:
+                hospital_gross_benefit = hospital_total_claim
+            else:
+                hospital_gross_benefit = compute_gross_benefit(hospital_total_claim, Decimal("0"), employee.tax_rate)
 
         rx_file = None
         rx_new_items = []
@@ -1203,7 +1238,11 @@ def new():
                 )
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
-        elif bt == BenefitType.HOSPITAL.value:
+        elif bt == BenefitType.HOSPITAL.value and not is_chargeable_to_office:
+            # Chargeable to Office skips this whole pre-check -- it never
+            # touches the ceiling (nothing to exhaust) and isn't a
+            # reimbursement handed to the employee to confirm (see
+            # app/tax.py's carve-out).
             # Computed the same way as recalc_employee_year's MEDICAL/HOSPITAL
             # branch (see app/tax.py) so this pre-check always agrees with
             # what the claim actually gets recorded as once created: the raw
@@ -1286,6 +1325,7 @@ def new():
             provider_name=form.provider_name.data if (is_optical_or_dental or is_hospital) else None,
             invoice_number=form.invoice_number.data if is_optical_or_dental else None,
             invoice_date=form.invoice_date.data if is_optical_or_dental else None,
+            is_chargeable_to_office=is_chargeable_to_office,
             description_items=",".join(description_items) if description_items else None,
             description_other=form.description_other.data if is_optical_or_dental else None,
             patient_name=form.patient_name.data.strip() if is_hospital else None,
@@ -1455,10 +1495,16 @@ def request_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/confirm-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def confirm_cash_advance_liquidation(advance_id):
-    """Audit/Admin confirms a pending liquidation -- permanently closed
-    from this point on; cannot be reopened for charging again."""
+    """Audit/Bookkeeper/Admin confirms a pending liquidation -- permanently
+    closed from this point on; cannot be reopened for charging again. This
+    is also the point a Hospital claim charged to this CV is actually
+    settled: Hospital claims never go through Payroll (see the
+    payroll_claims query in _build_workspace_context) -- confirming
+    liquidation here marks every still-AUDITED charge against this CV Paid
+    and locked, the same way mark_paid() does for an ordinary payroll
+    batch."""
     advance = db.session.get(CashAdvance, advance_id)
     if not advance:
         abort(404)
@@ -1468,32 +1514,49 @@ def confirm_cash_advance_liquidation(advance_id):
         return redirect(url_for("claims.index", tab="cash_advances"))
 
     # Once liquidated, this CV can never be charged or reopened again --
-    # including to record a shortfall discovered later. If a charged
-    # claim's own figures are still mutable (not yet PAYROLL_GENERATED/
-    # PAID/CLOSED), a still-pending correction or ceiling-capping could
-    # change how much it was actually entitled to, leaving no way to
-    # recover or record the difference once this CV is gone for good.
-    still_mutable = [c.claim for c in advance.active_charges if c.claim.status not in HARD_LOCKED_STATUSES]
-    if still_mutable:
-        claim_list = ", ".join(f"#{c.id} ({c.status})" for c in still_mutable)
+    # including to record a shortfall discovered later. A charge still
+    # earlier than AUDITED (SUBMITTED/CHECKED/RETURNED) hasn't had its
+    # figures confirmed yet, so liquidating now would lock in whatever's on
+    # file before Checker/Audit ever signed off on it. AUDITED and anything
+    # already HARD_LOCKED (paid/closed some other way) are both fine to
+    # proceed with -- AUDITED is the normal case this route itself settles
+    # below.
+    not_yet_audited = [
+        c.claim for c in advance.active_charges
+        if c.claim.status not in ({ClaimStatus.AUDITED.value} | HARD_LOCKED_STATUSES)
+    ]
+    if not_yet_audited:
+        claim_list = ", ".join(f"#{c.id} ({c.status})" for c in not_yet_audited)
         flash(
             f"CV {advance.control_number} can't be liquidated yet -- claim(s) charged against it are still "
-            f"not final: {claim_list}. Wait until they've gone through payroll before confirming liquidation.",
+            f"not audited: {claim_list}. Wait until they've been audited before confirming liquidation.",
             "danger",
         )
         return redirect(url_for("claims.index", tab="cash_advances"))
 
+    now = datetime.utcnow()
+    settled_claim_ids = []
+    for charge in advance.active_charges:
+        claim = charge.claim
+        if claim.status == ClaimStatus.AUDITED.value:
+            claim.status = ClaimStatus.PAID.value
+            claim.closed_at = now
+            settled_claim_ids.append(claim.id)
+
     advance.status = CashAdvanceStatus.LIQUIDATED.value
     advance.liquidated_by_id = current_user.id
-    advance.liquidated_at = datetime.utcnow()
+    advance.liquidated_at = now
     db.session.commit()
-    flash(f"CV {advance.control_number} liquidation confirmed -- permanently closed.", "success")
+    message = f"CV {advance.control_number} liquidation confirmed -- permanently closed."
+    if settled_claim_ids:
+        message += f" Claim(s) {', '.join('#' + str(i) for i in settled_claim_ids)} marked Paid."
+    flash(message, "success")
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
 @claims_bp.route("/cash-advances/<int:advance_id>/revert-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_cash_advance_liquidation(advance_id):
     """Audit/Admin sends a pending liquidation back to open -- e.g. Audit
     finds an issue and it needs more claims charged/corrected first."""
@@ -3323,8 +3386,12 @@ def generate_payroll():
         flash("Select at least one audited claim.", "warning")
         return redirect(url_for("claims.index", tab="payroll"))
 
+    # Hospital claims never reach a payroll batch -- see the payroll_claims
+    # query in _build_workspace_context for why; this defends the route
+    # itself against a crafted request bypassing that queue's own filtering.
     claims = Claim.query.filter(
-        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value
+        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value,
+        Claim.benefit_type != BenefitType.HOSPITAL.value,
     ).all()
     if not claims:
         flash("No eligible claims selected.", "warning")
@@ -3351,7 +3418,7 @@ def generate_payroll():
 
 @claims_bp.route("/payroll/<int:batch_id>")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_detail(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3362,7 +3429,7 @@ def payroll_detail(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/mark-paid", methods=["POST"])
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def mark_paid(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3380,7 +3447,7 @@ def mark_paid(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/print")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_print(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3399,7 +3466,7 @@ def payroll_print(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/csv")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_csv(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:

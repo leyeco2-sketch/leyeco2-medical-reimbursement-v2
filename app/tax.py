@@ -104,6 +104,31 @@ def _d(value):
     return Decimal(str(value if value is not None else 0))
 
 
+def _office_charged_snapshot(claim):
+    """A Hospital claim marked Chargeable to Office is a direct company
+    expense, not an employee benefit -- fully tax-exempt and never touches
+    the shared ceiling/de-minimis pool at all. Carved out here, before
+    compute_tax_for_employee_year's two passes ever see it, rather than
+    threading a special case through that carefully-tuned engine; every
+    figure just mirrors amount_claimed straight through. Trivial and fully
+    independent of every other claim (no freeze policy needed -- recomputing
+    it always gives the same answer)."""
+    amount = float(claim.amount_claimed or 0)
+    return {
+        "gross_claimed": amount,
+        "allowable_claim": amount,
+        "excess_over_ceiling": 0.0,
+        "nontaxable_portion": amount,
+        "taxable_portion": 0.0,
+        "tax_amount": 0.0,
+        "net_reimbursable": amount,
+        "display_mode": "net_only",
+        "ceiling_consumed": 0.0,
+        "ceiling_available_before": None,
+        "ceiling_available_after": None,
+    }
+
+
 def _priority_key(claim):
     prepared_at = getattr(claim, "prepared_at", None) or datetime.min
     return (BenefitType(claim.benefit_type).priority, prepared_at, getattr(claim, "id", 0) or 0)
@@ -442,7 +467,12 @@ def ledger_summary_for_employee(employee, claim_year, config):
       "effective" whenever a prior-year charge is in play. Drives the pool
       ceiling/remaining figures.
     """
-    active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value]
+    # Chargeable-to-Office Hospital claims never touch the ceiling/pool (see
+    # _office_charged_snapshot) -- they get their own table on the Employee
+    # Ledger (employees/routes.py) instead of feeding into by_type/summary
+    # here, since they'd otherwise inflate Hospital's Gross/Net totals with
+    # figures that were never actually ceiling-relevant.
+    active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value and not c.is_chargeable_to_office]
     reported_claims = [c for c in active_claims if c.reporting_year == claim_year]
     effective_claims = [c for c in active_claims if c.effective_ceiling_year == claim_year]
     reporting_claims = reported_claims  # same filter, see docstring -- kept as a separate name for clarity below
@@ -620,6 +650,14 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
         source = employee.claims
 
     active_claims = [c for c in source if c.status != ClaimStatus.CANCELLED.value]
+
+    # Chargeable-to-Office Hospital claims are carved out before the engine
+    # ever sees them -- see _office_charged_snapshot.
+    for c in active_claims:
+        if c.is_chargeable_to_office and c.effective_ceiling_year == effective_year:
+            c.tax_snapshot = _office_charged_snapshot(c)
+    active_claims = [c for c in active_claims if not c.is_chargeable_to_office]
+
     claims = [c for c in active_claims if c.effective_ceiling_year == effective_year]
     if not claims:
         return None
@@ -673,7 +711,7 @@ def detect_adjustment_gaps(employee, effective_year, config):
     (they get their own turn when detect_all_adjustment_gaps loops their own
     claim_year).
     """
-    active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value]
+    active_claims = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value and not c.is_chargeable_to_office]
     claims = [c for c in active_claims if c.effective_ceiling_year == effective_year]
     if not claims:
         return []

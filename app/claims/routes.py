@@ -276,6 +276,14 @@ class _ClaimEntry:
 
     @property
     def status_label(self):
+        # A Hospital claim never actually reaches Payroll -- it settles when
+        # its Cash Advance's liquidation is confirmed instead (see
+        # claims.confirm_cash_advance_liquidation), so "Ready for Payroll"
+        # would be misleading here. Hospital claims never share a form_number
+        # with any other benefit type, so self.first is safe to check
+        # directly even for a grouped entry.
+        if self.status == ClaimStatus.AUDITED.value and self.first.benefit_type == BenefitType.HOSPITAL.value:
+            return "Waiting for Liquidation"
         return self._STATUS_LABELS.get(self.status, self.status)
 
     # The timestamp each status was actually entered at -- the moment the
@@ -776,9 +784,11 @@ def new():
                 return render_template("claims/workspace.html", **context)
 
             # Chargeable to Office skips the ceiling and tax entirely (see
-            # app/tax.py's carve-out) and, unlike an ordinary Hospital claim,
-            # doesn't need a Cash Advance -- it's a direct company expense,
-            # not something drawn against an employee's own CV.
+            # app/tax.py's carve-out) -- a direct company expense, not
+            # something the employee is ultimately taxed on -- but it still
+            # needs a Cash Advance like every other Hospital claim: every
+            # Hospital claim must be tied to a specific CV before it can be
+            # posted at all, whether or not it's also Chargeable to Office.
             is_chargeable_to_office = bool(request.form.get("chargeable_to_office"))
 
             # A claim can draw from more than one open cash advance if a
@@ -788,52 +798,52 @@ def new():
             # can never fail to sum to the claim total or overdraw any one
             # CV's own remaining balance (see ClaimCashAdvanceCharge).
             raw_cash_advance_ids = request.form.getlist("cash_advance_ids")
-            if not raw_cash_advance_ids and not is_chargeable_to_office:
-                flash("Hospital claims must be charged to a Cash Advance, unless Chargeable to Office.", "danger")
+            if not raw_cash_advance_ids:
+                flash("Hospital claims must be charged to a Cash Advance.", "danger")
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
-            if raw_cash_advance_ids:
-                selected_advances = []
-                seen_advance_ids = set()
-                for raw_id in raw_cash_advance_ids:
-                    raw_id = (raw_id or "").strip()
-                    advance = db.session.get(CashAdvance, int(raw_id)) if raw_id.isdigit() else None
-                    if not advance:
-                        flash("Select valid cash advance(s), or leave it blank.", "danger")
-                        context = _build_workspace_context("new", claim_form_override=form)
-                        return render_template("claims/workspace.html", **context)
-                    if not advance.is_open_for_charging:
-                        flash(
-                            f"CV {advance.control_number} is {advance.status.replace('_', ' ')} and can no longer "
-                            "be charged -- deselect it, or ask Audit to revert its liquidation first.",
-                            "danger",
-                        )
-                        context = _build_workspace_context("new", claim_form_override=form)
-                        return render_template("claims/workspace.html", **context)
-                    if advance.id in seen_advance_ids:
-                        continue  # same CV checked more than once -- harmless, just don't double it up
-                    seen_advance_ids.add(advance.id)
-                    selected_advances.append(advance)
 
-                combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
-                if hospital_total_claim > combined_available:
-                    cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
+            selected_advances = []
+            seen_advance_ids = set()
+            for raw_id in raw_cash_advance_ids:
+                raw_id = (raw_id or "").strip()
+                advance = db.session.get(CashAdvance, int(raw_id)) if raw_id.isdigit() else None
+                if not advance:
+                    flash("Select valid cash advance(s), or leave it blank.", "danger")
+                    context = _build_workspace_context("new", claim_form_override=form)
+                    return render_template("claims/workspace.html", **context)
+                if not advance.is_open_for_charging:
                     flash(
-                        f"Only {combined_available:,.2f} combined remains available across the selected cash "
-                        f"advance(s) -- {cv_list} -- but {hospital_total_claim:,.2f} was requested.",
+                        f"CV {advance.control_number} is {advance.status.replace('_', ' ')} and can no longer "
+                        "be charged -- deselect it, or ask Audit to revert its liquidation first.",
                         "danger",
                     )
                     context = _build_workspace_context("new", claim_form_override=form)
                     return render_template("claims/workspace.html", **context)
+                if advance.id in seen_advance_ids:
+                    continue  # same CV checked more than once -- harmless, just don't double it up
+                seen_advance_ids.add(advance.id)
+                selected_advances.append(advance)
 
-                remaining_needed = hospital_total_claim
-                for advance in selected_advances:
-                    if remaining_needed <= 0:
-                        break
-                    draw = min(remaining_needed, advance.remaining_balance)
-                    if draw > 0:
-                        hospital_cash_advance_draws.append((advance, draw))
-                        remaining_needed -= draw
+            combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
+            if hospital_total_claim > combined_available:
+                cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
+                flash(
+                    f"Only {combined_available:,.2f} combined remains available across the selected cash "
+                    f"advance(s) -- {cv_list} -- but {hospital_total_claim:,.2f} was requested.",
+                    "danger",
+                )
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
+
+            remaining_needed = hospital_total_claim
+            for advance in selected_advances:
+                if remaining_needed <= 0:
+                    break
+                draw = min(remaining_needed, advance.remaining_balance)
+                if draw > 0:
+                    hospital_cash_advance_draws.append((advance, draw))
+                    remaining_needed -= draw
 
             # Same gross-up treatment as a Medical prescription item's Amount ->
             # Gross Benefit (see compute_gross_benefit): the Total Claim is what

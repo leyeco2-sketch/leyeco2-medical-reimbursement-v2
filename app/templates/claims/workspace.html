@@ -396,9 +396,9 @@
                   <input class="form-check-input" type="checkbox" name="chargeable_to_office" id="hospitalChargeableToOffice">
                   <label class="form-check-label fw-bold" for="hospitalChargeableToOffice">Chargeable to Office</label>
                   <div class="form-text">
-                    A direct company expense, not drawn against the employee's own Cash Advance -- fully
-                    tax-exempt and does not reduce the employee's benefit ceiling. Shown on its own table in
-                    the Employee Ledger instead of the usual benefit breakdown.
+                    A direct company expense -- fully tax-exempt and does not reduce the employee's benefit
+                    ceiling. Shown on its own table in the Employee Ledger instead of the usual benefit
+                    breakdown. Still requires a Cash Advance below, same as every other Hospital claim.
                   </div>
                 </div>
 
@@ -418,13 +418,13 @@
                     {% endfor %}
                   </div>
                   <div class="form-text">
-                    Required unless Chargeable to Office -- every ordinary Hospital claim must be charged to a
-                    Cash Advance. Check more than one if a single advance isn't enough -- the system
-                    automatically draws from the oldest advance first (in the order listed above), never a
-                    manually-typed split.
+                    Required -- every Hospital claim must be charged to a Cash Advance, whether or not it's
+                    also Chargeable to Office. Check more than one if a single advance isn't enough -- the
+                    system automatically draws from the oldest advance first (in the order listed above),
+                    never a manually-typed split.
                   </div>
                   {% else %}
-                  <p class="text-danger small mb-0">No open cash advances available. Register one under Cash Advances first, or check Chargeable to Office above.</p>
+                  <p class="text-danger small mb-0">No open cash advances available. Register one under Cash Advances first.</p>
                   {% endif %}
                 </div>
 
@@ -1500,13 +1500,10 @@
   var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
 
   function applyChargeableToOfficeToggle() {
-    if (!hospitalChargeableToOffice || !hospitalCashAdvanceGroup) return;
-    var isOffice = hospitalChargeableToOffice.checked;
-    hospitalCashAdvanceGroup.classList.toggle('d-none', isOffice);
-    Array.prototype.slice.call(hospitalCashAdvanceGroup.querySelectorAll('input[type=checkbox]')).forEach(function (cb) {
-      if (isOffice) cb.checked = false;
-      cb.disabled = isOffice;
-    });
+    // Chargeable to Office only changes the TAX treatment (see
+    // recomputeHospitalPreview below) -- a Cash Advance is still required
+    // either way, so the CV checklist stays visible/enabled regardless of
+    // this checkbox.
     recomputeHospitalPreview();
   }
   if (hospitalChargeableToOffice) hospitalChargeableToOffice.addEventListener('change', applyChargeableToOfficeToggle);

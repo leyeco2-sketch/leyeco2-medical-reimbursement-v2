@@ -21,7 +21,7 @@ from app.models import (
     BenefitAdjustment, AdjustmentBatch, AdjustmentStatus,
 )
 from app.claims.forms import (
-    ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm, OpticalDentalForm,
+    ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm,
     CashAdvanceForm,
 )
 from app.utils import roles_required, current_year
@@ -262,12 +262,57 @@ class _ClaimEntry:
         statuses = {c.status for c in self.claims}
         return statuses.pop() if len(statuses) == 1 else "mixed"
 
+    _STATUS_LABELS = {
+        ClaimStatus.SUBMITTED.value: "Still with Checker",
+        ClaimStatus.CHECKED.value: "Still with Audit",
+        ClaimStatus.AUDITED.value: "Ready for Payroll",
+        ClaimStatus.PAYROLL_GENERATED.value: "In Payroll",
+        ClaimStatus.PAID.value: "Paid",
+        ClaimStatus.CLOSED.value: "Closed",
+        ClaimStatus.CANCELLED.value: "Cancelled",
+        "mixed": "Mixed",
+    }
+
+    @property
+    def status_label(self):
+        return self._STATUS_LABELS.get(self.status, self.status)
+
+    # The timestamp each status was actually entered at -- the moment the
+    # claim started waiting on whoever's named in _STATUS_LABELS above.
+    _STAGE_START_ATTR = {
+        ClaimStatus.SUBMITTED.value: "prepared_at",
+        ClaimStatus.CHECKED.value: "checked_at",
+        ClaimStatus.AUDITED.value: "audited_at",
+    }
+
+    @property
+    def processing_days(self):
+        """Days elapsed since this claim entered its CURRENT stage -- i.e.
+        how long it's been sitting with whoever's next in line, per the
+        wording in status_label. None (rendered as "--") once a claim is no
+        longer waiting on anyone (paid/closed/cancelled), or for a grouped
+        row spanning more than one status ("mixed") where a single stage
+        start wouldn't mean anything."""
+        status = self.status
+        stage_start = None
+        if status in self._STAGE_START_ATTR:
+            stage_start = getattr(self.first, self._STAGE_START_ATTR[status])
+        elif status == ClaimStatus.PAYROLL_GENERATED.value:
+            batch = self.first.payroll_batch
+            stage_start = batch.generated_at if batch else None
+        if not stage_start:
+            return None
+        return (datetime.utcnow() - stage_start).days
+
 
 def _optical_dental_sibling(claim):
-    """The other half of an Optical & Dental merged entry (see
-    claims.new_optical_dental), if any -- same control number, the other of
-    the two benefit types. None for every other benefit type, and for a
-    legacy standalone Optical/Dental claim with no shared sibling."""
+    """The other half of a historical combined Optical & Dental submission,
+    if any -- same control number, the other of the two benefit types.
+    Optical and Dental are filed as fully independent claims going forward
+    (each with its own control number, see app/form_numbering.py), so this
+    only ever finds a match for claims filed before that change; a new
+    Optical or Dental claim never shares a form_number with anything and
+    always returns None here, by construction, not as a special case."""
     if claim.benefit_type not in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value) or not claim.form_number:
         return None
     sibling_type = BenefitType.DENTAL.value if claim.benefit_type == BenefitType.OPTICAL.value else BenefitType.OPTICAL.value
@@ -384,31 +429,9 @@ def _parse_claim_ids(raw_values):
     return ids
 
 
-def _new_claim_benefit_type_choices():
-    """Replaces the standalone Optical and Dental options with one combined
-    "Optical & Dental" entry ("optical_dental") -- the two Claim rows it
-    creates are still plain 'optical'/'dental' records underneath, exactly
-    as everywhere else in the app (AuditForm, dashboards, ...), so this only
-    touches choice LISTS that want the merged option, never
-    BenefitType.choices() itself.
-
-    Two independent callers, both wanting the same merge for their own
-    reason: the New Claim form's benefit_type dropdown (filing), and the
-    All Claims tab's benefit-type picker in _build_workspace_context
-    (browsing -- see its "optical_dental" branch there, which is what
-    actually maps this synthetic value back to a real Claim.benefit_type
-    filter). This function itself stays pure/static either way -- it reads
-    no request or user state -- so it's safe to share, but a future change
-    that makes it filing-specific (e.g. hiding a type the current user
-    can't file) would need its own browsing-side equivalent instead of
-    being bolted on here."""
-    choices = [c for c in BenefitType.choices() if c[0] not in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)]
-    insert_at = next((i for i, c in enumerate(choices) if c[0] == BenefitType.MEDICAL.value), len(choices))
-    choices.insert(insert_at, ("optical_dental", "Optical & Dental"))
-    return choices
 
 
-def _build_workspace_context(active_tab="all", claim_form_override=None, optical_dental_form_override=None):
+def _build_workspace_context(active_tab="all", claim_form_override=None):
     """Shared by index() and new()'s validation-failure paths so both land on the
     same tabbed Claims Workspace (All Claims / New Claim / Audit Queue / Payroll)
     instead of bouncing the user out to a separate standalone page.
@@ -422,12 +445,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     rather than dumping every claim into one flat table -- both so the page
     stays useful once there are hundreds of claims across every type, and so
     a claim is easy to find without a benefit-type-blind text search."""
-    # Optical and Dental are picked as one combined "Optical & Dental" entry
-    # here, same merge _new_claim_benefit_type_choices() already does for the
-    # New Claim dropdown -- they're still two separate Claim rows underneath
-    # (filed together, sharing one control number when both sides are filled
-    # in), this only affects which button browses them.
-    browse_choices = _new_claim_benefit_type_choices()
+    browse_choices = BenefitType.choices()
     selected_benefit_type = request.args.get("benefit_type") or None
     claims = None
     if selected_benefit_type == "__all__":
@@ -436,13 +454,6 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
         claims = sorted(
             _group_claims_for_display(Claim.query.all()),
             key=lambda e: (BenefitType(e.first.benefit_type).priority, e.first.benefit_type, -max(e.ids)),
-        )
-    elif selected_benefit_type == "optical_dental":
-        claims = sorted(
-            _group_claims_for_display(
-                Claim.query.filter(Claim.benefit_type.in_([BenefitType.OPTICAL.value, BenefitType.DENTAL.value])).all()
-            ),
-            key=lambda e: -max(e.ids),
         )
     elif selected_benefit_type in {value for value, _label in browse_choices}:
         claims = sorted(
@@ -510,26 +521,10 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             context["new_claim_form"] = claim_form_override
         elif employee_choices:
             form = ClaimForm()
-            form.benefit_type.choices = _new_claim_benefit_type_choices()
             form.employee_id.choices = employee_choices
             if not form.claim_year.data:
                 form.claim_year.data = current_year()
-            # Re-rendering after a failed Optical & Dental submission -- keep
-            # the dropdown on "Optical & Dental" so the combined form (with
-            # its validation errors) stays visible instead of the page
-            # silently reverting to whatever the dropdown's first option is.
-            if optical_dental_form_override is not None:
-                form.benefit_type.data = "optical_dental"
             context["new_claim_form"] = form
-
-        if optical_dental_form_override is not None:
-            context["optical_dental_form"] = optical_dental_form_override
-        elif employee_choices:
-            od_form = OpticalDentalForm()
-            od_form.employee_id.choices = employee_choices
-            if not od_form.claim_year.data:
-                od_form.claim_year.data = current_year()
-            context["optical_dental_form"] = od_form
 
     if current_user.role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         checker_claims = Claim.query.filter_by(status=ClaimStatus.SUBMITTED.value).order_by(Claim.prepared_at).all()
@@ -1329,189 +1324,6 @@ def new():
 
     context = _build_workspace_context("new", claim_form_override=form)
     return render_template("claims/workspace.html", **context)
-
-
-@claims_bp.route("/new-optical-dental", methods=["POST"])
-@login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
-def new_optical_dental():
-    """Optical and Dental are filed together as one entry, matching the
-    combined Dental & Optical Reimbursement print form's two-column layout.
-    Either side can be left entirely blank -- an employee might only have an
-    optical purchase this time, no dental -- but at least one side must be
-    filled in, and whichever side has any data must be complete. Creates a
-    Claim per side that's actually filled in ('optical' and/or 'dental');
-    when both are, they share a single control number so they display and
-    print as one entry everywhere (see _group_claims_for_display /
-    claims.print_form), while each still gets its own ceiling and
-    de-minimis pool computation exactly as it always has."""
-    form = OpticalDentalForm()
-    employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                         Employee.active_query()
-                         .order_by(Employee.surname, Employee.first_name).all()]
-    form.employee_id.choices = employee_choices
-    if not employee_choices:
-        flash("Enroll at least one employee before creating a claim.", "warning")
-        return redirect(url_for("employees.new"))
-
-    if not form.validate_on_submit():
-        flash("Please check the highlighted fields below.", "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    employee = db.session.get(Employee, form.employee_id.data)
-
-    optical_desc = form.optical_description_items.data
-    optical_has_data = bool(
-        form.optical_amount_claimed.data or form.optical_provider_name.data
-        or form.optical_invoice_number.data or form.optical_invoice_date.data or optical_desc
-        or form.optical_description_other.data
-    )
-    dental_desc = form.dental_description_items.data
-    dental_has_data = bool(
-        form.dental_amount_claimed.data or form.dental_provider_name.data
-        or form.dental_invoice_number.data or form.dental_invoice_date.data or dental_desc
-        or form.dental_description_other.data
-    )
-
-    if not optical_has_data and not dental_has_data:
-        flash("Fill in at least one of Optical or Dental (the other can be left blank).", "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    if optical_has_data:
-        missing = not (
-            form.optical_amount_claimed.data
-            and form.optical_provider_name.data and form.optical_invoice_number.data
-            and form.optical_invoice_date.data
-        )
-        if missing or not (optical_desc or form.optical_description_other.data):
-            flash(
-                "Optical: since you started filling this in, it needs to be complete -- amount, "
-                "provider, invoice number, invoice date, and at least one description item -- or leave "
-                "the whole Optical side blank instead.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    if dental_has_data:
-        missing = not (
-            form.dental_amount_claimed.data
-            and form.dental_provider_name.data and form.dental_invoice_number.data
-            and form.dental_invoice_date.data
-        )
-        if missing or not (dental_desc or form.dental_description_other.data):
-            flash(
-                "Dental: since you started filling this in, it needs to be complete -- amount, "
-                "provider, invoice number, invoice date, and at least one description item -- or leave "
-                "the whole Dental side blank instead.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    year_error = _validate_claim_year(BenefitType.OPTICAL.value, form.claim_year.data)
-    if year_error:
-        flash(year_error, "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    config = _get_config(form.claim_year.data)
-    if not config:
-        flash(
-            f"Benefit amounts are not configured for {form.claim_year.data} yet. "
-            "Ask an Admin to set them under Settings first.",
-            "danger",
-        )
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    # Don't post a side whose available benefit is already exhausted (zero)
-    # -- there'd be nothing to reimburse. A claim that's merely bigger than
-    # what's left still posts normally, capped at the available amount by
-    # the usual ceiling computation in recalc_employee_year below.
-    if optical_has_data:
-        optical_available = _available_benefit_before(employee, form.claim_year.data, config, BenefitType.OPTICAL.value)
-        if optical_available <= 0:
-            flash(
-                f"Optical: the available Optical benefit for {employee.full_name} in {form.claim_year.data} "
-                "is already exhausted -- nothing left to reimburse, so this side can't be posted.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-    if dental_has_data:
-        dental_available = _available_benefit_before(employee, form.claim_year.data, config, BenefitType.DENTAL.value)
-        if dental_available <= 0:
-            flash(
-                f"Dental: the available Dental benefit for {employee.full_name} in {form.claim_year.data} "
-                "is already exhausted -- nothing left to reimburse, so this side can't be posted.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    prepared_at = datetime.utcnow()
-    # One control number for the whole entry -- see _group_claims_for_display,
-    # which collapses claims sharing a form_number into a single row wherever
-    # claims are listed (same mechanism the Medical Allowance / HMO Premium
-    # batch entry already uses). Assigned even when only one side is filed,
-    # so a later-added other side (a separate submission) could in principle
-    # share it too -- harmless if that never happens.
-    shared_form_number = assign_batch_form_number(BenefitType.OPTICAL.value, prepared_at)
-
-    optical_claim = None
-    if optical_has_data:
-        optical_claim = Claim(
-            employee_id=employee.id, benefit_type=BenefitType.OPTICAL.value,
-            claim_year=form.claim_year.data, amount_claimed=form.optical_amount_claimed.data,
-            prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
-            form_number=shared_form_number,
-            rv_number=form.rv_number.data,
-            provider_name=form.optical_provider_name.data, invoice_number=form.optical_invoice_number.data,
-            invoice_date=form.optical_invoice_date.data,
-            description_items=",".join(optical_desc) if optical_desc else None,
-            description_other=form.optical_description_other.data,
-        )
-        db.session.add(optical_claim)
-
-    dental_claim = None
-    if dental_has_data:
-        dental_claim = Claim(
-            employee_id=employee.id, benefit_type=BenefitType.DENTAL.value,
-            claim_year=form.claim_year.data, amount_claimed=form.dental_amount_claimed.data,
-            prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
-            form_number=shared_form_number,
-            rv_number=form.rv_number.data,
-            provider_name=form.dental_provider_name.data, invoice_number=form.dental_invoice_number.data,
-            invoice_date=form.dental_invoice_date.data,
-            description_items=",".join(dental_desc) if dental_desc else None,
-            description_other=form.dental_description_other.data,
-        )
-        db.session.add(dental_claim)
-
-    db.session.flush()  # assign ids for document storage
-    primary_claim = optical_claim or dental_claim
-
-    # Supporting documents are shared by the whole entry -- saved once, but
-    # linked to every claim created here so they show up regardless of which
-    # one is viewed.
-    for f in form.documents.data or []:
-        if f and getattr(f, "filename", ""):
-            filename = secure_filename(f.filename)
-            if not filename:
-                continue
-            path = storage.save(f, f"claim_{primary_claim.id}", filename)
-            for claim in (optical_claim, dental_claim):
-                if claim:
-                    db.session.add(ClaimDocument(claim_id=claim.id, filename=filename, filepath=path))
-
-    recalc_employee_year(employee, form.claim_year.data, config)
-    db.session.commit()
-    label = "Optical & Dental" if (optical_claim and dental_claim) else ("Optical" if optical_claim else "Dental")
-    flash(f"{label} claim submitted for audit (Control No. {shared_form_number}).", "success")
-    return redirect(url_for("claims.detail", claim_id=primary_claim.id))
 
 
 # Hospitalization cash-advance workflow: the preparer registers a cash

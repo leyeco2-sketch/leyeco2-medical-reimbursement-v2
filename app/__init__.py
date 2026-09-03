@@ -54,18 +54,31 @@ def create_app(config_class=Config):
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(reports_bp)
 
-    from app.claims.routes import _new_claim_benefit_type_choices
+    from app.models import BenefitType
 
     @app.context_processor
     def inject_claims_nav_types():
-        # The sidebar's expandable "Claims" submenu needs the same merged
-        # (Optical & Dental combined) benefit-type list the All Claims tab's
-        # own picker buttons use -- pulled from every page via this
-        # context processor rather than every route remembering to pass it,
-        # since the sidebar itself is shared chrome (see base.html).
-        if current_user.is_authenticated:
-            return {"claims_nav_types": _new_claim_benefit_type_choices()}
-        return {"claims_nav_types": []}
+        # The sidebar's expandable "Claims" submenu needs the same
+        # benefit-type list the All Claims tab's own picker buttons use --
+        # pulled from every page via this context processor rather than
+        # every route remembering to pass it, since the sidebar itself is
+        # shared chrome (see base.html). Same role gates _build_workspace_context
+        # (app/claims/routes.py) applies to each corresponding Claims Workspace
+        # tab, copied here so the sidebar never links to a tab a role can't see.
+        if not current_user.is_authenticated:
+            return {"claims_nav_types": [], "claims_nav_visibility": {}}
+        role = current_user.role
+        return {
+            "claims_nav_types": BenefitType.choices(),
+            "claims_nav_visibility": {
+                "new_claim": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "checker": role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "audit": role in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "payroll": role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "cash_advances": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "adjustments": role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+            },
+        }
 
     from flask import redirect, url_for
 

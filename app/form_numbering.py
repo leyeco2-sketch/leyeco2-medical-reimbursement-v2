@@ -1,34 +1,39 @@
-"""Pre-numbering for claims: YYYYMM + a 2-letter form-group code + a 3-digit
-sequence that resets each month, scoped per group. This is the claim's
-Benefit Claim Control Number -- shown throughout the app (claim lists, claim
-detail) and doubles as the number on that benefit's printable form. Assigned
-once, at claim creation, for every benefit type; stored on the claim so it
-never changes afterward.
+"""Pre-numbering for claims: YYMM + a per-benefit-type letter code + a
+3-digit sequence that resets each month, scoped per benefit type. This is
+the claim's Benefit Claim Control Number -- shown throughout the app (claim
+lists, claim detail) and doubles as the number on that benefit's printable
+form. Assigned once, at claim creation, for every benefit type; stored on
+the claim so it never changes afterward.
 
-The control number is grouped by which printable form the claim actually
-belongs to, so each form's series reads as its own clean, reconcilable count
-instead of being interleaved with unrelated claims filed the same month:
-    OD -- Optical & Dental Reimbursement Form
-    RA -- Recurring Allowance Payroll Register (Medical Allowance & HMO
-          Premium -- processed identically, so they share one series)
-    GN -- everything else (Medical, Hospital) -- no dedicated printable form
-          yet, so they still share one general series.
+Every benefit type gets its own dedicated series (e.g. 2609MA001 for the
+first Medical Allowance claim filed in September 2026), so each type's
+count reads as its own clean, reconcilable series instead of being
+interleaved with other types filed the same month. Optical and Dental in
+particular each get their own series -- even a claim filed through the
+combined Optical & Dental workflow (historical data; that combined filing
+path has since been removed) gets counted separately per side, not as one
+shared number.
 
 A CashAdvance (the hospitalization cash-advance workflow) is a different
 kind of record entirely -- not a Claim -- and doesn't get an auto-assigned
 number at all: CashAdvance.control_number holds the Check Voucher (CV)
 number, entered directly by the preparer, since that's the actual paper
-record the registration is reconciled against. Hospital claims charged
-against a cash advance still get an ordinary GN-series form_number of
-their own, same as any other claim.
+record the registration is reconciled against.
+
+This is a prospective-only scheme: claims filed before this format shipped
+keep their original YYYYMM+group-code numbers exactly as printed/reconciled
+-- the new YYMM prefix's digit count never collides with the old one, so no
+backfill/renumbering is needed or attempted.
 """
 from app.models import Claim, BenefitType
 
 FORM_GROUP_CODES = {
-    BenefitType.OPTICAL.value: "OD",
-    BenefitType.DENTAL.value: "OD",
-    BenefitType.MEDICAL_ALLOWANCE.value: "RA",
-    BenefitType.HMO_PREMIUM.value: "RA",
+    BenefitType.MEDICAL_ALLOWANCE.value: "MA",
+    BenefitType.OPTICAL.value: "O",
+    BenefitType.DENTAL.value: "D",
+    BenefitType.MEDICAL.value: "MR",
+    BenefitType.HOSPITAL.value: "HR",
+    BenefitType.HMO_PREMIUM.value: "HP",
 }
 DEFAULT_GROUP_CODE = "GN"
 
@@ -38,7 +43,7 @@ def _group_code_for(benefit_type):
 
 
 def _next_number(benefit_type, base_date):
-    date_prefix = base_date.strftime("%Y%m") if base_date else "000000"
+    date_prefix = base_date.strftime("%y%m") if base_date else "0000"
     prefix = f"{date_prefix}{_group_code_for(benefit_type)}"
 
     existing = (

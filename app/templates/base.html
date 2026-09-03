@@ -25,6 +25,9 @@
   ('admin.settings', url_for('admin.settings'), 'bi-gear-fill', 'Settings', current_user.role in ('admin', 'tax_compliance')),
 ] %}
 {% set on_claims_page = request.endpoint and request.endpoint.startswith('claims.') %}
+{% set on_registered_claims = active_tab is defined and active_tab == 'all' %}
+{% set on_process_claims = active_tab is defined and active_tab in ('checker', 'audit', 'payroll') %}
+{% set nav_visibility = claims_nav_visibility|default({}) %}
 
 <nav class="navbar navbar-dark app-mobile-topbar d-lg-none">
   <div class="container-fluid">
@@ -76,17 +79,73 @@
           </a>
           <div class="collapse {{ 'show' if on_claims_page }}" id="claimsSubmenu">
             <ul class="nav flex-column app-sidebar-submenu">
+
               <li class="nav-item">
-                <a class="nav-link" href="{{ url_for('claims.index') }}">All Claims</a>
+                <a class="nav-link d-flex align-items-center {{ 'active' if on_registered_claims }}" href="#registeredClaimsSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_registered_claims else 'false' }}" aria-controls="registeredClaimsSubmenu">
+                  Registered Claims
+                  <i class="bi bi-chevron-down ms-auto app-nav-chevron"></i>
+                </a>
+                <div class="collapse {{ 'show' if on_registered_claims }}" id="registeredClaimsSubmenu">
+                  <ul class="nav flex-column app-sidebar-submenu-2">
+                    <li class="nav-item">
+                      <a class="nav-link" href="{{ url_for('claims.index') }}">All Claims</a>
+                    </li>
+                    {% for value, label in claims_nav_types %}
+                    <li class="nav-item">
+                      <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+                    </li>
+                    {% endfor %}
+                    <li class="nav-item">
+                      <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type='__all__') }}">All Types</a>
+                    </li>
+                  </ul>
+                </div>
               </li>
-              {% for value, label in claims_nav_types %}
+
+              {% if nav_visibility.new_claim %}
               <li class="nav-item">
-                <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+                <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'new' }}" href="{{ url_for('claims.index', tab='new') }}">New Claim</a>
               </li>
-              {% endfor %}
+              {% endif %}
+
               <li class="nav-item">
-                <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type='__all__') }}">All Types</a>
+                <a class="nav-link d-flex align-items-center {{ 'active' if on_process_claims }}" href="#processClaimsSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_process_claims else 'false' }}" aria-controls="processClaimsSubmenu">
+                  On-Process Claims
+                  <i class="bi bi-chevron-down ms-auto app-nav-chevron"></i>
+                </a>
+                <div class="collapse {{ 'show' if on_process_claims }}" id="processClaimsSubmenu">
+                  <ul class="nav flex-column app-sidebar-submenu-2">
+                    {% if nav_visibility.checker %}
+                    <li class="nav-item">
+                      <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'checker' }}" href="{{ url_for('claims.index', tab='checker') }}">Checker</a>
+                    </li>
+                    {% endif %}
+                    {% if nav_visibility.audit %}
+                    <li class="nav-item">
+                      <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'audit' }}" href="{{ url_for('claims.index', tab='audit') }}">Audit</a>
+                    </li>
+                    {% endif %}
+                    {% if nav_visibility.payroll %}
+                    <li class="nav-item">
+                      <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'payroll' }}" href="{{ url_for('claims.index', tab='payroll') }}">Payroll</a>
+                    </li>
+                    {% endif %}
+                  </ul>
+                </div>
               </li>
+
+              {% if nav_visibility.cash_advances %}
+              <li class="nav-item">
+                <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'cash_advances' }}" href="{{ url_for('claims.index', tab='cash_advances') }}">Cash Advances</a>
+              </li>
+              {% endif %}
+
+              {% if nav_visibility.adjustments %}
+              <li class="nav-item">
+                <a class="nav-link {{ 'active' if active_tab is defined and active_tab == 'adjustments' }}" href="{{ url_for('claims.index', tab='adjustments') }}">Adjustments</a>
+              </li>
+              {% endif %}
+
             </ul>
           </div>
         </li>

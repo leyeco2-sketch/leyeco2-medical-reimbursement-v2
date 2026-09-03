@@ -83,38 +83,6 @@ class ClaimForm(FlaskForm):
     rx_document = FileField("Doctor's Prescription (scan/photo)", validators=[FileAllowed(ALLOWED)])
 
 
-class OpticalDentalForm(FlaskForm):
-    """Optical and Dental are filed together as one entry (matching the
-    combined Dental & Optical Reimbursement print form's two-column layout),
-    but remain two separate Claim records underneath -- each keeps its own
-    ceiling and de-minimis pool computation, they just share one control
-    number and are shown/printed together (see claims.new_optical_dental).
-    Either side can be left entirely blank (an employee might only have an
-    optical purchase this time, no dental) -- at least one side must be
-    filled in, and whichever side has any data in it must be complete. That
-    business rule lives in the route, not here, since it depends on
-    comparing both sides together -- these fields are all Optional() at the
-    WTForms level."""
-    employee_id = SelectField("Employee", coerce=int, validators=[DataRequired()])
-    claim_year = IntegerField("Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)])
-    rv_number = StringField("RV Number and Date", validators=[Optional(), Length(max=100)])
-    documents = MultipleFileField("Supporting Documents", validators=[FileAllowed(ALLOWED)])
-
-    optical_amount_claimed = DecimalField("Optical Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
-    optical_provider_name = StringField("Optical Provider", validators=[Optional(), Length(max=150)])
-    optical_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
-    optical_invoice_date = DateField("Invoice Date", validators=[Optional()])
-    optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
-    optical_description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
-
-    dental_amount_claimed = DecimalField("Dental Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
-    dental_provider_name = StringField("Dentist / Dental Clinic", validators=[Optional(), Length(max=150)])
-    dental_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
-    dental_invoice_date = DateField("Invoice Date", validators=[Optional()])
-    dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
-    dental_description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
-
-
 class PrescriptionDosageForm(FlaskForm):
     dosage_per_day = DecimalField("Dosage per Day", validators=[DataRequired(), NumberRange(min=0.01)], places=2)
     dosage_unit = StringField("Unit (tablet, ml, capsule, ...)", validators=[DataRequired(), Length(max=30)])

@@ -146,6 +146,23 @@ h1, h2, h3, h4, h5, h6,
   background: rgba(255, 255, 255, .08);
   color: #fff;
 }
+.app-sidebar-submenu-2 {
+  padding-left: .65rem;
+  border-left: 2px solid rgba(255, 255, 255, .1);
+  margin: .1rem 0 .35rem .85rem;
+}
+.app-sidebar-submenu-2 .nav-link {
+  color: rgba(255, 255, 255, .58);
+  font-weight: 500;
+  font-size: .8rem;
+  padding: .4rem .7rem;
+  border-radius: .4rem;
+  margin-bottom: .05rem;
+}
+.app-sidebar-submenu-2 .nav-link:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
 .app-sidebar-logout {
   color: rgba(255, 255, 255, .75);
   font-weight: 600;

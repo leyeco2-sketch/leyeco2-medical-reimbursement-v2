@@ -101,7 +101,7 @@
       {% endif %}
     </div>
     <table class="table table-bordered bg-white">
-      <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Prepared By</th><th></th></tr></thead>
+      <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Processing Days</th><th>Prepared By</th><th></th></tr></thead>
       <tbody id="allClaimsTableBody">
       {% for c in claims %}
         <tr>
@@ -113,7 +113,8 @@
           </td>
           <td>{{ c.amount_claimed|money }}</td>
           <td>{{ c.net_reimbursable|money }}</td>
-          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td>
+          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status_label }}</span></td>
+          <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
           <td>{{ c.prepared_by.full_name }}</td>
           <td>
             {% if c.is_recurring_batch %}
@@ -124,7 +125,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="9" class="text-muted text-center">No claims of this type yet.</td></tr>
+        <tr><td colspan="10" class="text-muted text-center">No claims of this type yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -352,6 +353,55 @@
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
 
+            <div id="opticalDentalFields" class="card mb-3" style="display:none;">
+              <div class="card-body">
+                <h6 class="fw-bold mb-3" id="opticalDentalHeading"><i class="bi bi-file-earmark-medical me-1"></i>Optical / Dental Reimbursement</h6>
+
+                <div class="alert alert-info py-2 px-3 small mb-3" id="opticalDentalAvailableBalanceBox">
+                  Available <span id="opticalDentalBalanceLabel">Benefit</span> Balance (net of tax): <strong id="opticalDentalAvailableBalance">—</strong>
+                  <span class="text-muted">(as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
+                </div>
+
+                <div class="row g-2 mb-2">
+                  <div class="col-md-6">
+                    {{ new_claim_form.rv_number.label(class="form-label") }}
+                    {{ new_claim_form.rv_number(class="form-control") }}
+                  </div>
+                  <div class="col-md-6">
+                    {{ new_claim_form.service_date.label(class="form-label") }}
+                    {{ new_claim_form.service_date(class="form-control") }}
+                  </div>
+                </div>
+                <div class="row g-2 mb-2">
+                  <div class="col-md-6">
+                    {{ new_claim_form.provider_name.label(class="form-label") }}
+                    {{ new_claim_form.provider_name(class="form-control") }}
+                  </div>
+                  <div class="col-md-3">
+                    {{ new_claim_form.invoice_number.label(class="form-label") }}
+                    {{ new_claim_form.invoice_number(class="form-control") }}
+                  </div>
+                  <div class="col-md-3">
+                    {{ new_claim_form.invoice_date.label(class="form-label") }}
+                    {{ new_claim_form.invoice_date(class="form-control") }}
+                  </div>
+                </div>
+
+                <div class="mb-2" id="opticalDescriptionItemsGroup" style="display:none;">
+                  {{ new_claim_form.optical_description_items.label(class="form-label d-block") }}
+                  {{ new_claim_form.optical_description_items() }}
+                </div>
+                <div class="mb-2" id="dentalDescriptionItemsGroup" style="display:none;">
+                  {{ new_claim_form.dental_description_items.label(class="form-label d-block") }}
+                  {{ new_claim_form.dental_description_items() }}
+                </div>
+                <div class="mb-2">
+                  {{ new_claim_form.description_other.label(class="form-label") }}
+                  {{ new_claim_form.description_other(class="form-control") }}
+                </div>
+              </div>
+            </div>
+
             <div id="hospitalFields" class="card mb-3" style="display:none;">
               <div class="card-body">
                 <h6 class="fw-bold mb-3"><i class="bi bi-hospital me-1"></i>Hospitalization Claim</h6>
@@ -549,128 +599,6 @@
           </div>
         </form>
 
-        {% if optical_dental_form %}
-        <form method="post" action="{{ url_for('claims.new_optical_dental') }}" enctype="multipart/form-data" id="opticalDentalForm" style="display:none;">
-          {{ new_claim_form.csrf_token }}
-          <div class="card mb-3">
-            <div class="card-body">
-              <div class="alert alert-warning d-none alert-dismissible" role="alert" id="opticalDentalIncompleteWarning">
-                <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-              </div>
-              <h6 class="fw-bold mb-3"><i class="bi bi-file-earmark-medical-fill me-1"></i>Dental &amp; Optical Reimbursement Form</h6>
-              <p class="text-muted small">Filed together as one entry, matching the printable form. Fill in either side, or both -- if you fill in a side, it needs to be complete; a completely blank side is skipped and no claim is created for it. If both are filled in, they share one control number and display/print together.</p>
-
-              <div class="row g-2 mb-2">
-                <div class="col-md-4 position-relative">
-                  {{ optical_dental_form.employee_id.label(class="form-label", for_="opticalDentalEmployeeSearchInput") }}
-                  <input type="text" class="form-control" id="opticalDentalEmployeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
-                  {{ optical_dental_form.employee_id(class="form-select d-none", id="opticalDentalEmployeeSelect") }}
-                  <div id="opticalDentalEmployeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
-                  {% for e in optical_dental_form.employee_id.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                </div>
-                <div class="col-md-4">
-                  {{ optical_dental_form.claim_year.label(class="form-label") }}
-                  {{ optical_dental_form.claim_year(class="form-control") }}
-                  {% for e in optical_dental_form.claim_year.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                </div>
-                <div class="col-md-4">
-                  {{ optical_dental_form.rv_number.label(class="form-label") }}
-                  {{ optical_dental_form.rv_number(class="form-control") }}
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="col-md-6 border-end">
-                  <h6 class="text-center fw-bold">OPTICAL BENEFIT</h6>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_amount_claimed.label(class="form-label") }}
-                    {{ optical_dental_form.optical_amount_claimed(class="form-control", id="opticalAmountInput") }}
-                    {% for e in optical_dental_form.optical_amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <table class="table table-sm mb-2">
-                    <tr><th>Total (Claimed)</th><td class="text-end" id="opticalBreakdownTotal">0.00</td></tr>
-                    <tr><th>Available Benefit</th><td class="text-end" id="opticalBreakdownAvailable">—</td></tr>
-                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="opticalBreakdownNontaxable">0.00</td></tr>
-                    <tr><th>Taxable Portion</th><td class="text-end" id="opticalBreakdownTaxable">0.00</td></tr>
-                    <tr><th>Tax</th><td class="text-end" id="opticalBreakdownTax">0.00</td></tr>
-                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="opticalBreakdownReimbursable">0.00</td></tr>
-                  </table>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_provider_name.label(class="form-label") }}
-                    {{ optical_dental_form.optical_provider_name(class="form-control") }}
-                    {% for e in optical_dental_form.optical_provider_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_invoice_number.label(class="form-label") }}
-                    {{ optical_dental_form.optical_invoice_number(class="form-control") }}
-                    {% for e in optical_dental_form.optical_invoice_number.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_invoice_date.label(class="form-label") }}
-                    {{ optical_dental_form.optical_invoice_date(class="form-control") }}
-                    {% for e in optical_dental_form.optical_invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_description_items.label(class="form-label d-block") }}
-                    {{ optical_dental_form.optical_description_items() }}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_description_other.label(class="form-label") }}
-                    {{ optical_dental_form.optical_description_other(class="form-control") }}
-                  </div>
-                </div>
-                <div class="col-md-6">
-                  <h6 class="text-center fw-bold">DENTAL BENEFIT</h6>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_amount_claimed.label(class="form-label") }}
-                    {{ optical_dental_form.dental_amount_claimed(class="form-control", id="dentalAmountInput") }}
-                    {% for e in optical_dental_form.dental_amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <table class="table table-sm mb-2">
-                    <tr><th>Total (Claimed)</th><td class="text-end" id="dentalBreakdownTotal">0.00</td></tr>
-                    <tr><th>Available Benefit</th><td class="text-end" id="dentalBreakdownAvailable">—</td></tr>
-                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="dentalBreakdownNontaxable">0.00</td></tr>
-                    <tr><th>Taxable Portion</th><td class="text-end" id="dentalBreakdownTaxable">0.00</td></tr>
-                    <tr><th>Tax</th><td class="text-end" id="dentalBreakdownTax">0.00</td></tr>
-                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="dentalBreakdownReimbursable">0.00</td></tr>
-                  </table>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_provider_name.label(class="form-label") }}
-                    {{ optical_dental_form.dental_provider_name(class="form-control") }}
-                    {% for e in optical_dental_form.dental_provider_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_invoice_number.label(class="form-label") }}
-                    {{ optical_dental_form.dental_invoice_number(class="form-control") }}
-                    {% for e in optical_dental_form.dental_invoice_number.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_invoice_date.label(class="form-label") }}
-                    {{ optical_dental_form.dental_invoice_date(class="form-control") }}
-                    {% for e in optical_dental_form.dental_invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_description_items.label(class="form-label d-block") }}
-                    {{ optical_dental_form.dental_description_items() }}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_description_other.label(class="form-label") }}
-                    {{ optical_dental_form.dental_description_other(class="form-control") }}
-                  </div>
-                </div>
-              </div>
-
-              <div class="mb-2">
-                {{ optical_dental_form.documents.label(class="form-label") }}
-                {{ optical_dental_form.documents(class="form-control") }}
-              </div>
-              <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-send-check me-1"></i>Submit Optical &amp; Dental Claim</button>
-            </div>
-          </div>
-        </form>
-        {% endif %}
       </div>
     </div>
   </div>
@@ -1244,7 +1172,6 @@
   }
 
   attachEmployeeSearch('employeeSearchInput', 'employeeSearchSuggestions', 'employee_id');
-  attachEmployeeSearch('opticalDentalEmployeeSearchInput', 'opticalDentalEmployeeSearchSuggestions', 'opticalDentalEmployeeSelect');
 
   var genericFields = document.getElementById('genericFields');
   var singleClaimFields = document.getElementById('singleClaimFields');
@@ -1252,7 +1179,11 @@
   var batchForm = document.getElementById('recurringBenefitBatchForm');
   var batchBenefitTypeInput = document.getElementById('batchBenefitType');
   var batchHeading = document.getElementById('batchHeading');
-  var opticalDentalForm = document.getElementById('opticalDentalForm');
+  var opticalDentalFields = document.getElementById('opticalDentalFields');
+  var opticalDescriptionItemsGroup = document.getElementById('opticalDescriptionItemsGroup');
+  var dentalDescriptionItemsGroup = document.getElementById('dentalDescriptionItemsGroup');
+  var opticalDentalHeading = document.getElementById('opticalDentalHeading');
+  var opticalDentalBalanceLabel = document.getElementById('opticalDentalBalanceLabel');
   var medicalFields = document.getElementById('medicalPrescriptionFields');
   var amountClaimedField = document.getElementById('amountClaimedField');
   var newClaimFormCol = document.getElementById('newClaimFormCol');
@@ -1291,27 +1222,48 @@
   }
   guardAgainstPrematureSubmit(newClaimForm, 'newClaimIncompleteWarning');
   guardAgainstPrematureSubmit(batchForm, 'batchIncompleteWarning');
-  guardAgainstPrematureSubmit(opticalDentalForm, 'opticalDentalIncompleteWarning');
 
   var hospitalFields = document.getElementById('hospitalFields');
+
+  // service_date/provider_name are the SAME underlying form fields reused
+  // by both Hospital ("Date of Claim"/"Name of Hospital") and Optical/Dental
+  // ("Date of Purchase.../Optical Provider...") -- see ClaimForm in
+  // app/claims/forms.py. Each is rendered once per card, so the page ends
+  // up with two <input name="service_date"> (and two name="provider_name")
+  // elements; only ever one card is visible at a time, so the OTHER copy is
+  // disabled here (a disabled input is excluded from form submission
+  // entirely) to avoid submitting two values under the same field name.
+  var hospitalDuplicateFields = hospitalFields ? hospitalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
+  var opticalDentalDuplicateFields = opticalDentalFields ? opticalDentalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
 
   function applyFormMode() {
     var value = benefitSelect.value;
     var isRecurringBenefit = value === 'medical_allowance' || value === 'hmo_premium';
-    var isOpticalDental = value === 'optical_dental';
+    var isOptical = value === 'optical';
+    var isDental = value === 'dental';
+    var isOpticalOrDental = isOptical || isDental;
     var isMedical = value === 'medical';
     var isHospital = value === 'hospital';
 
-    if (singleClaimFields) singleClaimFields.style.display = (isRecurringBenefit || isOpticalDental) ? 'none' : '';
+    if (singleClaimFields) singleClaimFields.style.display = isRecurringBenefit ? 'none' : '';
     if (batchForm) batchForm.style.display = isRecurringBenefit ? '' : 'none';
     if (isRecurringBenefit) {
       if (batchBenefitTypeInput) batchBenefitTypeInput.value = value;
       if (batchHeading) batchHeading.innerHTML = '<i class="bi bi-cash-stack me-1"></i>' + RECURRING_BENEFIT_LABELS[value] + ' &mdash; Batch Entry';
     }
-    if (opticalDentalForm) opticalDentalForm.style.display = isOpticalDental ? '' : 'none';
+    if (opticalDentalFields) opticalDentalFields.style.display = isOpticalOrDental ? '' : 'none';
+    if (opticalDescriptionItemsGroup) opticalDescriptionItemsGroup.style.display = isOptical ? '' : 'none';
+    if (dentalDescriptionItemsGroup) dentalDescriptionItemsGroup.style.display = isDental ? '' : 'none';
+    if (opticalDentalHeading) {
+      opticalDentalHeading.innerHTML = '<i class="bi bi-file-earmark-medical me-1"></i>' +
+        (isDental ? 'Dental Reimbursement' : 'Optical Reimbursement');
+    }
+    if (opticalDentalBalanceLabel) opticalDentalBalanceLabel.textContent = isDental ? 'Dental' : 'Optical';
     if (medicalFields) medicalFields.style.display = isMedical ? '' : 'none';
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
+    Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
+    Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
     // The prescription table is wide (11+ columns) -- give it the full
     // width ("landscape") instead of the narrow centered form column used
     // for every other benefit type.
@@ -1322,6 +1274,7 @@
 
     if (genericFields) genericFields.style.display = '';
     if (isHospital && typeof recomputeHospitalPreview === 'function') recomputeHospitalPreview();
+    if (isOpticalOrDental && typeof refreshOpticalDentalBalance === 'function') refreshOpticalDentalBalance();
   }
 
   benefitSelect.addEventListener('change', applyFormMode);
@@ -1399,72 +1352,23 @@
     });
   }
 
-  var opticalDentalEmployeeSelect = document.getElementById('opticalDentalEmployeeSelect');
-
-  // Total (claimed) vs Available Benefit vs the full income tax computation
-  // (Non-Taxable/Taxable/Tax) vs Reimbursable (net of tax) -- live preview
-  // for Optical/Dental, mirroring app/tax.py's OPTICAL/DENTAL branch
-  // exactly: ceiling-cap the claim first (= min of total vs available,
-  // clamped to zero once available benefit is exhausted), then split that
-  // capped gross between the remaining de-minimis pool (non-taxable) and
-  // whatever's left (taxable, marked up at the employee's rate). The server
-  // enforces all of this authoritatively at submission (rejecting a side
-  // outright once its available benefit hits zero) in claims/routes.py's
-  // new_optical_dental() -- this preview is informational only.
-  function updateBreakdown(prefix, available, remainingPool, rate) {
-    var amountInput = document.getElementById(prefix + 'AmountInput');
-    var totalEl = document.getElementById(prefix + 'BreakdownTotal');
-    var availEl = document.getElementById(prefix + 'BreakdownAvailable');
-    var nontaxableEl = document.getElementById(prefix + 'BreakdownNontaxable');
-    var taxableEl = document.getElementById(prefix + 'BreakdownTaxable');
-    var taxEl = document.getElementById(prefix + 'BreakdownTax');
-    var reimbEl = document.getElementById(prefix + 'BreakdownReimbursable');
-    if (!amountInput) return;
-    var total = parseFloat((amountInput.value || '').replace(/,/g, '')) || 0;
-    if (totalEl) totalEl.textContent = formatMoney(total);
-    if (availEl) availEl.textContent = (available === null || available === undefined) ? 'Not configured' : formatMoney(available);
-    var cappedGross = (available !== null && available !== undefined && available > 0) ? Math.min(total, available) : 0;
-    var pool = Math.max(remainingPool || 0, 0);
-    var nontaxable = Math.min(cappedGross, pool);
-    var taxable = cappedGross - nontaxable;
-    var tax = round2(taxable * (rate || 0));
-    var netReimbursable = round2(cappedGross - tax);
-    if (nontaxableEl) nontaxableEl.textContent = formatMoney(nontaxable);
-    if (taxableEl) taxableEl.textContent = formatMoney(taxable);
-    if (taxEl) taxEl.textContent = formatMoney(tax);
-    if (reimbEl) reimbEl.textContent = formatMoney(netReimbursable);
-    return nontaxable;
-  }
-
-  function refreshOpticalDentalBreakdown() {
-    var balances = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
-      ? employeeAvailableBalances[opticalDentalEmployeeSelect.value] : null;
-    var rate = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
-      ? parseFloat(employeeTaxRates[opticalDentalEmployeeSelect.value]) : NaN;
-    if (isNaN(rate)) rate = 0;
-    var pool = balances ? balances.deminimis_pool_remaining : 0;
-    // Optical and Dental share ONE pool, not one each -- the server (see
-    // app/tax.py's priority-ordered pool pass) processes both claims from
-    // this same combined submission against a single running total, and
-    // since they tie in priority and share one prepared_at, Optical (built
-    // first in new_optical_dental()) is always processed first. Mirror that
-    // here by decrementing the pool between the two calls instead of
-    // handing each the full remaining amount.
-    var opticalNontaxable = updateBreakdown('optical', balances ? balances.optical : null, pool, rate);
-    updateBreakdown('dental', balances ? balances.dental : null, pool - opticalNontaxable, rate);
+  // Available Optical (or Dental, whichever is selected) benefit balance --
+  // same informational reference pattern as Medical/Hospital above, just
+  // keyed off whichever of the two the benefit_type dropdown currently
+  // shows (see opticalDentalBalanceLabel in applyFormMode).
+  function refreshOpticalDentalBalance() {
+    var key = benefitSelect.value === 'dental' ? 'dental' : 'optical';
+    var fields = {};
+    fields[key] = 'opticalDentalAvailableBalance';
+    updateAvailableBalanceDisplays(employeeSelect, fields);
   }
 
   function refreshAllAvailableBalances() {
     updateAvailableBalanceDisplays(employeeSelect, { shared: 'hospitalAvailableBalance' });
     updateAvailableBalanceDisplays(employeeSelect, { shared: 'medicalAvailableBalance' });
-    refreshOpticalDentalBreakdown();
+    refreshOpticalDentalBalance();
   }
   if (employeeSelect) employeeSelect.addEventListener('change', refreshAllAvailableBalances);
-  if (opticalDentalEmployeeSelect) opticalDentalEmployeeSelect.addEventListener('change', refreshAllAvailableBalances);
-  var opticalAmountInputEl = document.getElementById('opticalAmountInput');
-  var dentalAmountInputEl = document.getElementById('dentalAmountInput');
-  if (opticalAmountInputEl) opticalAmountInputEl.addEventListener('input', refreshOpticalDentalBreakdown);
-  if (dentalAmountInputEl) dentalAmountInputEl.addEventListener('input', refreshOpticalDentalBreakdown);
   refreshAllAvailableBalances();
 
   // ============================================================

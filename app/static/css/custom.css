@@ -122,6 +122,30 @@ h1, h2, h3, h4, h5, h6,
   background: var(--brand-gold);
   color: var(--brand-navy-dark);
 }
+.app-nav-chevron {
+  font-size: .75rem;
+  transition: transform .15s ease;
+}
+.app-sidebar-nav .nav-link[aria-expanded="true"] .app-nav-chevron {
+  transform: rotate(180deg);
+}
+.app-sidebar-submenu {
+  padding-left: .75rem;
+  border-left: 2px solid rgba(255, 255, 255, .12);
+  margin: .1rem 0 .35rem .95rem;
+}
+.app-sidebar-submenu .nav-link {
+  color: rgba(255, 255, 255, .68);
+  font-weight: 500;
+  font-size: .84rem;
+  padding: .45rem .75rem;
+  border-radius: .4rem;
+  margin-bottom: .05rem;
+}
+.app-sidebar-submenu .nav-link:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
 .app-sidebar-logout {
   color: rgba(255, 255, 255, .75);
   font-weight: 600;

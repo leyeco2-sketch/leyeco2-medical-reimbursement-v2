@@ -14,15 +14,17 @@
 </head>
 <body>
 {% if current_user.is_authenticated %}
-{% set nav_items = [
+{% set top_nav_items = [
   ('dashboard.index', url_for('dashboard.index'), 'bi-speedometer2', 'Dashboard', true),
   ('employees.', url_for('employees.index'), 'bi-people-fill', 'Employee Ledger', true),
-  ('claims.', url_for('claims.index'), 'bi-file-earmark-text-fill', 'Claims', true),
+] %}
+{% set bottom_nav_items = [
   ('reports.employee_benefit_summary', url_for('reports.employee_benefit_summary'), 'bi-bar-chart-fill', 'Benefit Summary Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.audit_trail', url_for('reports.audit_trail'), 'bi-clock-history', 'Audit Trail Report', current_user.role in ('audit', 'admin', 'tax_compliance')),
   ('admin.users', url_for('admin.users'), 'bi-person-check-fill', 'User Approvals', current_user.role in ('admin', 'tax_compliance')),
   ('admin.settings', url_for('admin.settings'), 'bi-gear-fill', 'Settings', current_user.role in ('admin', 'tax_compliance')),
 ] %}
+{% set on_claims_page = request.endpoint and request.endpoint.startswith('claims.') %}
 
 <nav class="navbar navbar-dark app-mobile-topbar d-lg-none">
   <div class="container-fluid">
@@ -57,7 +59,39 @@
       </div>
 
       <ul class="nav flex-column app-sidebar-nav flex-grow-1">
-        {% for endpoint_prefix, href, icon, label, visible in nav_items %}
+        {% for endpoint_prefix, href, icon, label, visible in top_nav_items %}
+        {% if visible %}
+        <li class="nav-item">
+          <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith(endpoint_prefix) }}" href="{{ href }}">
+            <i class="bi {{ icon }} me-2"></i>{{ label }}
+          </a>
+        </li>
+        {% endif %}
+        {% endfor %}
+
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center {{ 'active' if on_claims_page }}" href="#claimsSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_claims_page else 'false' }}" aria-controls="claimsSubmenu">
+            <i class="bi bi-file-earmark-text-fill me-2"></i>Claims
+            <i class="bi bi-chevron-down ms-auto app-nav-chevron"></i>
+          </a>
+          <div class="collapse {{ 'show' if on_claims_page }}" id="claimsSubmenu">
+            <ul class="nav flex-column app-sidebar-submenu">
+              <li class="nav-item">
+                <a class="nav-link" href="{{ url_for('claims.index') }}">All Claims</a>
+              </li>
+              {% for value, label in claims_nav_types %}
+              <li class="nav-item">
+                <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+              </li>
+              {% endfor %}
+              <li class="nav-item">
+                <a class="nav-link" href="{{ url_for('claims.index', tab='all', benefit_type='__all__') }}">All Types</a>
+              </li>
+            </ul>
+          </div>
+        </li>
+
+        {% for endpoint_prefix, href, icon, label, visible in bottom_nav_items %}
         {% if visible %}
         <li class="nav-item">
           <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith(endpoint_prefix) }}" href="{{ href }}">

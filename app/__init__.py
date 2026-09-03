@@ -54,6 +54,19 @@ def create_app(config_class=Config):
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(reports_bp)
 
+    from app.claims.routes import _new_claim_benefit_type_choices
+
+    @app.context_processor
+    def inject_claims_nav_types():
+        # The sidebar's expandable "Claims" submenu needs the same merged
+        # (Optical & Dental combined) benefit-type list the All Claims tab's
+        # own picker buttons use -- pulled from every page via this
+        # context processor rather than every route remembering to pass it,
+        # since the sidebar itself is shared chrome (see base.html).
+        if current_user.is_authenticated:
+            return {"claims_nav_types": _new_claim_benefit_type_choices()}
+        return {"claims_nav_types": []}
+
     from flask import redirect, url_for
 
     @app.route("/")

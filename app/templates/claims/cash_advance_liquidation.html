@@ -17,34 +17,10 @@
   {% include "claims/_print_header.html" %}
 
   <h4 class="text-center fw-bold mb-1">LIQUIDATION OF CASH ADVANCE</h4>
-  <div class="text-center mb-3">(Hospitalization Benefit)</div>
-
-  <table class="table table-bordered table-sm print-table mb-2">
-    <tr>
-      <th style="width:14%">Liquidation Date</th>
-      <td>{{ (advance.liquidation_requested_at or advance.liquidated_at).strftime('%Y-%m-%d') if (advance.liquidation_requested_at or advance.liquidated_at) else '—' }}</td>
-      <th style="width:14%">Control #</th>
-      <td>{{ advance.liquidation_number or '—' }}</td>
-    </tr>
-    <tr>
-      <th>CA Requested By</th>
-      <td>{{ advance.requested_by or '—' }}</td>
-      <th>CA Registered By</th>
-      <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}</td>
-    </tr>
-    <tr>
-      <th>CV Number</th>
-      <td>{{ advance.control_number or '—' }}</td>
-      <th>CV Date</th>
-      <td>{{ advance.cv_date.strftime('%Y-%m-%d') if advance.cv_date else '—' }}</td>
-    </tr>
-    <tr>
-      <th>Date Disbursed</th>
-      <td>{{ advance.date_advanced.strftime('%Y-%m-%d') if advance.date_advanced else '—' }}</td>
-      <th>Advanced Amount</th>
-      <td class="fw-bold">{{ advance.amount|money }}</td>
-    </tr>
-  </table>
+  <div class="text-center mb-3">
+    (Hospitalization Benefit) &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
+    Date: {{ (advance.liquidation_requested_at or advance.liquidated_at).strftime('%Y-%m-%d') if (advance.liquidation_requested_at or advance.liquidated_at) else '—' }}
+  </div>
 
   <h6 class="fw-bold mt-3">HOSPITALIZATION EXPENSES</h6>
   <div class="table-responsive">
@@ -101,39 +77,71 @@
 
   {% set unused_balance = advance.remaining_balance if advance.remaining_balance > 0 else 0 %}
   {% set total_recoverable = unused_balance + tax_ceiling_shortfall %}
-  <table class="table table-bordered table-sm print-table text-end mt-3" style="max-width:520px; margin-left:auto;">
-    <tr><th class="text-start">Total Hospitalization Expenses</th><td class="fw-bold">{{ advance.charged_total|money }}</td></tr>
-    <tr><th class="text-start">Total Returnable/(Reimbursable)</th><td>{{ advance.remaining_balance|money }}</td></tr>
-    {% if tax_ceiling_shortfall > 0 %}
-    <tr>
-      <th class="text-start">
-        Tax/Ceiling Adjustment Recoverable
-        <div class="small text-muted fw-normal">Claim(s) charged here were later capped by the ceiling -- the cash advance already paid the full hospital bill, but the employee's final net entitlement came in lower.</div>
-      </th>
-      <td>{{ tax_ceiling_shortfall|money }}</td>
-    </tr>
-    {% endif %}
-    {% if total_recoverable > 0 %}
-    <tr>
-      <th class="text-start">Amount Returned &mdash; OR Number: {{ advance.return_or_number or '—' }} &nbsp; OR Date: {{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '—' }}</th>
-      <td>{{ total_recoverable|money }}</td>
-    </tr>
-    <tr class="table-active">
-      <th class="text-start fw-bold">Remaining Balance</th>
-      <td class="fw-bold fs-5">0.00</td>
-    </tr>
-    {% elif advance.remaining_balance < 0 %}
-    <tr class="table-active">
-      <th class="text-start fw-bold">Balance &mdash; Additional Reimbursement Due to Requestor</th>
-      <td class="fw-bold fs-5">{{ advance.remaining_balance|abs|money }}</td>
-    </tr>
-    {% else %}
-    <tr class="table-active">
-      <th class="text-start fw-bold">Remaining Balance</th>
-      <td class="fw-bold fs-5">0.00</td>
-    </tr>
-    {% endif %}
-  </table>
+  <div class="row mt-3">
+    <div class="col-6">
+      <table class="table table-bordered table-sm print-table">
+        <tr>
+          <th style="width:30%">CA Requested By</th>
+          <td>{{ advance.requested_by or '—' }}</td>
+        </tr>
+        <tr>
+          <th>CA Registered By</th>
+          <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}</td>
+        </tr>
+        <tr>
+          <th>CV Number</th>
+          <td>{{ advance.control_number or '—' }}</td>
+        </tr>
+        <tr>
+          <th>CV Date</th>
+          <td>{{ advance.cv_date.strftime('%Y-%m-%d') if advance.cv_date else '—' }}</td>
+        </tr>
+        <tr>
+          <th>Date Disbursed</th>
+          <td>{{ advance.date_advanced.strftime('%Y-%m-%d') if advance.date_advanced else '—' }}</td>
+        </tr>
+        <tr>
+          <th>Advanced Amount</th>
+          <td class="fw-bold">{{ advance.amount|money }}</td>
+        </tr>
+      </table>
+    </div>
+    <div class="col-6">
+      <table class="table table-bordered table-sm print-table text-end">
+        <tr><th class="text-start">Total Hospitalization Expenses</th><td class="fw-bold">{{ advance.charged_total|money }}</td></tr>
+        <tr><th class="text-start">Total Returnable/(Reimbursable)</th><td>{{ advance.remaining_balance|money }}</td></tr>
+        {% if tax_ceiling_shortfall > 0 %}
+        <tr>
+          <th class="text-start">
+            Tax/Ceiling Adjustment Recoverable
+            <div class="small text-muted fw-normal">Claim(s) charged here were later capped by the ceiling -- the cash advance already paid the full hospital bill, but the employee's final net entitlement came in lower.</div>
+          </th>
+          <td>{{ tax_ceiling_shortfall|money }}</td>
+        </tr>
+        {% endif %}
+        {% if total_recoverable > 0 %}
+        <tr>
+          <th class="text-start">Amount Returned &mdash; OR Number: {{ advance.return_or_number or '—' }} &nbsp; OR Date: {{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '—' }}</th>
+          <td>{{ total_recoverable|money }}</td>
+        </tr>
+        <tr class="table-active">
+          <th class="text-start fw-bold">Remaining Balance</th>
+          <td class="fw-bold fs-5">0.00</td>
+        </tr>
+        {% elif advance.remaining_balance < 0 %}
+        <tr class="table-active">
+          <th class="text-start fw-bold">Balance &mdash; Additional Reimbursement Due to Requestor</th>
+          <td class="fw-bold fs-5">{{ advance.remaining_balance|abs|money }}</td>
+        </tr>
+        {% else %}
+        <tr class="table-active">
+          <th class="text-start fw-bold">Remaining Balance</th>
+          <td class="fw-bold fs-5">0.00</td>
+        </tr>
+        {% endif %}
+      </table>
+    </div>
+  </div>
 
   <p class="small text-muted">I certify that the above cash advance has been utilized as itemized above.</p>
   <hr>

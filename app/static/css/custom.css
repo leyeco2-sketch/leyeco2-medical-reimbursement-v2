@@ -741,12 +741,25 @@ h3, h5.card-title {
   /* Liquidation Form's itemized expenses table -- Particulars can run long
      (e.g. "HOSPITAL BILL - PAYMENT FOR EGD"); same tighten-and-nowrap
      technique as .benefit-summary-table above to keep every row on one
-     line instead of Bootstrap's default wrapping breaking it onto two. */
+     line instead of Bootstrap's default wrapping breaking it onto two.
+     Tighter than .benefit-summary-table's own override since nowrap's
+     natural (unwrapped) column widths need to still sum to the sheet's
+     width, not just look readable in isolation. */
   .liquidation-expenses-table th, .liquidation-expenses-table td {
-    padding: .1rem .3rem;
-    font-size: 9.5px;
-    line-height: 1.2;
+    padding: .08rem .15rem;
+    font-size: 8px;
+    line-height: 1.15;
     white-space: nowrap;
+  }
+  /* .table-responsive's overflow-x:auto is a live, interactive scrollbar --
+     a browser/OS UI feature that media=print does not suppress on its own,
+     so a table still wider than its wrapper renders that scrollbar right
+     into the printed/PDF output. There's no "scrolling" on a physical
+     printed page, so let an overflowing table clip at the sheet's edge
+     instead of showing dead scrollbar chrome -- this applies to every
+     print form's table, not just the Liquidation Form's. */
+  .table-responsive {
+    overflow-x: visible !important;
   }
   .print-line {
     min-height: 1rem;

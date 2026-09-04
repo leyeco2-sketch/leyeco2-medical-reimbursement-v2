@@ -47,6 +47,7 @@ ADDITIVE_COLUMNS = [
     ("cash_advances", "liquidation_number", "VARCHAR(20)"),
     ("cash_advances", "return_or_number", "VARCHAR(100)"),
     ("cash_advances", "return_or_date", "DATE"),
+    ("users", "extra_capabilities", "TEXT"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

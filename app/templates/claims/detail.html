@@ -335,7 +335,7 @@
         {% if claim.status == 'returned' and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
         <li><a class="dropdown-item" href="{{ url_for('claims.resubmit_claim', claim_id=claim.id) }}"><i class="bi bi-send-check-fill me-2"></i>Resubmit Claim</a></li>
         {% endif %}
-        {% if current_user.role in ['admin', 'tax_compliance'] and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
+        {% if (current_user.role in ['admin', 'tax_compliance'] or current_user.has_capability('admin_edit_claims')) and claim.status not in ['payroll_generated', 'paid', 'closed'] %}
         <li><a class="dropdown-item" href="{{ url_for('claims.admin_edit', claim_id=claim.id) }}"><i class="bi bi-shield-lock-fill me-2"></i>Admin Edit</a></li>
         {% endif %}
         {% if claim.status == 'payroll_generated' and current_user.role in ['audit', 'payroll', 'admin', 'tax_compliance'] %}

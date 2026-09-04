@@ -62,6 +62,36 @@ def role_label(value):
     return _ROLE_DISPLAY_LABELS.get(value, (value or "").replace("_", " ").title())
 
 
+class Capability(str, enum.Enum):
+    """An extra ability the Tax Compliance Officer can grant a specific user
+    on top of their normal role, via Edit User -- e.g. a Preparer who should
+    also be able to generate payroll, without becoming a full Payroll user
+    (and losing the ability to prepare claims). Checked ALONGSIDE, never
+    instead of, the normal role check -- see roles_required's `capabilities`
+    kwarg in app/utils.py: a route/template stays gated to its usual
+    role(s), OR any user separately granted the matching capability.
+
+    Deliberately a short, fixed list of the specific actions this has
+    actually been asked for, not a generic role-replacement scheme --
+    adding a new one just means: a new member here, one roles_required(...,
+    capabilities=[...]) call at the guarded route, and the matching template
+    visibility check."""
+    GENERATE_PAYROLL = "generate_payroll"
+    ADMIN_EDIT_CLAIMS = "admin_edit_claims"
+    CONFIRM_LIQUIDATION = "confirm_liquidation"
+
+    @classmethod
+    def choices(cls):
+        return [(c.value, _CAPABILITY_LABELS.get(c.value, c.value.replace("_", " ").title())) for c in cls]
+
+
+_CAPABILITY_LABELS = {
+    Capability.GENERATE_PAYROLL.value: "Generate Payroll",
+    Capability.ADMIN_EDIT_CLAIMS.value: "Admin Edit Claims",
+    Capability.CONFIRM_LIQUIDATION.value: "Confirm Cash Advance Liquidation",
+}
+
+
 class UserStatus(str, enum.Enum):
     PENDING = "pending"
     APPROVED = "approved"
@@ -171,6 +201,10 @@ class User(UserMixin, db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     status = db.Column(db.String(20), nullable=False, default=UserStatus.PENDING.value)
+    # Comma-separated Capability values -- extra abilities granted on top of
+    # role, editable via Admin/TCO's Edit User. See Capability's own
+    # docstring and roles_required's `capabilities` kwarg (app/utils.py).
+    extra_capabilities = db.Column(db.Text, nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     approved_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
@@ -195,6 +229,13 @@ class User(UserMixin, db.Model):
 
     def has_role(self, *roles):
         return self.role in roles
+
+    @property
+    def capabilities_list(self):
+        return self.extra_capabilities.split(",") if self.extra_capabilities else []
+
+    def has_capability(self, *capabilities):
+        return any(c in self.capabilities_list for c in capabilities)
 
     def __repr__(self):
         return f"<User {self.username} ({self.role})>"

@@ -749,7 +749,7 @@
       </div>
     </div>
 
-    {% if current_user.role in ['payroll', 'admin', 'tax_compliance'] %}
+    {% if current_user.role in ['payroll', 'admin', 'tax_compliance'] or current_user.has_capability('generate_payroll') %}
     <form method="post" action="{{ url_for('claims.generate_payroll') }}" id="payrollGenerateForm">
       <div class="row mb-2">
         <div class="col-md-4">
@@ -999,7 +999,7 @@
               </form>
               {% endif %}
 
-              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] %}
+              {% if advance.status == 'pending_liquidation' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
               <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}" id="confirmLiquidationForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-success fw-bold"
@@ -2265,7 +2265,7 @@
 </script>
 {% endif %}
 
-{% if current_user.role in ['payroll', 'admin', 'tax_compliance'] %}
+{% if current_user.role in ['payroll', 'admin', 'tax_compliance'] or current_user.has_capability('generate_payroll') %}
 <script>
 (function () {
   var selectAll = document.getElementById('payrollSelectAll');

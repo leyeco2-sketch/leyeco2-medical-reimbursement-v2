@@ -219,6 +219,8 @@ def edit_user(user_id):
         return redirect(url_for("admin.users"))
 
     form = EditUserForm(obj=user)
+    if request.method == "GET":
+        form.capabilities.data = user.capabilities_list
     if form.validate_on_submit():
         new_password = (form.new_password.data or "").strip()
         confirm_password = (form.confirm_password.data or "").strip()
@@ -233,6 +235,7 @@ def edit_user(user_id):
         user.position = form.position.data
         user.department = form.department.data
         user.role = form.role.data
+        user.extra_capabilities = ",".join(form.capabilities.data) if form.capabilities.data else None
         if new_password:
             user.set_password(new_password)
 

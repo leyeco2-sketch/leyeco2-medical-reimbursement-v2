@@ -18,7 +18,7 @@ from app.models import (
     PayrollBatch, Role, ClaimStatus, BenefitType, FormSignatories, FormSignatoryCategory,
     Prescription, PrescriptionItem, ClaimPrescriptionCharge, PrescriptionCorrection,
     CashAdvance, ClaimHospitalCharge, ClaimCashAdvanceCharge, CashAdvanceStatus,
-    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus,
+    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus, Capability,
 )
 from app.claims.forms import (
     ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm,
@@ -1636,7 +1636,10 @@ def request_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/confirm-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.CONFIRM_LIQUIDATION.value],
+)
 def confirm_cash_advance_liquidation(advance_id):
     """Audit/Bookkeeper/Admin confirms a pending liquidation -- permanently
     closed from this point on; cannot be reopened for charging again. This
@@ -3508,7 +3511,10 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
 
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.ADMIN_EDIT_CLAIMS.value],
+)
 def admin_edit(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
@@ -3624,7 +3630,10 @@ def admin_edit(claim_id):
 
 @claims_bp.route("/payroll/generate", methods=["POST"])
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.GENERATE_PAYROLL.value],
+)
 def generate_payroll():
     claim_ids = _parse_claim_ids(request.form.getlist("claim_ids"))
     if not claim_ids:

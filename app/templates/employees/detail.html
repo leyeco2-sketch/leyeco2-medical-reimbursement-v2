@@ -112,7 +112,7 @@
 </table>
 {% endif %}
 
-{% if office_charged_claims is defined %}
+{% if office_charged_claims %}
 <h5 class="fw-bold mt-4"><i class="bi bi-building me-2"></i>Hospital Reimbursement &mdash; Chargeable to Office ({{ year }})</h5>
 <p class="text-muted small mb-1">A direct company expense, not drawn against the employee's own benefit -- fully tax-exempt and excluded from the ceiling/available-balance figures above.</p>
 <table class="table table-bordered table-sm bg-white">
@@ -126,11 +126,8 @@
       <td><span class="badge bg-secondary">{{ c.status }}</span></td>
       <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
     </tr>
-  {% else %}
-    <tr><td colspan="5" class="text-muted text-center">No Chargeable-to-Office Hospital claims for {{ year }}.</td></tr>
   {% endfor %}
   </tbody>
-  {% if office_charged_claims %}
   <tfoot>
     <tr class="fw-bold table-active">
       <td colspan="2">Total</td>
@@ -138,7 +135,6 @@
       <td colspan="2"></td>
     </tr>
   </tfoot>
-  {% endif %}
 </table>
 {% endif %}
 

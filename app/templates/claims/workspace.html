@@ -1017,7 +1017,7 @@
             <table class="table table-sm table-bordered">
               <thead><tr><th>Control No.</th><th>Employee</th><th>Patient</th><th class="text-end">Amount Charged to This CV</th><th>Status</th><th></th></tr></thead>
               <tbody>
-              {% for charge in advance.charges %}
+              {% for charge in advance.charges if charge.claim is not none %}
                 {% set c = charge.claim %}
                 <tr class="{{ 'text-muted' if c.is_cancelled else '' }}">
                   <td>{{ c.form_number or '—' }}</td>

@@ -180,7 +180,7 @@
   </div>
 </div>
 
-{% if returned_claims is defined %}
+{% if returned_claims is not none %}
 <h5 class="fw-bold text-danger"><i class="bi bi-reply-fill me-2"></i>Returned / For Revision</h5>
 <p class="text-muted">Claims that were disapproved or flagged, returned to the Preparer for revision.</p>
 <div class="table-responsive mb-4">

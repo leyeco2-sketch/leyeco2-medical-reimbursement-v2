@@ -325,7 +325,7 @@
         {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and claim.status == 'checked' %}
         <li><a class="dropdown-item" href="{{ url_for('claims.audit_review', claim_id=claim.id) }}"><i class="bi bi-pencil-square me-2"></i>Audit / Correct</a></li>
         {% endif %}
-        {% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
+        {% if (claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance']) %}
         <li>
           <button class="dropdown-item text-danger" type="button" data-bs-toggle="collapse" data-bs-target="#disapproveBox">
             <i class="bi bi-reply-fill me-2"></i>Disapprove / Return to Preparer
@@ -387,7 +387,7 @@
   </div>
 </div>
 
-{% if claim.status in ['submitted', 'checked'] and ((claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance'])) %}
+{% if (claim.status == 'submitted' and current_user.role in ['checker', 'admin', 'tax_compliance']) or (claim.status == 'checked' and current_user.role in ['audit', 'admin', 'tax_compliance']) %}
 <div class="collapse mb-3" id="disapproveBox">
   <div class="card border-danger">
     <div class="card-body">

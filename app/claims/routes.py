@@ -526,49 +526,47 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             }
             for rx in Prescription.query.order_by(Prescription.date_issued.desc()).all()
         ]
-        # Suggestion/autocomplete list for the Medical claim's Particulars
-        # field -- no curated drug database exists, so this reuses every
-        # distinct medicine name already on file system-wide (via a
-        # <datalist>, see workspace.html), capped to a reasonable size.
-        context["medicine_suggestions"] = [
-            row[0] for row in db.session.query(PrescriptionItem.particulars)
-            .filter(PrescriptionItem.particulars.isnot(None), PrescriptionItem.particulars != "")
-            .distinct().order_by(PrescriptionItem.particulars).limit(500).all()
-        ]
-        # Same reasoning/pattern as medicine_suggestions above -- no curated
-        # source exists for any of these, so each reuses every distinct
-        # value already on file system-wide, via its own <datalist> in
-        # workspace.html. Doctor's Name/Brand are Medical-only;
-        # Particulars/Patient Name/Name of Hospital (provider_name) below
-        # are scoped to Hospital's own itemized rows -- Medical's Particulars
-        # (medicine names) is an entirely different vocabulary, kept separate.
-        context["doctor_name_suggestions"] = [
-            row[0] for row in db.session.query(Prescription.doctor_name)
-            .filter(Prescription.doctor_name.isnot(None), Prescription.doctor_name != "")
-            .distinct().order_by(Prescription.doctor_name).limit(500).all()
-        ]
-        context["medicine_brand_suggestions"] = [
-            row[0] for row in db.session.query(ClaimPrescriptionCharge.brand)
-            .filter(ClaimPrescriptionCharge.brand.isnot(None), ClaimPrescriptionCharge.brand != "")
-            .distinct().order_by(ClaimPrescriptionCharge.brand).limit(500).all()
-        ]
-        context["hospital_particulars_suggestions"] = [
-            row[0] for row in db.session.query(ClaimHospitalCharge.particulars)
-            .filter(ClaimHospitalCharge.particulars.isnot(None), ClaimHospitalCharge.particulars != "")
-            .distinct().order_by(ClaimHospitalCharge.particulars).limit(500).all()
-        ]
-        context["patient_name_suggestions"] = [
-            row[0] for row in db.session.query(Claim.patient_name)
-            .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
-                    Claim.patient_name.isnot(None), Claim.patient_name != "")
-            .distinct().order_by(Claim.patient_name).limit(500).all()
-        ]
-        context["hospital_name_suggestions"] = [
-            row[0] for row in db.session.query(Claim.provider_name)
-            .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
-                    Claim.provider_name.isnot(None), Claim.provider_name != "")
-            .distinct().order_by(Claim.provider_name).limit(500).all()
-        ]
+        # Suggestion/autocomplete <datalist> sources for the New Claim form
+        # only (medicine Particulars/Brand/Doctor's Name, Hospital
+        # Particulars/Patient Name/Name of Hospital) -- gated to that tab
+        # since every other Claims Workspace tab (All Claims, Checker,
+        # Audit, Payroll, Cash Advances, Adjustments) is a full page load of
+        # its own (no client-side tab switching -- see workspace.html) and
+        # never renders these datalists, so computing all 6 distinct-value
+        # queries on every one of those loads was pure waste.
+        if active_tab == "new":
+            context["medicine_suggestions"] = [
+                row[0] for row in db.session.query(PrescriptionItem.particulars)
+                .filter(PrescriptionItem.particulars.isnot(None), PrescriptionItem.particulars != "")
+                .distinct().order_by(PrescriptionItem.particulars).limit(500).all()
+            ]
+            context["doctor_name_suggestions"] = [
+                row[0] for row in db.session.query(Prescription.doctor_name)
+                .filter(Prescription.doctor_name.isnot(None), Prescription.doctor_name != "")
+                .distinct().order_by(Prescription.doctor_name).limit(500).all()
+            ]
+            context["medicine_brand_suggestions"] = [
+                row[0] for row in db.session.query(ClaimPrescriptionCharge.brand)
+                .filter(ClaimPrescriptionCharge.brand.isnot(None), ClaimPrescriptionCharge.brand != "")
+                .distinct().order_by(ClaimPrescriptionCharge.brand).limit(500).all()
+            ]
+            context["hospital_particulars_suggestions"] = [
+                row[0] for row in db.session.query(ClaimHospitalCharge.particulars)
+                .filter(ClaimHospitalCharge.particulars.isnot(None), ClaimHospitalCharge.particulars != "")
+                .distinct().order_by(ClaimHospitalCharge.particulars).limit(500).all()
+            ]
+            context["patient_name_suggestions"] = [
+                row[0] for row in db.session.query(Claim.patient_name)
+                .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                        Claim.patient_name.isnot(None), Claim.patient_name != "")
+                .distinct().order_by(Claim.patient_name).limit(500).all()
+            ]
+            context["hospital_name_suggestions"] = [
+                row[0] for row in db.session.query(Claim.provider_name)
+                .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                        Claim.provider_name.isnot(None), Claim.provider_name != "")
+                .distinct().order_by(Claim.provider_name).limit(500).all()
+            ]
         employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in all_employees]
         if not employee_choices:
             context["no_employees"] = True
@@ -663,15 +661,13 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
-        # A gap on a still-editable claim (not yet through payroll) should
-        # be fixed directly -- Admin Edit or the normal Checker/Audit
-        # review can still correct it. Only claims payroll has already
-        # locked (see create_adjustment's own guard) have no other path to
-        # fix a gap, so only those are worth surfacing here.
-        context["detected_gaps"] = [
-            g for g in detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
-            if g["claim"].status in HARD_LOCKED_STATUSES
-        ]
+        # Surfaced for review regardless of the claim's stage -- workspace.html's
+        # Adjustments tab shows a "Create Adjustment Entry" button only for a
+        # claim create_adjustment() would actually accept (see
+        # ADJUSTMENT_ELIGIBLE_STATUSES there), and points at the right
+        # alternative (reopen Checker/Audit, or revert + return to the
+        # Preparer) for everything still correctable directly.
+        context["detected_gaps"] = detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
         context["pending_adjustments"] = BenefitAdjustment.query.filter_by(
             status=AdjustmentStatus.PENDING.value
         ).order_by(BenefitAdjustment.created_at).all()
@@ -758,6 +754,12 @@ def new():
                 try:
                     amount = Decimal(amt_raw) if amt_raw else None
                 except Exception:
+                    amount = None
+                # Decimal("NaN")/Decimal("Infinity") construct without
+                # raising, but a later comparison (amount <= 0) raises
+                # InvalidOperation uncaught -- normalize to the same
+                # "invalid" path as a parse failure instead of a 500.
+                if amount is not None and not amount.is_finite():
                     amount = None
                 if not particulars or not amount or amount <= 0:
                     flash("Each row in the Table of Claims needs Particulars and a valid Amount of Claim.", "danger")
@@ -958,6 +960,8 @@ def new():
                         qty = Decimal(raw_qty) if raw_qty else None
                     except Exception:
                         qty = None
+                    if qty is not None and not qty.is_finite():
+                        qty = None
                     if not qty or qty <= 0 or qty > item.available_quantity:
                         flash(
                             f"Only {item.available_quantity} {item.max_quantity_unit}(s) remain available on "
@@ -971,6 +975,8 @@ def new():
                 try:
                     amount = Decimal(amt_raw) if amt_raw else None
                 except Exception:
+                    amount = None
+                if amount is not None and not amount.is_finite():
                     amount = None
                 if not amount or amount <= 0:
                     flash(f"Enter a valid invoice amount for '{item.particulars}'.", "danger")
@@ -1076,6 +1082,8 @@ def new():
                         dosage_dec = Decimal(dosage_raw) if (dosage_raw or "").strip() else None
                     except Exception:
                         dosage_dec = None
+                    if dosage_dec is not None and not dosage_dec.is_finite():
+                        dosage_dec = None
                     try:
                         period_int = int(period_raw) if (period_raw or "").strip() else None
                     except Exception:
@@ -1095,6 +1103,8 @@ def new():
                     try:
                         amount = Decimal(amt_raw) if amt_raw else None
                     except Exception:
+                        amount = None
+                    if amount is not None and not amount.is_finite():
                         amount = None
                     if amt_raw and (not amount or amount <= 0):
                         flash(f"Enter a valid invoice amount for '{particulars}'.", "danger")
@@ -1155,6 +1165,8 @@ def new():
                             discount = Decimal(disc_raw) if disc_raw else Decimal("0")
                         except Exception:
                             discount = Decimal("0")
+                        if not discount.is_finite():
+                            discount = Decimal("0")
                         if discount < 0:
                             discount = Decimal("0")
                         if discount > amount:
@@ -1194,6 +1206,8 @@ def new():
                         try:
                             qty_dec = Decimal(qty_raw) if qty_raw else None
                         except Exception:
+                            qty_dec = None
+                        if qty_dec is not None and not qty_dec.is_finite():
                             qty_dec = None
                         if not qty_dec or qty_dec <= 0:
                             flash(f"Enter the quantity claimed for '{particulars}'.", "danger")
@@ -1322,6 +1336,12 @@ def new():
             hospital_tax_amount = (hospital_taxable * hospital_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
             confirmed_amount = form.confirmed_reimbursed_amount.data
+            # WTForms' NumberRange(min=0) rejects NaN but not Infinity (an
+            # Infinity Decimal compares as >= 0 just fine) -- normalize it to
+            # the same "missing" path here, since .quantize() below raises
+            # decimal.InvalidOperation uncaught on a non-finite value.
+            if confirmed_amount is not None and not confirmed_amount.is_finite():
+                confirmed_amount = None
             if confirmed_amount is None:
                 flash(
                     "Enter the Amount Actually Reimbursed to confirm it matches the Reimbursable amount shown "
@@ -1707,6 +1727,8 @@ def new_recurring_benefit_batch():
         try:
             amount = Decimal(amount_raw) if amount_raw else None
         except Exception:
+            amount = None
+        if amount is not None and not amount.is_finite():
             amount = None
         if not amount or amount <= 0:
             skipped.append(employee.full_name)
@@ -2220,13 +2242,35 @@ def resubmit_claim(claim_id):
         ))
         claim.status = destination_status
 
+        # Same lockstep handling as return_to_preparer/revert_claim: a legacy
+        # Optical & Dental pair (sharing one form_number) that was returned
+        # together only moves back together while the sibling is still
+        # genuinely at RETURNED too -- its own fields aren't touched here
+        # (this form only carries the primary claim's data), just its status,
+        # so it doesn't sit stuck in Returned after this side is fixed.
+        sibling = _optical_dental_sibling(claim)
+        sibling_resubmitted = bool(sibling and sibling.status == ClaimStatus.RETURNED.value)
+        if sibling_resubmitted:
+            sibling_destination = sibling.returned_from_status or ClaimStatus.SUBMITTED.value
+            db.session.add(ClaimCorrection(
+                claim_id=sibling.id, field_changed="status",
+                old_value=ClaimStatus.RETURNED.value, new_value=sibling_destination,
+                reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
+            ))
+            sibling.status = sibling_destination
+
         affected_years = {old_effective_year, claim.effective_ceiling_year}
+        if sibling_resubmitted:
+            affected_years.add(sibling.effective_ceiling_year)
         missing_years = _recalc_effective_years(claim.employee, affected_years, force_claim_ids={claim.id})
         for year in missing_years:
             flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
 
         db.session.commit()
-        flash("Claim resubmitted.", "success")
+        message = "Claim resubmitted."
+        if sibling_resubmitted:
+            message += f" Its linked claim #{sibling.id} was resubmitted too."
+        flash(message, "success")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
@@ -2446,7 +2490,17 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
         )
     else:
         check("benefit_type", form.benefit_type.data)
-    check("amount_claimed", form.amount_claimed.data)
+    # Medical/Hospital's Amount Claimed is a hidden field on
+    # checker_review/audit_review/admin_edit/resubmit_claim (it's
+    # auto-computed from the itemized Doctor's Prescription / Table of
+    # Claims rows, never typed in directly -- see those templates) --
+    # applying it here would let a tampered hidden-input value stick
+    # whenever the itemized rows themselves aren't also changed (the row-
+    # correction helpers below only overwrite amount_claimed when a row
+    # actually changed). Skipped for those two types; every other type
+    # still has a real, directly-editable Amount Claimed field.
+    if original_benefit_type not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+        check("amount_claimed", form.amount_claimed.data)
     check("claim_year", form.claim_year.data)
     check("cba_year", (form.cba_year.data or "").strip() or None)
     if include_cash_advance:
@@ -2666,6 +2720,9 @@ def audit_review(claim_id):
 
     if claim.status in HARD_LOCKED_STATUSES:
         flash("This claim has already been through payroll/paid and its figures are locked -- it can no longer be edited.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+    if claim.status == ClaimStatus.RETURNED.value:
+        flash("This claim was returned to the Preparer -- it can't be audited again until they resubmit it.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     linked_claim = _optical_dental_sibling(claim)
@@ -3086,6 +3143,12 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
             amount = Decimal(amt_raw) if amt_raw else None
         except Exception:
             amount = None
+        # Decimal("NaN")/Decimal("Infinity") construct without raising, but
+        # any later comparison (amount <= 0) raises InvalidOperation
+        # uncaught -- normalize to the same "invalid" path as a parse
+        # failure instead of a 500.
+        if amount is not None and not amount.is_finite():
+            amount = None
         if not particulars or not amount or amount <= 0:
             return None, "Each row in the Table of Claims needs Particulars and a valid Amount of Claim."
 
@@ -3137,7 +3200,14 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
 
     old_total_claim = claim.invoice_amount
     old_amount_claimed = claim.amount_claimed
-    new_gross_benefit = compute_gross_benefit(total, Decimal("0"), claim.employee.tax_rate)
+    # Chargeable to Office is fully tax-exempt (see app/tax.py's carve-out) --
+    # amount_claimed is just the raw invoiced total, same as new()'s own
+    # Hospital branch. Grossing it up here would silently re-tax a claim
+    # that's supposed to be a face-value company expense.
+    if claim.is_chargeable_to_office:
+        new_gross_benefit = total
+    else:
+        new_gross_benefit = compute_gross_benefit(total, Decimal("0"), claim.employee.tax_rate)
 
     for old_charge in list(claim.hospital_charges):
         db.session.delete(old_charge)
@@ -3219,6 +3289,11 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
             amount = Decimal(amt_raw) if amt_raw else None
         except Exception:
             amount = None
+        # Decimal("NaN")/Decimal("Infinity") construct without raising, but
+        # any later comparison raises InvalidOperation uncaught -- normalize
+        # to the same "invalid" path as a parse failure instead of a 500.
+        if amount is not None and not amount.is_finite():
+            amount = None
         if not amount or amount <= 0:
             return None, f"Enter a valid Amount for '{charge.prescription_item.particulars}'."
 
@@ -3226,6 +3301,8 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         try:
             discount = Decimal(disc_raw) if disc_raw else Decimal("0")
         except Exception:
+            discount = Decimal("0")
+        if not discount.is_finite():
             discount = Decimal("0")
         if discount < 0:
             discount = Decimal("0")

@@ -78,10 +78,21 @@
     {% endfor %}
     </tbody>
     <tfoot>
+      {% if c.invoice_amount is not none and c.invoice_amount != charge.amount %}
+      <tr>
+        <td colspan="3" class="text-end text-muted small">Claim Total (itemized above)</td>
+        <td class="text-end text-muted small">{{ c.invoice_amount|money }}</td>
+      </tr>
+      <tr class="table-active fw-bold">
+        <td colspan="3" class="text-end">Amount Drawn from This CV</td>
+        <td class="text-end">{{ charge.amount|money }}</td>
+      </tr>
+      {% else %}
       <tr class="table-active fw-bold">
         <td colspan="3" class="text-end">Total</td>
-        <td class="text-end">{{ c.invoice_amount|money if c.invoice_amount is not none else charge.amount|money }}</td>
+        <td class="text-end">{{ charge.amount|money }}</td>
       </tr>
+      {% endif %}
     </tfoot>
   </table>
   {% endfor %}

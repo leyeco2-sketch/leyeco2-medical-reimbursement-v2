@@ -7,7 +7,7 @@ from app.models import (
     Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
     BenefitAdjustment, AdjustmentStatus,
 )
-from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps, HARD_LOCKED_STATUSES
+from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps
 from app.utils import current_year
 from app.claims.routes import _group_claims_for_display
 
@@ -84,7 +84,12 @@ def index():
     # in needs_attention below for the actionable queue cards.
     status_breakdown = {"in_review": 0, "audited": 0, "paid": 0}
     for c in claims:
-        if c.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value):
+        # RETURNED (disapproved, sent back to the Preparer) folds into
+        # "in_review" -- it's still awaiting further action, not paid or
+        # locked, same as SUBMITTED/CHECKED. Without this, a returned claim
+        # (counted in total_claims_count above) fell through every bucket
+        # here, undercounting this donut chart against that KPI card.
+        if c.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value):
             status_breakdown["in_review"] += 1
         elif c.status in (ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value):
             status_breakdown["audited"] += 1
@@ -170,7 +175,12 @@ def index():
         needs_attention["payroll_ready_count"] = Claim.query.filter(
             Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
         ).count()
-    returned_claims = []
+    # None (not just an empty list) for a role that shouldn't see this card
+    # at all -- dashboard/index.html's "Returned / For Revision" section
+    # gates on `is not none`, since it's always passed to the template
+    # either way and an empty list would otherwise look identical to "no
+    # role check applies here."
+    returned_claims = None
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         # A Preparer only needs to know about THEIR OWN returned claims;
         # Admin/TCO see every one, for oversight -- same scoping as the
@@ -188,13 +198,13 @@ def index():
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
-        # Matches claims.routes._build_workspace_context's Adjustments tab:
-        # only claims payroll has already locked have no path to fix a gap
-        # other than a booked adjustment, so only those count here.
-        needs_attention["adjustment_gaps_count"] = len([
-            g for g in detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
-            if g["claim"].status in HARD_LOCKED_STATUSES
-        ])
+        # Matches claims.routes._build_workspace_context's Adjustments tab --
+        # surfaced regardless of the claim's stage (a still-editable claim
+        # is fixed directly, a paid one needs an actual adjustment entry,
+        # but both are worth this KPI flagging for review).
+        needs_attention["adjustment_gaps_count"] = len(
+            detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
+        )
 
     return render_template(
         "dashboard/index.html",

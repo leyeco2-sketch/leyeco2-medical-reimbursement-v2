@@ -568,7 +568,7 @@ class Claim(db.Model):
     # Hospital claims only -- fully tax-exempt and excluded from the
     # employee's shared ceiling entirely (see app/tax.py's carve-out in
     # recalc_employee_year/ledger_summary_for_employee/detect_adjustment_gaps).
-    # Doesn't need a Cash Advance the way an ordinary Hospital claim does --
+    # Still requires a Cash Advance like every other Hospital claim, though --
     # see new()'s validation.
     is_chargeable_to_office = db.Column(db.Boolean, default=False)
     # Legacy single-CV reference, superseded by ClaimCashAdvanceCharge (a
@@ -1045,7 +1045,13 @@ class CashAdvance(db.Model):
 
     @property
     def active_charges(self):
-        return [ch for ch in self.charges if not ch.claim.is_cancelled]
+        # ch.claim should never actually be None (claims are only ever soft-
+        # cancelled, never hard-deleted, and the FK is non-nullable) -- but a
+        # single historical orphan (e.g. from a bulk Query.delete() that
+        # skipped ORM cascade) would otherwise crash this property, and with
+        # it every page that lists Cash Advances (including the New Claim
+        # form for every user), so it's skipped defensively instead.
+        return [ch for ch in self.charges if ch.claim is not None and not ch.claim.is_cancelled]
 
     @property
     def charged_total(self):

@@ -539,6 +539,18 @@ h3, h5.card-title {
 .print-legal-landscape {
   page: legal-landscape;
 }
+/* Optical & Dental Reimbursement Forms -- half of short bondpaper
+   (8.5in x 5.5in), opted in via "print-half-letter" on .print-sheet. Their
+   content is compact enough (two-column layout, one-line sign-off rows) to
+   fit a half sheet, so there's no reason to spend a full Letter page
+   mostly blank on them. */
+@page half-letter {
+  size: 8.5in 5.5in;
+  margin: 0.25in;
+}
+.print-half-letter {
+  page: half-letter;
+}
 
 /* ============================================================
    Claim detail -- Remarks / Conversation thread: chat-style bubbles for
@@ -760,6 +772,43 @@ h3, h5.card-title {
      print form's table, not just the Liquidation Form's. */
   .table-responsive {
     overflow-x: visible !important;
+  }
+  /* Optical/Dental Reimbursement Forms print on a half sheet (see
+     .print-half-letter's @page rule above) -- 5.5in tall leaves much less
+     room than every other print form gets, so this tightens .print-sheet's
+     own heading/paragraph/table spacing further still, scoped to just
+     these two forms rather than shrinking every print form's typography. */
+  .print-half-letter.print-sheet {
+    padding: 0;
+  }
+  .print-half-letter h4 {
+    font-size: .95rem;
+    margin-bottom: .15rem !important;
+  }
+  .print-half-letter h6 {
+    font-size: .7rem;
+    margin-bottom: .1rem !important;
+  }
+  .print-half-letter p, .print-half-letter .text-center.mb-3 {
+    margin-bottom: .15rem !important;
+  }
+  .print-half-letter hr {
+    margin: .15rem 0;
+  }
+  .print-half-letter img {
+    height: 30px !important;
+  }
+  .print-half-letter .print-table {
+    margin-bottom: .15rem !important;
+  }
+  .print-half-letter .print-table th, .print-half-letter .print-table td {
+    padding: .06rem .25rem;
+    font-size: 8.5px;
+    line-height: 1.1;
+  }
+  .print-half-letter .print-line {
+    min-height: .5rem;
+    margin-bottom: .1rem;
   }
   .print-line {
     min-height: 1rem;

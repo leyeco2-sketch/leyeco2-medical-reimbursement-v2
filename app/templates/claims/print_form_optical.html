@@ -6,7 +6,7 @@
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet position-relative">
+<div class="print-sheet print-half-letter position-relative">
 
   {% if claim.is_cancelled %}
   <div class="audit-stamp audit-stamp-pending">
@@ -122,47 +122,27 @@
   <h6 class="fw-bold">SIGN-OFF</h6>
   <table class="table table-bordered table-sm print-table">
     <tr>
-      <th style="width:50%">Prepared By:</th>
-      <th>Checked By:</th>
-    </tr>
-    <tr>
-      <td>
-        <br><br><br>
-        <span class="signatory-name">{{ claim.prepared_by.full_name }}</span><br>
-        <div class="d-flex justify-content-between">
-          <span>{{ claim.prepared_by.position }}</span>
-          <span>Date: {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '__________' }}</span>
-        </div>
+      <td style="width:50%">
+        <strong>Prepared By:</strong>
+        <span class="signatory-name">{{ claim.prepared_by.full_name }}</span>, {{ claim.prepared_by.position }}
+        &nbsp;&nbsp; Date: {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '__________' }}
       </td>
       <td>
-        <br><br><br>
-        <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span><br>
-        <div class="d-flex justify-content-between">
-          <span>{{ signatories.checked_by_position or '' }}</span>
-          <span>Date: __________</span>
-        </div>
+        <strong>Checked By:</strong>
+        <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span>, {{ signatories.checked_by_position or '' }}
+        &nbsp;&nbsp; Date: __________
       </td>
     </tr>
     <tr>
-      <th>Audited By:</th>
-      <th>Noted By:</th>
-    </tr>
-    <tr>
       <td>
-        <br><br><br>
-        <span class="signatory-name">{{ claim.audited_by.full_name if claim.audited_by else '__________________________' }}</span><br>
-        <div class="d-flex justify-content-between">
-          <span>{{ claim.audited_by.position if claim.audited_by else '' }}</span>
-          <span>Date: {{ claim.audited_at.strftime('%Y-%m-%d') if claim.audited_at else '__________' }}</span>
-        </div>
+        <strong>Audited By:</strong>
+        <span class="signatory-name">{{ claim.audited_by.full_name if claim.audited_by else '__________________________' }}</span>, {{ claim.audited_by.position if claim.audited_by else '' }}
+        &nbsp;&nbsp; Date: {{ claim.audited_at.strftime('%Y-%m-%d') if claim.audited_at else '__________' }}
       </td>
       <td>
-        <br><br><br>
-        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
-        <div class="d-flex justify-content-between">
-          <span>{{ signatories.noted_by_position or '' }}</span>
-          <span>Date: __________</span>
-        </div>
+        <strong>Noted By:</strong>
+        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span>, {{ signatories.noted_by_position or '' }}
+        &nbsp;&nbsp; Date: __________
       </td>
     </tr>
   </table>

@@ -35,38 +35,42 @@
   </div>
   <hr>
 
-  <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
-  <table class="table table-bordered table-sm print-table">
-    <tr><th style="width:30%">Employee Name</th><td>{{ claim.employee.full_name }}</td></tr>
-    <tr><th>Department</th><td>{{ claim.employee.department }}</td></tr>
-    <tr><th>Position</th><td>{{ claim.employee.position }}</td></tr>
-    <tr><th>RV Number and Date</th><td>{{ claim.rv_number or '&nbsp;'|safe }}</td></tr>
-    <tr><th>Date of Service</th><td>{{ claim.service_date.strftime('%Y-%m-%d') if claim.service_date else '&nbsp;'|safe }}</td></tr>
-  </table>
-  <hr>
-
-  <h6 class="fw-bold">CLAIM INFORMATION</h6>
-  <table class="table table-bordered table-sm print-table">
-    <tr><th style="width:30%">Dentist / Dental Clinic</th><td>{{ claim.provider_name or '&nbsp;'|safe }}</td></tr>
-    <tr><th>Invoice No.</th><td>{{ claim.invoice_number or '&nbsp;'|safe }}</td></tr>
-    <tr><th>Invoice Date</th><td>{{ claim.invoice_date.strftime('%Y-%m-%d') if claim.invoice_date else '&nbsp;'|safe }}</td></tr>
-    <tr>
-      <th>Description of Service</th>
-      <td>
-        {% set items = claim.description_items_list %}
-        <input type="checkbox" disabled {{ 'checked' if 'consultation' in items }}> Dental Consultation<br>
-        <input type="checkbox" disabled {{ 'checked' if 'cleaning' in items }}> Cleaning / Prophylaxis<br>
-        <input type="checkbox" disabled {{ 'checked' if 'extraction' in items }}> Tooth Extraction<br>
-        <input type="checkbox" disabled {{ 'checked' if 'filling' in items }}> Dental Filling<br>
-        <input type="checkbox" disabled {{ 'checked' if 'root_canal' in items }}> Root Canal<br>
-        <input type="checkbox" disabled {{ 'checked' if claim.description_other }}>
-        Other: {{ claim.description_other or '__________________' }}
-        {% if claim.notes %}
-        <br><strong>Additional Notes:</strong> {{ claim.notes }}
-        {% endif %}
-      </td>
-    </tr>
-  </table>
+  <div class="row">
+    <div class="col-6">
+      <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:45%">Employee Name</th><td>{{ claim.employee.full_name }}</td></tr>
+        <tr><th>Department</th><td>{{ claim.employee.department }}</td></tr>
+        <tr><th>Position</th><td>{{ claim.employee.position }}</td></tr>
+        <tr><th>RV Number and Date</th><td>{{ claim.rv_number or '&nbsp;'|safe }}</td></tr>
+        <tr><th>Date of Service</th><td>{{ claim.service_date.strftime('%Y-%m-%d') if claim.service_date else '&nbsp;'|safe }}</td></tr>
+      </table>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">CLAIM INFORMATION</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:45%">Dentist / Dental Clinic</th><td>{{ claim.provider_name or '&nbsp;'|safe }}</td></tr>
+        <tr><th>Invoice No.</th><td>{{ claim.invoice_number or '&nbsp;'|safe }}</td></tr>
+        <tr><th>Invoice Date</th><td>{{ claim.invoice_date.strftime('%Y-%m-%d') if claim.invoice_date else '&nbsp;'|safe }}</td></tr>
+        <tr>
+          <th>Description of Service</th>
+          <td>
+            {% set items = claim.description_items_list %}
+            <input type="checkbox" disabled {{ 'checked' if 'consultation' in items }}> Dental Consultation<br>
+            <input type="checkbox" disabled {{ 'checked' if 'cleaning' in items }}> Cleaning / Prophylaxis<br>
+            <input type="checkbox" disabled {{ 'checked' if 'extraction' in items }}> Tooth Extraction<br>
+            <input type="checkbox" disabled {{ 'checked' if 'filling' in items }}> Dental Filling<br>
+            <input type="checkbox" disabled {{ 'checked' if 'root_canal' in items }}> Root Canal<br>
+            <input type="checkbox" disabled {{ 'checked' if claim.description_other }}>
+            Other: {{ claim.description_other or '__________________' }}
+            {% if claim.notes %}
+            <br><strong>Additional Notes:</strong> {{ claim.notes }}
+            {% endif %}
+          </td>
+        </tr>
+      </table>
+    </div>
+  </div>
   <hr>
 
   <h6 class="fw-bold">REIMBURSEMENT AMOUNT</h6>
@@ -93,24 +97,28 @@
   <p class="text-muted small mb-0">Excess over ceiling (not reimbursed): {{ claim.tax_snapshot.excess_over_ceiling|money }}</p>
   {% endif %}
 
-  {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
-  <p><strong>Corrected Amount per Audit, if applicable:</strong>
-    {% if amount_correction and claim.tax_snapshot %}
-      {{ claim.tax_snapshot.net_reimbursable|money }}
-    {% else %}&nbsp;{% endif %}
-  </p>
+  <div class="row">
+    <div class="col-6">
+      {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
+      <p><strong>Corrected Amount per Audit, if applicable:</strong>
+        {% if amount_correction and claim.tax_snapshot %}
+          {{ claim.tax_snapshot.net_reimbursable|money }}
+        {% else %}&nbsp;{% endif %}
+      </p>
 
-  <p class="fw-bold mb-1">Remarks:</p>
-  <div class="print-line">{{ claim.remarks_summary or '' }}</div>
-  <div class="print-line">&nbsp;</div>
-  <hr>
-
-  <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
-  <p>
-    <input type="checkbox" disabled {{ 'checked' if claim.has_requisition_voucher }}> Requisition Voucher &nbsp;&nbsp;&nbsp;
-    <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice
-    {% if claim.documents %}<span class="text-muted small">({{ claim.documents|length }} file(s) attached in system)</span>{% endif %}
-  </p>
+      <p class="fw-bold mb-1">Remarks:</p>
+      <div class="print-line">{{ claim.remarks_summary or '' }}</div>
+      <div class="print-line">&nbsp;</div>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
+      <p>
+        <input type="checkbox" disabled {{ 'checked' if claim.has_requisition_voucher }}> Requisition Voucher &nbsp;&nbsp;&nbsp;
+        <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice
+        {% if claim.documents %}<span class="text-muted small">({{ claim.documents|length }} file(s) attached in system)</span>{% endif %}
+      </p>
+    </div>
+  </div>
   <hr>
 
   <h6 class="fw-bold">SIGN-OFF</h6>

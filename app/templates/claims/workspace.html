@@ -957,7 +957,32 @@
               {% elif advance.status == 'liquidated' %}
               <tr><th>Liquidation Confirmed By</th><td colspan="3">{{ advance.liquidated_by.full_name if advance.liquidated_by else '—' }} on {{ advance.liquidated_at.strftime('%Y-%m-%d') if advance.liquidated_at else '' }}</td></tr>
               {% endif %}
+              {% if advance.liquidation_number %}
+              <tr><th>Liquidation No.</th><td colspan="3">{{ advance.liquidation_number }}</td></tr>
+              {% endif %}
             </table>
+
+            {% if advance.status == 'open' and current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
+            <form method="post" action="{{ url_for('claims.update_cash_advance_return_info', advance_id=advance.id) }}" class="row g-2 align-items-end mb-3">
+              {{ cash_advance_form.csrf_token }}
+              <div class="col-auto">
+                <label class="form-label small mb-0">Returned Amount OR Number</label>
+                <input type="text" name="return_or_number" class="form-control form-control-sm" style="width:180px;" value="{{ advance.return_or_number or '' }}">
+              </div>
+              <div class="col-auto">
+                <label class="form-label small mb-0">OR Date</label>
+                <input type="date" name="return_or_date" class="form-control form-control-sm" value="{{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '' }}">
+              </div>
+              <div class="col-auto">
+                <button type="submit" class="btn btn-sm btn-outline-secondary fw-bold">
+                  <i class="bi bi-save me-1"></i>Save Return Info
+                </button>
+              </div>
+              <div class="col-12">
+                <div class="form-text mb-0">Required, once there's an unused balance to return, before this CV's Liquidation Form can be printed or it can be marked as liquidated.</div>
+              </div>
+            </form>
+            {% endif %}
 
             <div class="d-flex gap-2 mb-3 flex-wrap">
               <a class="btn btn-sm btn-outline-primary fw-bold" href="{{ url_for('claims.cash_advance_liquidation', advance_id=advance.id) }}" target="_blank">

@@ -29,7 +29,7 @@ from app.tax import (
     recalc_employee_year, HARD_LOCKED_STATUSES, ledger_summary_for_employee,
     detect_adjustment_gaps, detect_all_adjustment_gaps,
 )
-from app.form_numbering import assign_form_number, assign_batch_form_number
+from app.form_numbering import assign_form_number, assign_batch_form_number, assign_liquidation_number
 from app.prescriptions import (
     find_overlapping_item, compute_item_max, compute_gross_benefit,
     assign_prescription_control_number, recompute_max_after_dosage_change, normalize_unit,
@@ -827,22 +827,21 @@ def new():
                 seen_advance_ids.add(advance.id)
                 selected_advances.append(advance)
 
-            combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
-            if hospital_total_claim > combined_available:
-                cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
-                flash(
-                    f"Only {combined_available:,.2f} combined remains available across the selected cash "
-                    f"advance(s) -- {cv_list} -- but {hospital_total_claim:,.2f} was requested.",
-                    "danger",
-                )
-                context = _build_workspace_context("new", claim_form_override=form)
-                return render_template("claims/workspace.html", **context)
-
+            # A claim is allowed to exceed the selected CV(s)' combined
+            # remaining balance -- a hospital bill often does run higher
+            # than what was advanced. Every selected CV except the last
+            # still only draws up to its own remaining balance (the normal
+            # oldest-first split); the last one absorbs whatever's still
+            # needed after that, even past its own remaining balance,
+            # pushing that CV's own remaining_balance negative -- which the
+            # Liquidation Form already shows correctly as "Additional
+            # Reimbursement Due to Requestor".
             remaining_needed = hospital_total_claim
-            for advance in selected_advances:
+            for i, advance in enumerate(selected_advances):
                 if remaining_needed <= 0:
                     break
-                draw = min(remaining_needed, advance.remaining_balance)
+                is_last = i == len(selected_advances) - 1
+                draw = remaining_needed if is_last else min(remaining_needed, max(advance.remaining_balance, Decimal("0")))
                 if draw > 0:
                     hospital_cash_advance_draws.append((advance, draw))
                     remaining_needed -= draw
@@ -1485,6 +1484,43 @@ def new_cash_advance():
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
+@claims_bp.route("/cash-advances/<int:advance_id>/return-info", methods=["POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def update_cash_advance_return_info(advance_id):
+    """Saves the OR Number/Date for the amount the requestor physically
+    returns on an under-utilized advance -- independent of (and normally
+    done before) actually marking the advance liquidated or printing its
+    Liquidation Form, both of which require this filled in first whenever
+    there's something to return. Can be re-saved any time before the CV is
+    liquidated."""
+    advance = db.session.get(CashAdvance, advance_id)
+    if not advance:
+        abort(404)
+    if advance.status != CashAdvanceStatus.OPEN.value:
+        flash(f"CV {advance.control_number} is no longer open -- its return info can't be changed.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    or_number = (request.form.get("return_or_number") or "").strip()
+    or_date_raw = (request.form.get("return_or_date") or "").strip()
+    or_date = None
+    if or_date_raw:
+        try:
+            or_date = datetime.strptime(or_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Enter a valid OR Date.", "danger")
+            return redirect(url_for("claims.index", tab="cash_advances"))
+    if not or_number or not or_date:
+        flash("Enter both an OR Number and OR Date.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    advance.return_or_number = or_number
+    advance.return_or_date = or_date
+    db.session.commit()
+    flash(f"Return info saved for CV {advance.control_number}.", "success")
+    return redirect(url_for("claims.index", tab="cash_advances"))
+
+
 @claims_bp.route("/cash-advances/<int:advance_id>/delete", methods=["POST"])
 @login_required
 @roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
@@ -1515,20 +1551,16 @@ def delete_cash_advance(advance_id):
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
-@claims_bp.route("/cash-advances/<int:advance_id>/liquidation")
-@login_required
-def cash_advance_liquidation(advance_id):
-    advance = db.session.get(CashAdvance, advance_id)
-    if not advance:
-        abort(404)
-    signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
-
-    # A second, independent recoverable amount, distinct from unused
-    # balance: a claim charged to this CV that later got ceiling-capped
-    # already had its full raw hospital bill paid out of this advance, but
-    # the employee's final (tax/ceiling-adjusted) entitlement came in lower
-    # -- allocated proportionally to this CV's own share of the draw when
-    # the claim spans more than one advance.
+def _cash_advance_recoverable(advance):
+    """Total amount the requestor must physically return for this Cash
+    Advance -- unused balance (never charged to any claim) plus any
+    tax/ceiling shortfall (a claim charged here later got ceiling-capped, so
+    the advance already paid the full hospital bill but the employee's
+    final entitlement came in lower, allocated proportionally to this CV's
+    own share of that claim's draw). Zero or negative means nothing to
+    return (fully- or over-utilized -- see remaining_balance for the
+    additional-reimbursement-due case instead). Returns
+    (total_recoverable, tax_ceiling_shortfall)."""
     tax_ceiling_shortfall = Decimal("0")
     for charge in advance.active_charges:
         claim = charge.claim
@@ -1537,10 +1569,36 @@ def cash_advance_liquidation(advance_id):
             share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
             tax_ceiling_shortfall += Decimal(str(-claim.cash_adjustment)) * share
     tax_ceiling_shortfall = tax_ceiling_shortfall.quantize(Decimal("0.01"))
+    unused_balance = advance.remaining_balance if advance.remaining_balance > 0 else Decimal("0")
+    return unused_balance + tax_ceiling_shortfall, tax_ceiling_shortfall
+
+
+@claims_bp.route("/cash-advances/<int:advance_id>/liquidation")
+@login_required
+def cash_advance_liquidation(advance_id):
+    advance = db.session.get(CashAdvance, advance_id)
+    if not advance:
+        abort(404)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
+    total_recoverable, tax_ceiling_shortfall = _cash_advance_recoverable(advance)
+
+    # The OR Number/Date for the amount physically returned are required
+    # before this form can be printed, whenever there's actually something
+    # to return -- otherwise the printed form would show a blank reference
+    # for money that's supposed to already be receipted.
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date):
+        flash(
+            f"Enter the OR Number and OR Date for the {total_recoverable:,.2f} to be returned on CV "
+            f"{advance.control_number} before printing its Liquidation Form.", "danger",
+        )
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    assign_liquidation_number(advance, datetime.utcnow())
+    db.session.commit()
 
     return render_template(
         "claims/cash_advance_liquidation.html", advance=advance, signatories=signatories,
-        tax_ceiling_shortfall=tax_ceiling_shortfall,
+        tax_ceiling_shortfall=tax_ceiling_shortfall, total_recoverable=total_recoverable,
     )
 
 
@@ -1558,6 +1616,14 @@ def request_cash_advance_liquidation(advance_id):
 
     if advance.status != CashAdvanceStatus.OPEN.value:
         flash(f"CV {advance.control_number} is not open (already {advance.status.replace('_', ' ')}).", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    total_recoverable, _shortfall = _cash_advance_recoverable(advance)
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date):
+        flash(
+            f"Enter the OR Number and OR Date for the {total_recoverable:,.2f} to be returned on CV "
+            f"{advance.control_number} before marking it as liquidated.", "danger",
+        )
         return redirect(url_for("claims.index", tab="cash_advances"))
 
     advance.status = CashAdvanceStatus.PENDING_LIQUIDATION.value
@@ -3400,24 +3466,23 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
         return [], None
 
     claim_total = claim.invoice_amount if claim.invoice_amount is not None else Decimal("0")
-    combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
-    if claim_total > combined_available:
-        cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
-        return None, (
-            f"Only {combined_available:,.2f} combined remains available across the selected cash "
-            f"advance(s) -- {cv_list} -- but {claim_total:,.2f} was requested."
-        )
 
     reason = (reason or "").strip()
     if not reason:
         return None, "A reason is required to charge this claim to a cash advance."
 
+    # A claim is allowed to exceed the selected CV(s)' combined remaining
+    # balance -- see the identical reasoning in new()'s own Hospital branch.
+    # Every selected CV except the last still only draws up to its own
+    # remaining balance; the last absorbs whatever's left, even past its
+    # own remaining balance.
     remaining_needed = claim_total
     draws = []
-    for advance in selected_advances:
+    for i, advance in enumerate(selected_advances):
         if remaining_needed <= 0:
             break
-        draw = min(remaining_needed, advance.remaining_balance)
+        is_last = i == len(selected_advances) - 1
+        draw = remaining_needed if is_last else min(remaining_needed, max(advance.remaining_balance, Decimal("0")))
         if draw > 0:
             draws.append((advance, draw))
             remaining_needed -= draw

@@ -44,6 +44,9 @@ ADDITIVE_COLUMNS = [
     ("claims", "is_chargeable_to_office", "BOOLEAN"),
     ("claims", "notes", "TEXT"),
     ("claims", "cba_year", "VARCHAR(20)"),
+    ("cash_advances", "liquidation_number", "VARCHAR(20)"),
+    ("cash_advances", "return_or_number", "VARCHAR(100)"),
+    ("cash_advances", "return_or_date", "DATE"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

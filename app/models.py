@@ -1022,6 +1022,17 @@ class CashAdvance(db.Model):
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     date_advanced = db.Column(db.Date, nullable=False)  # disbursed date of the Check Voucher
 
+    # The Liquidation Form's own control number -- distinct from control_number
+    # (the CV itself) -- assigned once, on that form's first print (see
+    # form_numbering.assign_liquidation_number), never changed afterward.
+    liquidation_number = db.Column(db.String(20), nullable=True, index=True)
+    # OR Number/Date for the cash the requestor physically returns when the
+    # advance wasn't fully utilized -- required (see claims.routes) before
+    # the Liquidation Form can be printed or the advance marked liquidated
+    # whenever there's still a positive amount to return.
+    return_or_number = db.Column(db.String(100), nullable=True)
+    return_or_date = db.Column(db.Date, nullable=True)
+
     status = db.Column(db.String(20), nullable=False, default=CashAdvanceStatus.OPEN.value)
     liquidation_requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     liquidation_requested_at = db.Column(db.DateTime, nullable=True)

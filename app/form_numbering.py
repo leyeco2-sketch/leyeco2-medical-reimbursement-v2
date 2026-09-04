@@ -25,7 +25,7 @@ keep their original YYYYMM+group-code numbers exactly as printed/reconciled
 -- the new YYMM prefix's digit count never collides with the old one, so no
 backfill/renumbering is needed or attempted.
 """
-from app.models import Claim, BenefitType
+from app.models import Claim, BenefitType, CashAdvance
 
 FORM_GROUP_CODES = {
     BenefitType.MEDICAL_ALLOWANCE.value: "MA",
@@ -75,5 +75,35 @@ def assign_batch_form_number(benefit_type, base_date):
     whole entry reads and prints as one control number, not one per employee.
     Caller assigns the returned string directly onto each claim's form_number."""
     return _next_number(benefit_type, base_date)
+
+
+LIQUIDATION_GROUP_CODE = "L"
+
+
+def assign_liquidation_number(advance, base_date):
+    """Same YYMM + code + 3-digit-sequence scheme as a claim's own Benefit
+    Claim Control Number, but its own dedicated "L" series on CashAdvance --
+    the Liquidation Form's own control number (e.g. 2609L001), distinct from
+    control_number (the CV itself, entered by the preparer). Assigned once,
+    on the Liquidation Form's first print, and never changed afterward."""
+    if advance.liquidation_number:
+        return advance.liquidation_number
+    date_prefix = base_date.strftime("%y%m") if base_date else "0000"
+    prefix = f"{date_prefix}{LIQUIDATION_GROUP_CODE}"
+
+    existing = (
+        CashAdvance.query.filter(CashAdvance.liquidation_number.like(f"{prefix}%"))
+        .order_by(CashAdvance.liquidation_number.desc())
+        .first()
+    )
+    next_seq = 1
+    if existing and existing.liquidation_number:
+        try:
+            next_seq = int(existing.liquidation_number[-3:]) + 1
+        except ValueError:
+            next_seq = 1
+
+    advance.liquidation_number = f"{prefix}{next_seq:03d}"
+    return advance.liquidation_number
 
 

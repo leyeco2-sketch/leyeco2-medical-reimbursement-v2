@@ -9,14 +9,14 @@
 :root {
   --brand-navy: #0b2c55;
   --brand-navy-dark: #082042;
-  --brand-navy-tint: #eef2f8;
+  --brand-navy-tint: #e2e9f4;
   --brand-gold: #e8a400;
   --brand-gold-deep: #9c6f00;
   --surface: #ffffff;
-  --bg: #f2f4f9;
+  --bg: #ffffff;
   --text: #1c2530;
   --text-muted: #64707c;
-  --border: #e1e5ec;
+  --border: #ccd3e0;
 
   --bs-primary: var(--brand-navy);
   --bs-primary-rgb: 11, 44, 85;
@@ -35,6 +35,15 @@ body {
   font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* Checkboxes app-wide, screen only -- Bootstrap's default checked-box blue
+   was hard to spot at a glance across the checker/audit forms and the
+   printable forms alike; green reads as a clear "checked/confirmed" signal
+   and stays consistent everywhere a checkbox appears. See @media print
+   below for the same intent applied to the printed page. */
+input[type="checkbox"] {
+  accent-color: #1e7e34;
+}
+
 h1, h2, h3, h4, h5, h6,
 .navbar-brand, .card-title, .display-6 {
   font-family: "Manrope", "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -48,9 +57,142 @@ h1, h2, h3, h4, h5, h6,
   font-variant-numeric: tabular-nums;
 }
 
-.navbar.navbar-brand-theme {
+/* ============================================================
+   App shell: a fixed left sidebar (desktop) / slide-out offcanvas
+   panel (mobile, via Bootstrap's own .offcanvas-lg breakpoint
+   behavior -- no custom JS needed). ============================== */
+.app-mobile-topbar {
   background: linear-gradient(180deg, var(--brand-navy) 0%, var(--brand-navy-dark) 100%);
   box-shadow: 0 2px 8px rgba(8, 32, 66, 0.25);
+  padding: .6rem 1rem;
+}
+.app-shell {
+  min-height: 100vh;
+  align-items: stretch;
+}
+.app-sidebar {
+  width: 260px;
+  background: linear-gradient(180deg, var(--brand-navy) 0%, var(--brand-navy-dark) 100%);
+  flex-shrink: 0;
+}
+@media (min-width: 992px) {
+  .app-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+}
+.app-sidebar-brand {
+  padding: 1.35rem 1.25rem 1rem;
+}
+.app-sidebar-brand-sub {
+  font-size: .68rem;
+  color: rgba(255, 255, 255, .65);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.app-sidebar-user {
+  margin: .25rem 1.25rem 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, .12);
+}
+.app-sidebar-user-icon {
+  font-size: 2rem;
+  color: rgba(255, 255, 255, .55);
+}
+.app-role-badge {
+  background: rgba(232, 164, 0, .18);
+  color: var(--brand-gold);
+  font-weight: 600;
+  font-size: .7rem;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.app-sidebar-nav {
+  padding: 0 .75rem;
+  overflow-y: auto;
+}
+.app-sidebar-nav .nav-link {
+  display: flex;
+  align-items: center;
+  color: rgba(255, 255, 255, .8);
+  font-weight: 600;
+  font-size: .92rem;
+  border-radius: .5rem;
+  padding: .65rem .85rem;
+  margin-bottom: .15rem;
+  transition: background-color .12s ease, color .12s ease;
+}
+.app-sidebar-nav .nav-link:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
+.app-sidebar-nav .nav-link.active {
+  background: var(--brand-gold);
+  color: var(--brand-navy-dark);
+}
+.app-nav-chevron {
+  font-size: .75rem;
+  transition: transform .15s ease;
+}
+.app-sidebar-nav .nav-link[aria-expanded="true"] .app-nav-chevron {
+  transform: rotate(180deg);
+}
+.app-sidebar-submenu {
+  padding-left: .75rem;
+  border-left: 2px solid rgba(255, 255, 255, .12);
+  margin: .1rem 0 .35rem .95rem;
+}
+.app-sidebar-submenu .nav-link {
+  color: rgba(255, 255, 255, .68);
+  font-weight: 500;
+  font-size: .84rem;
+  padding: .45rem .75rem;
+  border-radius: .4rem;
+  margin-bottom: .05rem;
+}
+.app-sidebar-submenu .nav-link:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
+.app-sidebar-submenu-2 {
+  padding-left: .65rem;
+  border-left: 2px solid rgba(255, 255, 255, .1);
+  margin: .1rem 0 .35rem .85rem;
+}
+.app-sidebar-submenu-2 .nav-link {
+  color: rgba(255, 255, 255, .58);
+  font-weight: 500;
+  font-size: .8rem;
+  padding: .4rem .7rem;
+  border-radius: .4rem;
+  margin-bottom: .05rem;
+}
+.app-sidebar-submenu-2 .nav-link:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
+.app-sidebar-logout {
+  color: rgba(255, 255, 255, .75);
+  font-weight: 600;
+  font-size: .9rem;
+  padding: .9rem 1.25rem;
+  margin-top: auto;
+  border-top: 1px solid rgba(255, 255, 255, .12);
+}
+.app-sidebar-logout:hover {
+  color: #fff;
+}
+.app-main {
+  min-width: 0;
+}
+.app-content {
+  padding: 1.75rem 1.75rem 2.5rem;
+}
+@media (max-width: 575.98px) {
+  .app-content {
+    padding: 1.1rem 1rem 2rem;
+  }
 }
 
 .table-bordered {
@@ -73,7 +215,7 @@ h1, h2, h3, h4, h5, h6,
 
 .card {
   border-color: var(--border);
-  box-shadow: 0 1px 3px rgba(28, 37, 48, 0.06);
+  box-shadow: 0 2px 6px rgba(28, 37, 48, 0.1);
 }
 
 /* Clickable KPI cards on the Dashboard's "Needs Attention" row -- a
@@ -97,6 +239,55 @@ h1, h2, h3, h4, h5, h6,
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
+
+/* Headline KPI cards' icon badges (Total Claims / Total Net Reimbursed /
+   Employees Over Limit) -- a tinted circle in the icon's own semantic
+   color, never the literal Bootstrap red/green defaults, so it stays on
+   the brand's navy/gold family except where danger genuinely means danger. */
+.stat-icon {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.3rem;
+  flex-shrink: 0;
+}
+.stat-icon-navy {
+  background: var(--brand-navy-tint);
+  color: var(--brand-navy);
+}
+.stat-icon-gold {
+  background: rgba(232, 164, 0, .22);
+  color: var(--brand-gold-deep);
+}
+.stat-icon-danger {
+  background: rgba(192, 57, 43, .18);
+  color: #c0392b;
+}
+
+/* Dashboard donut charts (Chart.js canvases) -- fixed square so the two
+   side-by-side cards (Claims by Status / Benefit Category Breakdown)
+   always render at the same size regardless of their legend's length. */
+.chart-donut-wrap {
+  width: 140px;
+  height: 140px;
+  flex-shrink: 0;
+}
+.chart-dot {
+  display: inline-block;
+  width: .6rem;
+  height: .6rem;
+  border-radius: 50%;
+  margin-right: .5rem;
+}
+.benefit-dot-0 { background: #0b2c55; }
+.benefit-dot-1 { background: #3d6fb4; }
+.benefit-dot-2 { background: #7fa8d9; }
+.benefit-dot-3 { background: #e8a400; }
+.benefit-dot-4 { background: #f2c14e; }
+.benefit-dot-5 { background: #f7dfa1; }
 
 /* Prescription item tables: headers stay on one line so they're never
    cramped. Every field is fixed-width except Particulars (the one field
@@ -349,9 +540,152 @@ h3, h5.card-title {
   page: legal-landscape;
 }
 
+/* ============================================================
+   Claim detail -- Remarks / Conversation thread: chat-style bubbles for
+   the return-to-preparer reason (left, red-tinted) and the Preparer's
+   response (right, blue-tinted). ============================== */
+.remark-bubble {
+  max-width: 75%;
+}
+.remark-bubble-return {
+  background: #fdecea;
+  border-left: 4px solid #dc3545;
+}
+.remark-bubble-response {
+  background: #e7f1ff;
+  border-left: 4px solid #0d6efd;
+}
+
+/* ============================================================
+   New Claim form -- icon-labeled fields, a green "available balance"
+   banner (distinct from the blue informational notes), pill-style
+   checkboxes, a drag-and-drop upload zone, and a polished submit button.
+   Screen-only, same as everything else above this point. ============ */
+.claim-header-card {
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.claim-field-label {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.claim-icon-field .input-group-text {
+  background: var(--brand-navy-tint);
+  color: var(--brand-navy);
+  border-color: var(--border);
+}
+.claim-info-note {
+  background: var(--brand-navy-tint);
+  border: 1px solid #cfdbec;
+  color: var(--brand-navy-dark);
+}
+.claim-balance-banner {
+  background: #eaf6ec;
+  border: 1px solid #bfe3c6;
+  color: #1e6b31;
+}
+.claim-checkbox-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.claim-checkbox-pills li {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: .35rem .85rem;
+  font-size: .85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+.claim-checkbox-pills label {
+  cursor: pointer;
+  margin: 0;
+}
+.claim-checkbox-pills input {
+  margin: 0;
+}
+.claim-checkbox-pills li:has(input:checked) {
+  background: var(--brand-navy-tint);
+  border-color: var(--brand-navy);
+  color: var(--brand-navy-dark);
+}
+.claim-dropzone {
+  display: block;
+  border: 1.5px dashed var(--border);
+  border-radius: .75rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: .85rem;
+  transition: border-color .12s ease, background-color .12s ease;
+  margin-bottom: 0;
+}
+.claim-dropzone:hover,
+.claim-dropzone.claim-dropzone-active {
+  border-color: var(--brand-navy);
+  background: var(--brand-navy-tint);
+}
+.claim-dropzone i {
+  font-size: 1.6rem;
+  color: var(--brand-navy);
+  display: block;
+  margin-bottom: .35rem;
+}
+.claim-dropzone-browse {
+  color: var(--brand-navy);
+  font-weight: 600;
+}
+.claim-dropzone-hint {
+  font-size: .75rem;
+  margin-top: .15rem;
+}
+.claim-uploaded-files {
+  list-style: none;
+  padding: 0;
+  margin: .75rem 0 0;
+  font-size: .85rem;
+}
+.claim-uploaded-files li {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .3rem 0;
+}
+.claim-uploaded-files li i {
+  color: var(--brand-navy);
+}
+.claim-submit-btn {
+  border-radius: .6rem;
+  padding: .65rem 1rem;
+  font-weight: 600;
+}
+.claim-security-note {
+  text-align: center;
+  font-size: .78rem;
+  color: var(--text-muted);
+  margin-top: .6rem;
+}
+
 @media print {
-  nav, .no-print, .alert, footer {
+  /* .app-sidebar is a <div> (Bootstrap's offcanvas-lg pattern), not a
+     <nav>, so it needs its own entry here -- the old top navbar was a
+     <nav> and got this for free. */
+  nav, .app-sidebar, .no-print, .alert, footer {
     display: none !important;
+  }
+  .app-content {
+    padding: 0 !important;
   }
   body {
     background: #fff;
@@ -362,9 +696,10 @@ h3, h5.card-title {
     padding: 0;
     max-width: 100%;
   }
-  .container {
+  .container, .app-content, .app-shell {
     margin: 0;
     max-width: 100%;
+    display: block !important;
   }
 
   .print-sheet h4 {
@@ -415,5 +750,21 @@ h3, h5.card-title {
   }
   .audit-stamp-detail {
     font-size: .55rem;
+  }
+  /* Printed browsers otherwise strip accent-color and render a checked box
+     as a bare, easy-to-miss outline -- forcing exact color adjustment keeps
+     the same green fill on the printed page that shows on screen. */
+  input[type="checkbox"] {
+    accent-color: #1e7e34;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Bootstrap's .text-muted is a light gray tuned for screens -- on a
+     printed (or photocopied) page it washes out to near-illegible. Every
+     printed form's supporting/explanatory text should read as plainly as
+     its primary data; anything that genuinely needs to stand out uses an
+     explicit color (green/blue/etc.), not muted gray. */
+  .print-sheet .text-muted {
+    color: #000 !important;
   }
 }

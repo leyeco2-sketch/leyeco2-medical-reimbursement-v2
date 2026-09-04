@@ -3,95 +3,16 @@
 {% block content %}
 <h3 class="fw-bold mb-3"><i class="bi bi-file-earmark-text me-2"></i>Claims Workspace</h3>
 
-<ul class="nav nav-tabs mb-3" id="claimsTab" role="tablist">
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'all' else '' }}" id="all-tab"
-            data-bs-toggle="tab" data-bs-target="#all-pane" type="button" role="tab">
-      <i class="bi bi-list-ul me-1"></i>All Claims
-    </button>
-  </li>
-  {% if new_claim_form or no_employees %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'new' else '' }}" id="new-tab"
-            data-bs-toggle="tab" data-bs-target="#new-pane" type="button" role="tab">
-      <i class="bi bi-file-earmark-plus me-1"></i>New Claim
-    </button>
-  </li>
-  {% endif %}
-  {% if checker_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'checker' else '' }}" id="checker-tab"
-            data-bs-toggle="tab" data-bs-target="#checker-pane" type="button" role="tab">
-      <i class="bi bi-clipboard-data me-1"></i>Checker Queue
-      {% if checker_claims %}<span class="badge bg-danger">{{ checker_claims|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if audit_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'audit' else '' }}" id="audit-tab"
-            data-bs-toggle="tab" data-bs-target="#audit-pane" type="button" role="tab">
-      <i class="bi bi-clipboard-check me-1"></i>Audit Queue
-      {% if audit_claims %}<span class="badge bg-danger">{{ audit_claims|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if payroll_claims is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'payroll' else '' }}" id="payroll-tab"
-            data-bs-toggle="tab" data-bs-target="#payroll-pane" type="button" role="tab">
-      <i class="bi bi-cash-coin me-1"></i>Payroll
-    </button>
-  </li>
-  {% endif %}
-  {% if cash_advance_form is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'cash_advances' else '' }}" id="cash-advances-tab"
-            data-bs-toggle="tab" data-bs-target="#cash-advances-pane" type="button" role="tab">
-      <i class="bi bi-hospital me-1"></i>Cash Advances
-      {% if cash_advances %}<span class="badge bg-info text-dark">{{ cash_advances|length }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-  {% if detected_gaps is defined %}
-  <li class="nav-item" role="presentation">
-    <button class="nav-link fw-semibold {{ 'active' if active_tab == 'adjustments' else '' }}" id="adjustments-tab"
-            data-bs-toggle="tab" data-bs-target="#adjustments-pane" type="button" role="tab">
-      <i class="bi bi-arrow-left-right me-1"></i>Adjustments
-      {% if detected_gaps or pending_adjustments %}<span class="badge bg-danger">{{ (detected_gaps|length) + (pending_adjustments|length) }}</span>{% endif %}
-    </button>
-  </li>
-  {% endif %}
-</ul>
-
 <div class="tab-content" id="claimsTabContent">
 
   <div class="tab-pane fade {{ 'show active' if active_tab == 'all' else '' }}" id="all-pane" role="tabpanel">
-    {% if claims is none %}
-    <p class="text-muted">Pick a benefit type to browse its claims -- every claim of that type, any status, any preparer.</p>
-    <p class="text-muted small mb-2" id="allClaimsResume" style="display:none;"></p>
-    <div class="d-flex flex-wrap gap-2 mb-3">
-      {% for value, label in benefit_type_choices %}
-      <a class="btn btn-outline-primary" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
-      {% endfor %}
-      <a class="btn btn-outline-secondary" href="{{ url_for('claims.index', tab='all', benefit_type='__all__') }}">
-        <i class="bi bi-collection me-1"></i>All Types
-      </a>
-    </div>
-    {% else %}
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"
-         data-remember-benefit-type="{{ selected_benefit_type }}"
-         data-remember-benefit-label="{% if selected_benefit_type == '__all__' %}All Types{% else %}{{ benefit_type_choices|selectattr(0, 'equalto', selected_benefit_type)|map(attribute=1)|first }}{% endif %}">
-      <div>
-        <span class="text-muted">Benefit Type:</span>
-        <strong>
-          {% if selected_benefit_type == '__all__' %}All Types
-          {% else %}{{ benefit_type_choices|selectattr(0, 'equalto', selected_benefit_type)|map(attribute=1)|first }}
-          {% endif %}
-        </strong>
-        <a class="btn btn-sm btn-outline-secondary ms-2" href="{{ url_for('claims.index', tab='all') }}">
-          <i class="bi bi-arrow-left-right me-1"></i>Change
-        </a>
+    <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="text-muted me-1">Benefit Type:</span>
+        <a class="btn btn-sm {{ 'btn-primary' if not selected_benefit_type else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all') }}">All Types</a>
+        {% for value, label in benefit_type_choices %}
+        <a class="btn btn-sm {{ 'btn-primary' if selected_benefit_type == value else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+        {% endfor %}
       </div>
       {% if claims %}
       <div class="input-group" style="max-width: 400px;">
@@ -101,7 +22,7 @@
       {% endif %}
     </div>
     <table class="table table-bordered bg-white">
-      <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Prepared By</th><th></th></tr></thead>
+      <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Processing Days</th><th>Prepared By</th><th></th></tr></thead>
       <tbody id="allClaimsTableBody">
       {% for c in claims %}
         <tr>
@@ -113,7 +34,8 @@
           </td>
           <td>{{ c.amount_claimed|money }}</td>
           <td>{{ c.net_reimbursable|money }}</td>
-          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status == 'cancelled' else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td>
+          <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status_label }}</span></td>
+          <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
           <td>{{ c.prepared_by.full_name }}</td>
           <td>
             {% if c.is_recurring_batch %}
@@ -124,12 +46,11 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="9" class="text-muted text-center">No claims of this type yet.</td></tr>
+        <tr><td colspan="10" class="text-muted text-center">{% if selected_benefit_type %}No claims of this type yet.{% else %}No claims yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
     <p id="allClaimsNoMatch" class="text-muted text-center" style="display:none;">No claims match your search.</p>
-    {% endif %}
   </div>
 
   {% if new_claim_form %}
@@ -143,28 +64,56 @@
             This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
           </div>
-          <div class="mb-2">
-            {{ new_claim_form.benefit_type.label(class="form-label") }}
-            {{ new_claim_form.benefit_type(class="form-select", id="benefit_type") }}
+          <div class="card claim-header-card mb-3">
+            <div class="card-body">
+              <label class="form-label claim-field-label">Benefit Type</label>
+              <div class="input-group claim-icon-field">
+                <span class="input-group-text"><i class="bi bi-clipboard2-pulse"></i></span>
+                {{ new_claim_form.benefit_type(class="form-select", id="benefit_type") }}
+              </div>
+            </div>
           </div>
 
           <div id="singleClaimFields">
-            <div class="mb-2 position-relative">
-              {{ new_claim_form.employee_id.label(class="form-label", for_="employeeSearchInput") }}
-              <input type="text" class="form-control" id="employeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
-              {{ new_claim_form.employee_id(class="form-select d-none") }}
-              <div id="employeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
-            </div>
-            <div class="mb-2">
-              {{ new_claim_form.claim_year.label(class="form-label") }}
-              {{ new_claim_form.claim_year(class="form-control") }}
-              <div class="form-text">
-                The benefit year this claim is for. Leave it as the current year for a normal claim.
-                Set it to an earlier year to file an Optical/Dental/Medical/Hospital claim late against
-                that prior year's ceiling and pool (that year's Benefit Amounts must already be set
-                under Settings) -- the claim will still show up in this year's reports. It can never be
-                set later than the current year.
+            <div class="card claim-header-card mb-3">
+              <div class="card-body">
+                <div class="row g-2">
+                  <div class="col-md-7 position-relative">
+                    <label class="form-label claim-field-label" for="employeeSearchInput">Employee</label>
+                    <div class="input-group claim-icon-field">
+                      <span class="input-group-text"><i class="bi bi-person"></i></span>
+                      <input type="text" class="form-control" id="employeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
+                    </div>
+                    {{ new_claim_form.employee_id(class="form-select d-none") }}
+                    <div id="employeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
+                  </div>
+                  <div class="col-md-5">
+                    <label class="form-label claim-field-label">Claim Year</label>
+                    <div class="input-group claim-icon-field">
+                      <span class="input-group-text"><i class="bi bi-calendar3"></i></span>
+                      {{ new_claim_form.claim_year(class="form-control") }}
+                    </div>
+                  </div>
+                </div>
+                <div class="row g-2 mt-2">
+                  <div class="col-md-5">
+                    <label class="form-label claim-field-label">CBA Year</label>
+                    <div class="input-group claim-icon-field">
+                      <span class="input-group-text"><i class="bi bi-journal-text"></i></span>
+                      {{ new_claim_form.cba_year(class="form-control", placeholder="e.g. 2024-2026") }}
+                    </div>
+                  </div>
+                </div>
               </div>
+            </div>
+
+            <div class="alert alert-info claim-info-note py-2 px-3 small mb-3">
+              <i class="bi bi-info-circle me-1"></i>
+              The benefit year this claim is for. Leave it as the current year for a normal claim.
+              Set it to an earlier year to file an Optical/Dental/Medical/Hospital claim late against
+              that prior year's ceiling and pool (that year's Benefit Amounts must already be set
+              under Settings) -- the claim will still show up in this year's reports. It can never be
+              set later than the current year.
             </div>
 
             <div id="genericFields"></div>
@@ -173,7 +122,8 @@
               <div class="card-body">
                 <h6 class="fw-bold mb-3"><i class="bi bi-file-earmark-medical me-1"></i>Prescription (required for Medical claims)</h6>
 
-                <div class="alert alert-info py-2 px-3 small mb-3" id="medicalAvailableBalanceBox">
+                <div class="alert claim-balance-banner py-2 px-3 small mb-3" id="medicalAvailableBalanceBox">
+                  <i class="bi bi-check-circle me-1"></i>
                   Available Medical Benefit Balance (net of tax): <strong id="medicalAvailableBalance">—</strong>
                   <span class="text-muted">(shared with Hospital &amp; HMO Premium, as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
                 </div>
@@ -201,7 +151,7 @@
                 <div id="rxNewHeaderGroup" class="row g-2 mb-2">
                   <div class="col-md-6">
                     {{ new_claim_form.rx_doctor_name.label(class="form-label") }}
-                    {{ new_claim_form.rx_doctor_name(class="form-control") }}
+                    {{ new_claim_form.rx_doctor_name(class="form-control", list="doctorNameSuggestions") }}
                   </div>
                   <div class="col-md-6">
                     {{ new_claim_form.rx_date_issued.label(class="form-label") }}
@@ -348,21 +298,112 @@
               </div>
             </div>
 
+            <datalist id="medicineSuggestions">
+              {% for name in medicine_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="doctorNameSuggestions">
+              {% for name in doctor_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="medicineBrandSuggestions">
+              {% for name in medicine_brand_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="hospitalParticularsSuggestions">
+              {% for name in hospital_particulars_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="patientNameSuggestions">
+              {% for name in patient_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
+            <datalist id="hospitalNameSuggestions">
+              {% for name in hospital_name_suggestions|default([]) %}
+              <option value="{{ name }}">
+              {% endfor %}
+            </datalist>
             <script type="application/json" id="employeePrescriptionsData">{{ employee_prescriptions|default([])|tojson }}</script>
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
+
+            <div id="opticalDentalFields" class="card mb-3" style="display:none;">
+              <div class="card-body">
+                <h6 class="fw-bold mb-3" id="opticalDentalHeading"><i class="bi bi-file-earmark-medical me-1"></i>Optical / Dental Reimbursement</h6>
+
+                <div class="alert claim-balance-banner py-2 px-3 small mb-3" id="opticalDentalAvailableBalanceBox">
+                  <i class="bi bi-check-circle me-1"></i>
+                  Available <span id="opticalDentalBalanceLabel">Benefit</span> Balance (net of tax): <strong id="opticalDentalAvailableBalance">—</strong>
+                  <span class="text-muted">(as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
+                </div>
+
+                <div class="row g-2 mb-2">
+                  <div class="col-md-6">
+                    {{ new_claim_form.rv_number.label(class="form-label") }}
+                    {{ new_claim_form.rv_number(class="form-control") }}
+                  </div>
+                  <div class="col-md-6">
+                    {{ new_claim_form.service_date.label(class="form-label") }}
+                    {{ new_claim_form.service_date(class="form-control") }}
+                  </div>
+                </div>
+                <div class="row g-2 mb-2">
+                  <div class="col-md-6">
+                    {{ new_claim_form.provider_name.label(class="form-label") }}
+                    {{ new_claim_form.provider_name(class="form-control") }}
+                  </div>
+                  <div class="col-md-3">
+                    {{ new_claim_form.invoice_number.label(class="form-label") }}
+                    {{ new_claim_form.invoice_number(class="form-control") }}
+                  </div>
+                  <div class="col-md-3">
+                    {{ new_claim_form.invoice_date.label(class="form-label") }}
+                    {{ new_claim_form.invoice_date(class="form-control") }}
+                  </div>
+                </div>
+
+                <div class="mb-2" id="opticalDescriptionItemsGroup" style="display:none;">
+                  {{ new_claim_form.optical_description_items.label(class="form-label d-block") }}
+                  {{ new_claim_form.optical_description_items(class="claim-checkbox-pills") }}
+                </div>
+                <div class="mb-2" id="dentalDescriptionItemsGroup" style="display:none;">
+                  {{ new_claim_form.dental_description_items.label(class="form-label d-block") }}
+                  {{ new_claim_form.dental_description_items(class="claim-checkbox-pills") }}
+                </div>
+                <div class="mb-2">
+                  {{ new_claim_form.description_other.label(class="form-label") }}
+                  {{ new_claim_form.description_other(class="form-control") }}
+                </div>
+              </div>
+            </div>
 
             <div id="hospitalFields" class="card mb-3" style="display:none;">
               <div class="card-body">
                 <h6 class="fw-bold mb-3"><i class="bi bi-hospital me-1"></i>Hospitalization Claim</h6>
 
-                <div class="alert alert-info py-2 px-3 small mb-3" id="hospitalAvailableBalanceBox">
+                <div class="alert claim-balance-banner py-2 px-3 small mb-3" id="hospitalAvailableBalanceBox">
+                  <i class="bi bi-check-circle me-1"></i>
                   Available Hospitalization Benefit Balance (net of tax): <strong id="hospitalAvailableBalance">—</strong>
                   <span class="text-muted">(shared with Medical &amp; HMO Premium, as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
                 </div>
 
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="chargeable_to_office" id="hospitalChargeableToOffice">
+                  <label class="form-check-label fw-bold" for="hospitalChargeableToOffice">Chargeable to Office</label>
+                  <div class="form-text">
+                    A direct company expense -- fully tax-exempt and does not reduce the employee's benefit
+                    ceiling. Shown on its own table in the Employee Ledger instead of the usual benefit
+                    breakdown. Still requires a Cash Advance below, same as every other Hospital claim.
+                  </div>
+                </div>
+
                 {% set open_advances = (cash_advances|default([])|selectattr('is_open_for_charging')|selectattr('remaining_balance', 'gt', 0)|list)|sort(attribute='date_advanced') %}
-                <div class="mb-2">
+                <div class="mb-2" id="hospitalCashAdvanceGroup">
                   <label class="form-label">Cash Advance(s) to Use to Reimburse This Claim</label>
                   {% if open_advances %}
                   <div class="border rounded p-2" style="max-height:180px; overflow-y:auto;">
@@ -377,12 +418,13 @@
                     {% endfor %}
                   </div>
                   <div class="form-text">
-                    Optional. Leave all unchecked for a straight reimbursement not charged to any cash advance.
-                    Check more than one if a single advance isn't enough -- the system automatically draws from
-                    the oldest advance first (in the order listed above), never a manually-typed split.
+                    Required -- every Hospital claim must be charged to a Cash Advance, whether or not it's
+                    also Chargeable to Office. Check more than one if a single advance isn't enough -- the
+                    system automatically draws from the oldest advance first (in the order listed above),
+                    never a manually-typed split.
                   </div>
                   {% else %}
-                  <p class="text-muted small mb-0">No open cash advances available. This claim will be a straight reimbursement.</p>
+                  <p class="text-danger small mb-0">No open cash advances available. Register one under Cash Advances first.</p>
                   {% endif %}
                 </div>
 
@@ -393,14 +435,14 @@
                   </div>
                   <div class="col-md-6">
                     <label class="form-label">Name of Patient</label>
-                    {{ new_claim_form.patient_name(class="form-control") }}
+                    {{ new_claim_form.patient_name(class="form-control", list="patientNameSuggestions") }}
                   </div>
                 </div>
 
                 <div class="row g-2 mb-2">
                   <div class="col-md-6">
                     <label class="form-label">Name of Hospital</label>
-                    {{ new_claim_form.provider_name(class="form-control") }}
+                    {{ new_claim_form.provider_name(class="form-control", list="hospitalNameSuggestions") }}
                   </div>
                 </div>
 
@@ -472,15 +514,37 @@
               </div>
             </div>
 
-            <div class="mb-2" id="amountClaimedField">
-              {{ new_claim_form.amount_claimed.label(class="form-label") }}
-              {{ new_claim_form.amount_claimed(class="form-control") }}
+            <div class="card claim-header-card mb-3" id="amountClaimedField">
+              <div class="card-body">
+                {{ new_claim_form.amount_claimed.label(class="form-label claim-field-label") }}
+                <div class="input-group claim-icon-field" style="max-width: 260px;">
+                  <span class="input-group-text">₱</span>
+                  {{ new_claim_form.amount_claimed(class="form-control") }}
+                </div>
+              </div>
             </div>
-            <div class="mb-2">
-              {{ new_claim_form.documents.label(class="form-label") }}
-              {{ new_claim_form.documents(class="form-control") }}
+            <div class="card claim-header-card mb-3" id="opticalDentalNotesField" style="display:none;">
+              <div class="card-body">
+                {{ new_claim_form.notes.label(class="form-label claim-field-label") }}
+                {{ new_claim_form.notes(class="form-control", rows="3", placeholder="Any additional notes about this claim...") }}
+              </div>
             </div>
-            <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-send-check me-1"></i>Submit Claim</button>
+            <div class="card claim-header-card mb-3">
+              <div class="card-body">
+                {{ new_claim_form.documents.label(class="form-label claim-field-label") }}
+                <label class="claim-dropzone" id="claimDropzone" for="{{ new_claim_form.documents.id }}">
+                  <i class="bi bi-cloud-arrow-up"></i>
+                  <div>Drop files here or <span class="claim-dropzone-browse">browse</span></div>
+                  <div class="claim-dropzone-hint">PDF, JPG, PNG &mdash; multiple files allowed</div>
+                </label>
+                {{ new_claim_form.documents(class="d-none", id=new_claim_form.documents.id) }}
+                <ul class="claim-uploaded-files" id="claimUploadedFiles">
+                  <li class="text-muted" id="claimUploadedFilesEmpty">No files selected yet.</li>
+                </ul>
+              </div>
+            </div>
+            <button class="btn btn-primary w-100 mt-2 claim-submit-btn" type="submit"><i class="bi bi-send-check me-1"></i>Submit Claim</button>
+            <div class="claim-security-note"><i class="bi bi-lock-fill me-1"></i>Your information is kept confidential.</div>
           </div>
         </form>
 
@@ -497,15 +561,19 @@
               <h6 class="fw-bold mb-3" id="batchHeading"><i class="bi bi-cash-stack me-1"></i>Batch Entry</h6>
               <p class="text-muted small">Medical Allowance and HMO Premium are recurring allowances paid to many employees at once, so both use this same payroll-style batch screen.</p>
               <div class="row mb-2 align-items-end">
-                <div class="col-md-4">
+                <div class="col-md-3">
                   <label class="form-label">Claim Year</label>
                   <input type="number" name="claim_year" id="batchClaimYear" class="form-control" value="{{ new_claim_form.claim_year.data }}">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
+                  <label class="form-label">CBA Year</label>
+                  <input type="text" name="cba_year" id="batchCbaYear" class="form-control" placeholder="e.g. 2024-2026">
+                </div>
+                <div class="col-md-3">
                   <label class="form-label">Default Amount (&#8369;)</label>
                   <input type="number" step="0.01" min="0" id="batchDefaultAmount" class="form-control" placeholder="e.g. 2000.00">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                   <button type="button" id="applyDefaultAmountBtn" class="btn btn-outline-secondary w-100">Apply to Checked</button>
                 </div>
               </div>
@@ -549,128 +617,6 @@
           </div>
         </form>
 
-        {% if optical_dental_form %}
-        <form method="post" action="{{ url_for('claims.new_optical_dental') }}" enctype="multipart/form-data" id="opticalDentalForm" style="display:none;">
-          {{ new_claim_form.csrf_token }}
-          <div class="card mb-3">
-            <div class="card-body">
-              <div class="alert alert-warning d-none alert-dismissible" role="alert" id="opticalDentalIncompleteWarning">
-                <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-              </div>
-              <h6 class="fw-bold mb-3"><i class="bi bi-file-earmark-medical-fill me-1"></i>Dental &amp; Optical Reimbursement Form</h6>
-              <p class="text-muted small">Filed together as one entry, matching the printable form. Fill in either side, or both -- if you fill in a side, it needs to be complete; a completely blank side is skipped and no claim is created for it. If both are filled in, they share one control number and display/print together.</p>
-
-              <div class="row g-2 mb-2">
-                <div class="col-md-4 position-relative">
-                  {{ optical_dental_form.employee_id.label(class="form-label", for_="opticalDentalEmployeeSearchInput") }}
-                  <input type="text" class="form-control" id="opticalDentalEmployeeSearchInput" placeholder="Type to search by name..." autocomplete="off">
-                  {{ optical_dental_form.employee_id(class="form-select d-none", id="opticalDentalEmployeeSelect") }}
-                  <div id="opticalDentalEmployeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
-                  {% for e in optical_dental_form.employee_id.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                </div>
-                <div class="col-md-4">
-                  {{ optical_dental_form.claim_year.label(class="form-label") }}
-                  {{ optical_dental_form.claim_year(class="form-control") }}
-                  {% for e in optical_dental_form.claim_year.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                </div>
-                <div class="col-md-4">
-                  {{ optical_dental_form.rv_number.label(class="form-label") }}
-                  {{ optical_dental_form.rv_number(class="form-control") }}
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="col-md-6 border-end">
-                  <h6 class="text-center fw-bold">OPTICAL BENEFIT</h6>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_amount_claimed.label(class="form-label") }}
-                    {{ optical_dental_form.optical_amount_claimed(class="form-control", id="opticalAmountInput") }}
-                    {% for e in optical_dental_form.optical_amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <table class="table table-sm mb-2">
-                    <tr><th>Total (Claimed)</th><td class="text-end" id="opticalBreakdownTotal">0.00</td></tr>
-                    <tr><th>Available Benefit</th><td class="text-end" id="opticalBreakdownAvailable">—</td></tr>
-                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="opticalBreakdownNontaxable">0.00</td></tr>
-                    <tr><th>Taxable Portion</th><td class="text-end" id="opticalBreakdownTaxable">0.00</td></tr>
-                    <tr><th>Tax</th><td class="text-end" id="opticalBreakdownTax">0.00</td></tr>
-                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="opticalBreakdownReimbursable">0.00</td></tr>
-                  </table>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_provider_name.label(class="form-label") }}
-                    {{ optical_dental_form.optical_provider_name(class="form-control") }}
-                    {% for e in optical_dental_form.optical_provider_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_invoice_number.label(class="form-label") }}
-                    {{ optical_dental_form.optical_invoice_number(class="form-control") }}
-                    {% for e in optical_dental_form.optical_invoice_number.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_invoice_date.label(class="form-label") }}
-                    {{ optical_dental_form.optical_invoice_date(class="form-control") }}
-                    {% for e in optical_dental_form.optical_invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_description_items.label(class="form-label d-block") }}
-                    {{ optical_dental_form.optical_description_items() }}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.optical_description_other.label(class="form-label") }}
-                    {{ optical_dental_form.optical_description_other(class="form-control") }}
-                  </div>
-                </div>
-                <div class="col-md-6">
-                  <h6 class="text-center fw-bold">DENTAL BENEFIT</h6>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_amount_claimed.label(class="form-label") }}
-                    {{ optical_dental_form.dental_amount_claimed(class="form-control", id="dentalAmountInput") }}
-                    {% for e in optical_dental_form.dental_amount_claimed.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <table class="table table-sm mb-2">
-                    <tr><th>Total (Claimed)</th><td class="text-end" id="dentalBreakdownTotal">0.00</td></tr>
-                    <tr><th>Available Benefit</th><td class="text-end" id="dentalBreakdownAvailable">—</td></tr>
-                    <tr><th>Non-Taxable Benefit (de-minimis)</th><td class="text-end" id="dentalBreakdownNontaxable">0.00</td></tr>
-                    <tr><th>Taxable Portion</th><td class="text-end" id="dentalBreakdownTaxable">0.00</td></tr>
-                    <tr><th>Tax</th><td class="text-end" id="dentalBreakdownTax">0.00</td></tr>
-                    <tr class="table-active"><th>Reimbursable (net of tax)</th><td class="text-end fw-bold" id="dentalBreakdownReimbursable">0.00</td></tr>
-                  </table>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_provider_name.label(class="form-label") }}
-                    {{ optical_dental_form.dental_provider_name(class="form-control") }}
-                    {% for e in optical_dental_form.dental_provider_name.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_invoice_number.label(class="form-label") }}
-                    {{ optical_dental_form.dental_invoice_number(class="form-control") }}
-                    {% for e in optical_dental_form.dental_invoice_number.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_invoice_date.label(class="form-label") }}
-                    {{ optical_dental_form.dental_invoice_date(class="form-control") }}
-                    {% for e in optical_dental_form.dental_invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_description_items.label(class="form-label d-block") }}
-                    {{ optical_dental_form.dental_description_items() }}
-                  </div>
-                  <div class="mb-2">
-                    {{ optical_dental_form.dental_description_other.label(class="form-label") }}
-                    {{ optical_dental_form.dental_description_other(class="form-control") }}
-                  </div>
-                </div>
-              </div>
-
-              <div class="mb-2">
-                {{ optical_dental_form.documents.label(class="form-label") }}
-                {{ optical_dental_form.documents(class="form-control") }}
-              </div>
-              <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-send-check me-1"></i>Submit Optical &amp; Dental Claim</button>
-            </div>
-          </div>
-        </form>
-        {% endif %}
       </div>
     </div>
   </div>
@@ -803,21 +749,22 @@
       </div>
     </div>
 
-    <form method="post" action="{{ url_for('claims.generate_payroll') }}">
+    {% if current_user.role in ['payroll', 'admin', 'tax_compliance'] or current_user.has_capability('generate_payroll') %}
+    <form method="post" action="{{ url_for('claims.generate_payroll') }}" id="payrollGenerateForm">
       <div class="row mb-2">
         <div class="col-md-4">
           <input type="text" name="period_label" class="form-control" placeholder="Period label (e.g. August 2026)">
         </div>
         <div class="col-md-4">
-          <button type="submit" class="btn btn-primary"><i class="bi bi-gear me-1"></i>Generate Payroll Batch</button>
+          <button type="submit" class="btn btn-primary" id="payrollGenerateBtn" disabled><i class="bi bi-gear me-1"></i>Generate Payroll Batch</button>
         </div>
       </div>
       <table class="table table-bordered bg-white">
-        <thead><tr><th></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
+        <thead><tr><th style="width:3%"><input type="checkbox" id="payrollSelectAll" {{ '' if payroll_claims else 'disabled' }}></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
         <tbody>
         {% for c in payroll_claims %}
           <tr>
-            <td><input type="checkbox" name="claim_ids" value="{{ c.ids_csv }}"></td>
+            <td><input type="checkbox" class="payroll-claim-check" name="claim_ids" value="{{ c.ids_csv }}"></td>
             <td>{{ c.benefit_label }}{% if c.is_group and c.spans_multiple_employees %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
             <td>{{ c.form_number or '—' }}</td>
             <td>{{ c.employee_display }}</td>
@@ -835,6 +782,7 @@
         </tbody>
       </table>
     </form>
+    {% endif %}
 
     <h5 class="fw-bold mt-4"><i class="bi bi-archive me-2"></i>Payroll Batches</h5>
     <table class="table table-bordered bg-white">
@@ -851,6 +799,38 @@
         </tr>
       {% else %}
         <tr><td colspan="6" class="text-muted text-center">No payroll batches yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if returned_claims is defined %}
+  <div class="tab-pane fade {{ 'show active' if active_tab == 'returned' else '' }}" id="returned-pane" role="tabpanel">
+    <p class="text-muted">Claims that were disapproved or flagged, returned to the Preparer for revision.</p>
+    <table class="table table-bordered bg-white">
+      <thead><tr>
+        <th>Benefit Type</th><th>Control No.</th><th>Employee</th><th>Returned By</th><th>Date Returned</th><th>Days on Process</th><th></th>
+      </tr></thead>
+      <tbody>
+      {% for c in returned_claims %}
+        <tr>
+          <td>{{ c.benefit_label }}</td>
+          <td>{{ c.form_number or '—' }}</td>
+          <td>{{ c.employee_display }}</td>
+          <td>{{ c.returned_by.full_name if c.returned_by else '—' }}</td>
+          <td>{{ c.returned_at.strftime('%Y-%m-%d') if c.returned_at else '—' }}</td>
+          <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
+          <td>
+            {% if current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.first.prepared_by_id == current_user.id) %}
+            <a class="btn btn-sm btn-primary" href="{{ url_for('claims.resubmit_claim', claim_id=c.first.id) }}"><i class="bi bi-send-check-fill"></i> Resubmit</a>
+            {% else %}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.first.id) }}">View</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="text-muted text-center">No claims currently returned for revision.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -977,7 +957,40 @@
               {% elif advance.status == 'liquidated' %}
               <tr><th>Liquidation Confirmed By</th><td colspan="3">{{ advance.liquidated_by.full_name if advance.liquidated_by else '—' }} on {{ advance.liquidated_at.strftime('%Y-%m-%d') if advance.liquidated_at else '' }}</td></tr>
               {% endif %}
+              {% if advance.liquidation_number %}
+              <tr><th>Liquidation No.</th><td colspan="3">{{ advance.liquidation_number }}</td></tr>
+              {% endif %}
             </table>
+
+            {% if advance.status == 'open' and current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
+            <form method="post" action="{{ url_for('claims.update_cash_advance_return_info', advance_id=advance.id) }}" class="row g-2 align-items-end mb-3">
+              {{ cash_advance_form.csrf_token }}
+              <div class="col-auto">
+                <label class="form-label small mb-0">Amount Returned</label>
+                <input type="number" step="0.01" min="0" name="return_amount" class="form-control form-control-sm" style="width:140px;"
+                       value="{{ advance.return_amount if advance.return_amount is not none else (advance.total_recoverable if advance.total_recoverable > 0 else '') }}">
+              </div>
+              <div class="col-auto">
+                <label class="form-label small mb-0">OR Number</label>
+                <input type="text" name="return_or_number" class="form-control form-control-sm" style="width:160px;" value="{{ advance.return_or_number or '' }}">
+              </div>
+              <div class="col-auto">
+                <label class="form-label small mb-0">OR Date</label>
+                <input type="date" name="return_or_date" class="form-control form-control-sm" value="{{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '' }}">
+              </div>
+              <div class="col-auto">
+                <button type="submit" class="btn btn-sm btn-outline-secondary fw-bold">
+                  <i class="bi bi-save me-1"></i>Save Return Info
+                </button>
+              </div>
+              <div class="col-12">
+                <div class="form-text mb-0">
+                  {% if advance.total_recoverable > 0 %}Suggested amount to return: {{ advance.total_recoverable|money }}. {% endif %}
+                  Required, once there's an unused balance to return, before this CV's Liquidation Form can be printed or it can be marked as liquidated.
+                </div>
+              </div>
+            </form>
+            {% endif %}
 
             <div class="d-flex gap-2 mb-3 flex-wrap">
               <a class="btn btn-sm btn-outline-primary fw-bold" href="{{ url_for('claims.cash_advance_liquidation', advance_id=advance.id) }}" target="_blank">
@@ -994,7 +1007,7 @@
               </form>
               {% endif %}
 
-              {% if advance.status == 'pending_liquidation' and current_user.role in ['audit', 'admin', 'tax_compliance'] %}
+              {% if advance.status == 'pending_liquidation' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
               <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}" id="confirmLiquidationForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-success fw-bold"
@@ -1037,7 +1050,7 @@
             <table class="table table-sm table-bordered">
               <thead><tr><th>Control No.</th><th>Employee</th><th>Patient</th><th class="text-end">Amount Charged to This CV</th><th>Status</th><th></th></tr></thead>
               <tbody>
-              {% for charge in advance.charges %}
+              {% for charge in advance.charges if charge.claim is not none %}
                 {% set c = charge.claim %}
                 <tr class="{{ 'text-muted' if c.is_cancelled else '' }}">
                   <td>{{ c.form_number or '—' }}</td>
@@ -1068,10 +1081,14 @@
   <div class="tab-pane fade {{ 'show active' if active_tab == 'adjustments' else '' }}" id="adjustments-pane" role="tabpanel">
     <p class="text-muted small">
       The tax engine freezes a claim's figures the moment they're first computed -- cancelling or correcting some
-      OTHER claim never rewrites them. When that freeze leaves a claim's on-file figures diverging from what the
-      de-minimis/ceiling allocation would be if recomputed today, it shows up below as a detected gap. Review each
-      one and, if it's real, create an adjustment entry -- it settles the difference through its own Adjustment
-      Payroll rather than silently changing the original claim.
+      OTHER claim never rewrites them (whether that shifts its ceiling/benefit allocation, its tax, or both). When
+      that freeze leaves a claim's on-file figures diverging from what a fresh recompute would show today, it
+      shows up below as a detected gap, for review regardless of the claim's stage. A claim that hasn't been paid
+      yet is still correctable directly -- reopen Checker/Audit review to fix and re-approve it, or revert it and
+      return it to the Preparer -- so a fresh Check/Audit re-freezes it correctly, no adjustment entry needed. Once
+      a claim has actually been paid, that's no longer possible, so creating an adjustment entry becomes the way to
+      settle the difference -- as its own Adjustment Payroll, whether reimbursable to the employee or chargeable
+      against their next payroll, rather than silently changing the original claim.
     </p>
 
     <h6 class="fw-bold text-uppercase text-muted small mt-3">Detected Gaps</h6>
@@ -1093,11 +1110,19 @@
             <div class="small fw-normal text-muted">{{ 'Reimbursable' if gap.delta_net_reimbursable > 0 else 'Chargeable' }}</div>
           </td>
           <td>
+            {% if gap.claim.status in ('paid', 'closed') %}
             <form method="post" action="{{ url_for('claims.create_adjustment', claim_id=gap.claim.id) }}" class="d-inline">
               <button type="submit" class="btn btn-sm btn-warning fw-bold" onclick="return confirm('Create an adjustment entry for Claim #{{ gap.claim.id }} ({{ '%.2f'|format(gap.delta_net_reimbursable) }})?')">
                 <i class="bi bi-plus-circle"></i> Create Adjustment Entry
               </button>
             </form>
+            {% elif gap.claim.status == 'payroll_generated' %}
+            <span class="text-muted small">Not yet paid -- have Payroll revert it out of its batch, then Audit correct/re-approve or return it to the Preparer.</span>
+            {% elif gap.claim.status == 'audited' %}
+            <span class="text-muted small">Not yet paid -- reopen <a href="{{ url_for('claims.audit_review', claim_id=gap.claim.id) }}">Audit/Correct</a> to fix and re-approve, or return it to the Preparer.</span>
+            {% else %}
+            <span class="text-muted small">Not yet audited -- correct it through the normal Checker/Audit review.</span>
+            {% endif %}
           </td>
         </tr>
       {% endfor %}
@@ -1244,7 +1269,6 @@
   }
 
   attachEmployeeSearch('employeeSearchInput', 'employeeSearchSuggestions', 'employee_id');
-  attachEmployeeSearch('opticalDentalEmployeeSearchInput', 'opticalDentalEmployeeSearchSuggestions', 'opticalDentalEmployeeSelect');
 
   var genericFields = document.getElementById('genericFields');
   var singleClaimFields = document.getElementById('singleClaimFields');
@@ -1252,9 +1276,14 @@
   var batchForm = document.getElementById('recurringBenefitBatchForm');
   var batchBenefitTypeInput = document.getElementById('batchBenefitType');
   var batchHeading = document.getElementById('batchHeading');
-  var opticalDentalForm = document.getElementById('opticalDentalForm');
+  var opticalDentalFields = document.getElementById('opticalDentalFields');
+  var opticalDescriptionItemsGroup = document.getElementById('opticalDescriptionItemsGroup');
+  var dentalDescriptionItemsGroup = document.getElementById('dentalDescriptionItemsGroup');
+  var opticalDentalHeading = document.getElementById('opticalDentalHeading');
+  var opticalDentalBalanceLabel = document.getElementById('opticalDentalBalanceLabel');
   var medicalFields = document.getElementById('medicalPrescriptionFields');
   var amountClaimedField = document.getElementById('amountClaimedField');
+  var opticalDentalNotesField = document.getElementById('opticalDentalNotesField');
   var newClaimFormCol = document.getElementById('newClaimFormCol');
   var RECURRING_BENEFIT_LABELS = { medical_allowance: 'Medical Allowance', hmo_premium: 'HMO Premium' };
 
@@ -1291,27 +1320,105 @@
   }
   guardAgainstPrematureSubmit(newClaimForm, 'newClaimIncompleteWarning');
   guardAgainstPrematureSubmit(batchForm, 'batchIncompleteWarning');
-  guardAgainstPrematureSubmit(opticalDentalForm, 'opticalDentalIncompleteWarning');
+
+  // Supporting Documents dropzone -- a styled <label for="documents"> stands
+  // in front of the real (visually hidden, but still fully functional)
+  // MultipleFileField input; clicking it natively opens the file picker via
+  // the label/input association. Drag-and-drop is layered on top by writing
+  // the dropped files into the same input's FileList via DataTransfer, so
+  // there's exactly one source of truth for what actually submits.
+  (function () {
+    var dropzone = document.getElementById('claimDropzone');
+    var fileInput = dropzone ? document.getElementById(dropzone.getAttribute('for')) : null;
+    var fileList = document.getElementById('claimUploadedFiles');
+    var emptyItem = document.getElementById('claimUploadedFilesEmpty');
+    if (!dropzone || !fileInput || !fileList) return;
+
+    function renderFileList() {
+      Array.prototype.slice.call(fileList.children).forEach(function (li) {
+        if (li !== emptyItem) li.remove();
+      });
+      var files = fileInput.files || [];
+      if (!files.length) {
+        if (emptyItem) emptyItem.style.display = '';
+        return;
+      }
+      if (emptyItem) emptyItem.style.display = 'none';
+      Array.prototype.forEach.call(files, function (file) {
+        var li = document.createElement('li');
+        li.innerHTML = '<i class="bi bi-file-earmark-text"></i>' +
+          '<span>' + file.name.replace(/[<>&]/g, function (c) { return { '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]; }) + '</span>';
+        fileList.appendChild(li);
+      });
+    }
+
+    fileInput.addEventListener('change', renderFileList);
+
+    ['dragenter', 'dragover'].forEach(function (evt) {
+      dropzone.addEventListener(evt, function (e) {
+        e.preventDefault();
+        dropzone.classList.add('claim-dropzone-active');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (evt) {
+      dropzone.addEventListener(evt, function (e) {
+        e.preventDefault();
+        dropzone.classList.remove('claim-dropzone-active');
+      });
+    });
+    dropzone.addEventListener('drop', function (e) {
+      var dropped = e.dataTransfer && e.dataTransfer.files;
+      if (!dropped || !dropped.length) return;
+      var transfer = new DataTransfer();
+      Array.prototype.forEach.call(fileInput.files || [], function (f) { transfer.items.add(f); });
+      Array.prototype.forEach.call(dropped, function (f) { transfer.items.add(f); });
+      fileInput.files = transfer.files;
+      renderFileList();
+    });
+  })();
 
   var hospitalFields = document.getElementById('hospitalFields');
+
+  // service_date/provider_name are the SAME underlying form fields reused
+  // by both Hospital ("Date of Claim"/"Name of Hospital") and Optical/Dental
+  // ("Date of Purchase.../Optical Provider...") -- see ClaimForm in
+  // app/claims/forms.py. Each is rendered once per card, so the page ends
+  // up with two <input name="service_date"> (and two name="provider_name")
+  // elements; only ever one card is visible at a time, so the OTHER copy is
+  // disabled here (a disabled input is excluded from form submission
+  // entirely) to avoid submitting two values under the same field name.
+  var hospitalDuplicateFields = hospitalFields ? hospitalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
+  var opticalDentalDuplicateFields = opticalDentalFields ? opticalDentalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
 
   function applyFormMode() {
     var value = benefitSelect.value;
     var isRecurringBenefit = value === 'medical_allowance' || value === 'hmo_premium';
-    var isOpticalDental = value === 'optical_dental';
+    var isOptical = value === 'optical';
+    var isDental = value === 'dental';
+    var isOpticalOrDental = isOptical || isDental;
     var isMedical = value === 'medical';
     var isHospital = value === 'hospital';
 
-    if (singleClaimFields) singleClaimFields.style.display = (isRecurringBenefit || isOpticalDental) ? 'none' : '';
+    if (singleClaimFields) singleClaimFields.style.display = isRecurringBenefit ? 'none' : '';
     if (batchForm) batchForm.style.display = isRecurringBenefit ? '' : 'none';
     if (isRecurringBenefit) {
       if (batchBenefitTypeInput) batchBenefitTypeInput.value = value;
       if (batchHeading) batchHeading.innerHTML = '<i class="bi bi-cash-stack me-1"></i>' + RECURRING_BENEFIT_LABELS[value] + ' &mdash; Batch Entry';
     }
-    if (opticalDentalForm) opticalDentalForm.style.display = isOpticalDental ? '' : 'none';
+    if (opticalDentalFields) opticalDentalFields.style.display = isOpticalOrDental ? '' : 'none';
+    if (opticalDescriptionItemsGroup) opticalDescriptionItemsGroup.style.display = isOptical ? '' : 'none';
+    if (dentalDescriptionItemsGroup) dentalDescriptionItemsGroup.style.display = isDental ? '' : 'none';
+    if (opticalDentalHeading) {
+      opticalDentalHeading.innerHTML = '<i class="bi bi-file-earmark-medical me-1"></i>' +
+        (isDental ? 'Dental Reimbursement' : 'Optical Reimbursement');
+    }
+    if (opticalDentalBalanceLabel) opticalDentalBalanceLabel.textContent = isDental ? 'Dental' : 'Optical';
     if (medicalFields) medicalFields.style.display = isMedical ? '' : 'none';
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
+    if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
+    Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
+    Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
     // The prescription table is wide (11+ columns) -- give it the full
     // width ("landscape") instead of the narrow centered form column used
     // for every other benefit type.
@@ -1322,6 +1429,7 @@
 
     if (genericFields) genericFields.style.display = '';
     if (isHospital && typeof recomputeHospitalPreview === 'function') recomputeHospitalPreview();
+    if (isOpticalOrDental && typeof refreshOpticalDentalBalance === 'function') refreshOpticalDentalBalance();
   }
 
   benefitSelect.addEventListener('change', applyFormMode);
@@ -1399,72 +1507,23 @@
     });
   }
 
-  var opticalDentalEmployeeSelect = document.getElementById('opticalDentalEmployeeSelect');
-
-  // Total (claimed) vs Available Benefit vs the full income tax computation
-  // (Non-Taxable/Taxable/Tax) vs Reimbursable (net of tax) -- live preview
-  // for Optical/Dental, mirroring app/tax.py's OPTICAL/DENTAL branch
-  // exactly: ceiling-cap the claim first (= min of total vs available,
-  // clamped to zero once available benefit is exhausted), then split that
-  // capped gross between the remaining de-minimis pool (non-taxable) and
-  // whatever's left (taxable, marked up at the employee's rate). The server
-  // enforces all of this authoritatively at submission (rejecting a side
-  // outright once its available benefit hits zero) in claims/routes.py's
-  // new_optical_dental() -- this preview is informational only.
-  function updateBreakdown(prefix, available, remainingPool, rate) {
-    var amountInput = document.getElementById(prefix + 'AmountInput');
-    var totalEl = document.getElementById(prefix + 'BreakdownTotal');
-    var availEl = document.getElementById(prefix + 'BreakdownAvailable');
-    var nontaxableEl = document.getElementById(prefix + 'BreakdownNontaxable');
-    var taxableEl = document.getElementById(prefix + 'BreakdownTaxable');
-    var taxEl = document.getElementById(prefix + 'BreakdownTax');
-    var reimbEl = document.getElementById(prefix + 'BreakdownReimbursable');
-    if (!amountInput) return;
-    var total = parseFloat((amountInput.value || '').replace(/,/g, '')) || 0;
-    if (totalEl) totalEl.textContent = formatMoney(total);
-    if (availEl) availEl.textContent = (available === null || available === undefined) ? 'Not configured' : formatMoney(available);
-    var cappedGross = (available !== null && available !== undefined && available > 0) ? Math.min(total, available) : 0;
-    var pool = Math.max(remainingPool || 0, 0);
-    var nontaxable = Math.min(cappedGross, pool);
-    var taxable = cappedGross - nontaxable;
-    var tax = round2(taxable * (rate || 0));
-    var netReimbursable = round2(cappedGross - tax);
-    if (nontaxableEl) nontaxableEl.textContent = formatMoney(nontaxable);
-    if (taxableEl) taxableEl.textContent = formatMoney(taxable);
-    if (taxEl) taxEl.textContent = formatMoney(tax);
-    if (reimbEl) reimbEl.textContent = formatMoney(netReimbursable);
-    return nontaxable;
-  }
-
-  function refreshOpticalDentalBreakdown() {
-    var balances = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
-      ? employeeAvailableBalances[opticalDentalEmployeeSelect.value] : null;
-    var rate = opticalDentalEmployeeSelect && opticalDentalEmployeeSelect.value
-      ? parseFloat(employeeTaxRates[opticalDentalEmployeeSelect.value]) : NaN;
-    if (isNaN(rate)) rate = 0;
-    var pool = balances ? balances.deminimis_pool_remaining : 0;
-    // Optical and Dental share ONE pool, not one each -- the server (see
-    // app/tax.py's priority-ordered pool pass) processes both claims from
-    // this same combined submission against a single running total, and
-    // since they tie in priority and share one prepared_at, Optical (built
-    // first in new_optical_dental()) is always processed first. Mirror that
-    // here by decrementing the pool between the two calls instead of
-    // handing each the full remaining amount.
-    var opticalNontaxable = updateBreakdown('optical', balances ? balances.optical : null, pool, rate);
-    updateBreakdown('dental', balances ? balances.dental : null, pool - opticalNontaxable, rate);
+  // Available Optical (or Dental, whichever is selected) benefit balance --
+  // same informational reference pattern as Medical/Hospital above, just
+  // keyed off whichever of the two the benefit_type dropdown currently
+  // shows (see opticalDentalBalanceLabel in applyFormMode).
+  function refreshOpticalDentalBalance() {
+    var key = benefitSelect.value === 'dental' ? 'dental' : 'optical';
+    var fields = {};
+    fields[key] = 'opticalDentalAvailableBalance';
+    updateAvailableBalanceDisplays(employeeSelect, fields);
   }
 
   function refreshAllAvailableBalances() {
     updateAvailableBalanceDisplays(employeeSelect, { shared: 'hospitalAvailableBalance' });
     updateAvailableBalanceDisplays(employeeSelect, { shared: 'medicalAvailableBalance' });
-    refreshOpticalDentalBreakdown();
+    refreshOpticalDentalBalance();
   }
   if (employeeSelect) employeeSelect.addEventListener('change', refreshAllAvailableBalances);
-  if (opticalDentalEmployeeSelect) opticalDentalEmployeeSelect.addEventListener('change', refreshAllAvailableBalances);
-  var opticalAmountInputEl = document.getElementById('opticalAmountInput');
-  var dentalAmountInputEl = document.getElementById('dentalAmountInput');
-  if (opticalAmountInputEl) opticalAmountInputEl.addEventListener('input', refreshOpticalDentalBreakdown);
-  if (dentalAmountInputEl) dentalAmountInputEl.addEventListener('input', refreshOpticalDentalBreakdown);
   refreshAllAvailableBalances();
 
   // ============================================================
@@ -1482,6 +1541,17 @@
   var hospitalTotalBenefitPreviewEl = document.getElementById('hospitalTotalBenefitPreview');
   var hospitalBreakdownAvailableEl = document.getElementById('hospitalBreakdownAvailable');
   var hospitalBreakdownReimbursableEl = document.getElementById('hospitalBreakdownReimbursable');
+  var hospitalChargeableToOffice = document.getElementById('hospitalChargeableToOffice');
+  var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
+
+  function applyChargeableToOfficeToggle() {
+    // Chargeable to Office only changes the TAX treatment (see
+    // recomputeHospitalPreview below) -- a Cash Advance is still required
+    // either way, so the CV checklist stays visible/enabled regardless of
+    // this checkbox.
+    recomputeHospitalPreview();
+  }
+  if (hospitalChargeableToOffice) hospitalChargeableToOffice.addEventListener('change', applyChargeableToOfficeToggle);
 
   function currentSharedGrossAvailable() {
     var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
@@ -1507,6 +1577,16 @@
       totalClaim += parseFloat((input.value || '').replace(/,/g, '')) || 0;
     });
     if (hospitalTotalClaimPreviewEl) hospitalTotalClaimPreviewEl.textContent = formatMoney(totalClaim);
+
+    if (hospitalChargeableToOffice && hospitalChargeableToOffice.checked) {
+      // Fully tax-exempt, no ceiling -- mirrors app/tax.py's carve-out.
+      if (hospitalBreakdownAvailableEl) hospitalBreakdownAvailableEl.textContent = 'N/A (Chargeable to Office)';
+      if (hospitalBreakdownReimbursableEl) hospitalBreakdownReimbursableEl.textContent = formatMoney(totalClaim);
+      if (hospitalTaxPreviewEl) hospitalTaxPreviewEl.textContent = formatMoney(0);
+      if (hospitalTotalBenefitPreviewEl) hospitalTotalBenefitPreviewEl.textContent = formatMoney(totalClaim);
+      updateHospitalConfirmTally(totalClaim);
+      return;
+    }
 
     var rate = currentEmployeeTaxRate();
     var availableGross = currentSharedGrossAvailable();
@@ -1560,7 +1640,7 @@
       '<td><input type="date" class="form-control form-control-sm" name="hospital_item_date"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="hospital_item_invoice_number"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="hospital_item_supplier_name"></td>' +
-      '<td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1"></textarea></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="hospital_item_particulars" list="hospitalParticularsSuggestions"></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end hospital-amount-input" name="hospital_item_amount"></td>' +
       '<td><button type="button" class="btn btn-sm btn-outline-danger hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>';
     hospitalItemsTableBody.appendChild(row);
@@ -1873,7 +1953,7 @@
     if (!rxItemsTableBody) return;
     var row = document.createElement('tr');
     row.innerHTML =
-      '<td><textarea class="form-control form-control-sm" name="rx_item_particulars" rows="1"></textarea></td>' +
+      '<td><input type="text" class="form-control form-control-sm" name="rx_item_particulars" list="medicineSuggestions"></td>' +
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-dosage-input" name="rx_item_dosage_per_day"></td>' +
       '<td><input type="text" class="form-control form-control-sm rx-unit-input" name="rx_item_dosage_unit" placeholder="tablet"></td>' +
       '<td><input type="number" min="1" class="form-control form-control-sm rx-period-input" name="rx_item_prescribed_period_days"></td>' +
@@ -1881,7 +1961,7 @@
       '<td class="rx-max-benefit-cell text-muted small">&mdash;</td>' +
       '<td><input type="text" class="form-control form-control-sm rx-invoice-input" name="rx_item_invoice_number"></td>' +
       '<td><input type="date" class="form-control form-control-sm" name="rx_item_invoice_date"></td>' +
-      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_item_brand"></td>' +
+      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_item_brand" list="medicineBrandSuggestions"></td>' +
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-qty-input" name="rx_item_quantity_claimed"></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_item_amount"></td>' +
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_item_supplier_vat_registered" value="yes" title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
@@ -2193,6 +2273,41 @@
 </script>
 {% endif %}
 
+{% if current_user.role in ['payroll', 'admin', 'tax_compliance'] or current_user.has_capability('generate_payroll') %}
+<script>
+(function () {
+  var selectAll = document.getElementById('payrollSelectAll');
+  var generateBtn = document.getElementById('payrollGenerateBtn');
+  var generateForm = document.getElementById('payrollGenerateForm');
+  if (!selectAll || !generateBtn) return;
+
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.payroll-claim-check'));
+
+  function refresh() {
+    var checkedCount = checks.filter(function (c) { return c.checked; }).length;
+    generateBtn.disabled = checkedCount === 0;
+    selectAll.checked = checkedCount > 0 && checkedCount === checks.length;
+  }
+
+  selectAll.addEventListener('change', function () {
+    checks.forEach(function (c) { c.checked = selectAll.checked; });
+    refresh();
+  });
+
+  checks.forEach(function (c) { c.addEventListener('change', refresh); });
+
+  if (generateForm) {
+    generateForm.addEventListener('submit', function (e) {
+      var checkedCount = checks.filter(function (c) { return c.checked; }).length;
+      if (checkedCount === 0) e.preventDefault();
+    });
+  }
+
+  refresh();
+})();
+</script>
+{% endif %}
+
 <script>
 (function () {
   function initTableSearch(inputId, tbodyId, noMatchId) {
@@ -2219,36 +2334,6 @@
   initTableSearch('checkerQueueSearch', 'checkerQueueTableBody', 'checkerQueueNoMatch');
   initTableSearch('auditQueueSearch', 'auditQueueTableBody', 'auditQueueNoMatch');
   initTableSearch('batchEmployeeSearch', 'batchEmployeeTableBody', null);
-
-  // Remembers whichever benefit type was last picked on All Claims, purely
-  // as a same-tab convenience -- if a later page load (e.g. after a failed
-  // New Claim submission re-renders the whole Workspace with the New Claim
-  // tab active) lands on All Claims' bare picker with no ?benefit_type in
-  // this particular request, offer a one-click way back instead of forcing
-  // the user to remember and re-click their type. Never touches which tab
-  // is actually active on load -- that stays exactly what the server sent.
-  try {
-    var rememberEl = document.querySelector('[data-remember-benefit-type]');
-    if (rememberEl) {
-      sessionStorage.setItem('allClaimsBenefitType', JSON.stringify({
-        value: rememberEl.getAttribute('data-remember-benefit-type'),
-        label: rememberEl.getAttribute('data-remember-benefit-label'),
-      }));
-    }
-    var resumeEl = document.getElementById('allClaimsResume');
-    if (resumeEl) {
-      var saved = JSON.parse(sessionStorage.getItem('allClaimsBenefitType') || 'null');
-      if (saved && saved.value) {
-        var url = '{{ url_for("claims.index", tab="all") }}' + '&benefit_type=' + encodeURIComponent(saved.value);
-        resumeEl.textContent = 'Continue browsing: ';
-        var resumeLink = document.createElement('a');
-        resumeLink.href = url;
-        resumeLink.textContent = saved.label;
-        resumeEl.appendChild(resumeLink);
-        resumeEl.style.display = '';
-      }
-    }
-  } catch (e) { /* sessionStorage unavailable (private browsing, etc.) -- picker still works without it */ }
 })();
 </script>
 

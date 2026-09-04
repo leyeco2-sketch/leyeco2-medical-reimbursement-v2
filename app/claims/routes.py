@@ -2,7 +2,7 @@ import csv
 import io
 import os
 from datetime import datetime, date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
 from flask import (
     Blueprint, render_template, redirect, url_for, flash, request,
@@ -18,10 +18,10 @@ from app.models import (
     PayrollBatch, Role, ClaimStatus, BenefitType, FormSignatories, FormSignatoryCategory,
     Prescription, PrescriptionItem, ClaimPrescriptionCharge, PrescriptionCorrection,
     CashAdvance, ClaimHospitalCharge, ClaimCashAdvanceCharge, CashAdvanceStatus,
-    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus,
+    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus, Capability,
 )
 from app.claims.forms import (
-    ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm, OpticalDentalForm,
+    ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm,
     CashAdvanceForm,
 )
 from app.utils import roles_required, current_year
@@ -29,7 +29,7 @@ from app.tax import (
     recalc_employee_year, HARD_LOCKED_STATUSES, ledger_summary_for_employee,
     detect_adjustment_gaps, detect_all_adjustment_gaps,
 )
-from app.form_numbering import assign_form_number, assign_batch_form_number
+from app.form_numbering import assign_form_number, assign_batch_form_number, assign_liquidation_number
 from app.prescriptions import (
     find_overlapping_item, compute_item_max, compute_gross_benefit,
     assign_prescription_control_number, recompute_max_after_dosage_change, normalize_unit,
@@ -262,12 +262,67 @@ class _ClaimEntry:
         statuses = {c.status for c in self.claims}
         return statuses.pop() if len(statuses) == 1 else "mixed"
 
+    _STATUS_LABELS = {
+        ClaimStatus.SUBMITTED.value: "Still with Checker",
+        ClaimStatus.CHECKED.value: "Still with Audit",
+        ClaimStatus.AUDITED.value: "Ready for Payroll",
+        ClaimStatus.PAYROLL_GENERATED.value: "In Payroll",
+        ClaimStatus.PAID.value: "Paid",
+        ClaimStatus.CLOSED.value: "Closed",
+        ClaimStatus.CANCELLED.value: "Cancelled",
+        ClaimStatus.RETURNED.value: "Returned for Revision",
+        "mixed": "Mixed",
+    }
+
+    @property
+    def status_label(self):
+        # A Hospital claim never actually reaches Payroll -- it settles when
+        # its Cash Advance's liquidation is confirmed instead (see
+        # claims.confirm_cash_advance_liquidation), so "Ready for Payroll"
+        # would be misleading here. Hospital claims never share a form_number
+        # with any other benefit type, so self.first is safe to check
+        # directly even for a grouped entry.
+        if self.status == ClaimStatus.AUDITED.value and self.first.benefit_type == BenefitType.HOSPITAL.value:
+            return "Waiting for Liquidation"
+        return self._STATUS_LABELS.get(self.status, self.status)
+
+    # The timestamp each status was actually entered at -- the moment the
+    # claim started waiting on whoever's named in _STATUS_LABELS above.
+    _STAGE_START_ATTR = {
+        ClaimStatus.SUBMITTED.value: "prepared_at",
+        ClaimStatus.CHECKED.value: "checked_at",
+        ClaimStatus.AUDITED.value: "audited_at",
+        ClaimStatus.RETURNED.value: "returned_at",
+    }
+
+    @property
+    def processing_days(self):
+        """Days elapsed since this claim entered its CURRENT stage -- i.e.
+        how long it's been sitting with whoever's next in line, per the
+        wording in status_label. None (rendered as "--") once a claim is no
+        longer waiting on anyone (paid/closed/cancelled), or for a grouped
+        row spanning more than one status ("mixed") where a single stage
+        start wouldn't mean anything."""
+        status = self.status
+        stage_start = None
+        if status in self._STAGE_START_ATTR:
+            stage_start = getattr(self.first, self._STAGE_START_ATTR[status])
+        elif status == ClaimStatus.PAYROLL_GENERATED.value:
+            batch = self.first.payroll_batch
+            stage_start = batch.generated_at if batch else None
+        if not stage_start:
+            return None
+        return (datetime.utcnow() - stage_start).days
+
 
 def _optical_dental_sibling(claim):
-    """The other half of an Optical & Dental merged entry (see
-    claims.new_optical_dental), if any -- same control number, the other of
-    the two benefit types. None for every other benefit type, and for a
-    legacy standalone Optical/Dental claim with no shared sibling."""
+    """The other half of a historical combined Optical & Dental submission,
+    if any -- same control number, the other of the two benefit types.
+    Optical and Dental are filed as fully independent claims going forward
+    (each with its own control number, see app/form_numbering.py), so this
+    only ever finds a match for claims filed before that change; a new
+    Optical or Dental claim never shares a form_number with anything and
+    always returns None here, by construction, not as a special case."""
     if claim.benefit_type not in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value) or not claim.form_number:
         return None
     sibling_type = BenefitType.DENTAL.value if claim.benefit_type == BenefitType.OPTICAL.value else BenefitType.OPTICAL.value
@@ -384,31 +439,9 @@ def _parse_claim_ids(raw_values):
     return ids
 
 
-def _new_claim_benefit_type_choices():
-    """Replaces the standalone Optical and Dental options with one combined
-    "Optical & Dental" entry ("optical_dental") -- the two Claim rows it
-    creates are still plain 'optical'/'dental' records underneath, exactly
-    as everywhere else in the app (AuditForm, dashboards, ...), so this only
-    touches choice LISTS that want the merged option, never
-    BenefitType.choices() itself.
-
-    Two independent callers, both wanting the same merge for their own
-    reason: the New Claim form's benefit_type dropdown (filing), and the
-    All Claims tab's benefit-type picker in _build_workspace_context
-    (browsing -- see its "optical_dental" branch there, which is what
-    actually maps this synthetic value back to a real Claim.benefit_type
-    filter). This function itself stays pure/static either way -- it reads
-    no request or user state -- so it's safe to share, but a future change
-    that makes it filing-specific (e.g. hiding a type the current user
-    can't file) would need its own browsing-side equivalent instead of
-    being bolted on here."""
-    choices = [c for c in BenefitType.choices() if c[0] not in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)]
-    insert_at = next((i for i, c in enumerate(choices) if c[0] == BenefitType.MEDICAL.value), len(choices))
-    choices.insert(insert_at, ("optical_dental", "Optical & Dental"))
-    return choices
 
 
-def _build_workspace_context(active_tab="all", claim_form_override=None, optical_dental_form_override=None):
+def _build_workspace_context(active_tab="all", claim_form_override=None):
     """Shared by index() and new()'s validation-failure paths so both land on the
     same tabbed Claims Workspace (All Claims / New Claim / Audit Queue / Payroll)
     instead of bouncing the user out to a separate standalone page.
@@ -417,40 +450,31 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
     user can browse any claim, any status, any preparer, same as Admin always
     could (the Checker/Audit/Payroll queues below are separate, role-scoped
     views for actually acting on a claim at its current workflow stage; this
-    tab is pure browsing/reference, not a work queue). It also shows nothing
-    until a benefit type is picked (or "All Types" is chosen explicitly),
-    rather than dumping every claim into one flat table -- both so the page
-    stays useful once there are hundreds of claims across every type, and so
-    a claim is easy to find without a benefit-type-blind text search."""
-    # Optical and Dental are picked as one combined "Optical & Dental" entry
-    # here, same merge _new_claim_benefit_type_choices() already does for the
-    # New Claim dropdown -- they're still two separate Claim rows underneath
-    # (filed together, sharing one control number when both sides are filled
-    # in), this only affects which button browses them.
-    browse_choices = _new_claim_benefit_type_choices()
+    tab is pure browsing/reference, not a work queue). It shows every claim,
+    every type, by default -- grouped by benefit type then by control number,
+    reading top-to-bottom like the printed control-number register -- with
+    the benefit-type buttons above the table narrowing it down to one type
+    on request, rather than requiring a type to be picked before anything
+    shows at all."""
+    browse_choices = BenefitType.choices()
+    type_order = {value: i for i, (value, _label) in enumerate(browse_choices)}
+    valid_types = set(type_order)
     selected_benefit_type = request.args.get("benefit_type") or None
-    claims = None
     if selected_benefit_type == "__all__":
-        # Same priority-order grouping as before, when everything was shown
-        # at once -- kept as an explicit opt-in rather than the default.
+        selected_benefit_type = None  # old sentinel for "no filter" -- kept accepted for any bookmarked link
+    elif selected_benefit_type not in valid_types:
+        selected_benefit_type = None  # ignore a bogus/unrecognized value the same as none at all
+
+    if selected_benefit_type is None:
         claims = sorted(
             _group_claims_for_display(Claim.query.all()),
-            key=lambda e: (BenefitType(e.first.benefit_type).priority, e.first.benefit_type, -max(e.ids)),
+            key=lambda e: (type_order.get(e.first.benefit_type, len(type_order)), e.first.form_number or ""),
         )
-    elif selected_benefit_type == "optical_dental":
-        claims = sorted(
-            _group_claims_for_display(
-                Claim.query.filter(Claim.benefit_type.in_([BenefitType.OPTICAL.value, BenefitType.DENTAL.value])).all()
-            ),
-            key=lambda e: -max(e.ids),
-        )
-    elif selected_benefit_type in {value for value, _label in browse_choices}:
+    else:
         claims = sorted(
             _group_claims_for_display(Claim.query.filter_by(benefit_type=selected_benefit_type).all()),
             key=lambda e: -max(e.ids),
         )
-    else:
-        selected_benefit_type = None  # ignore a bogus/unrecognized value the same as none at all
 
     context = {
         "claims": claims,
@@ -502,6 +526,47 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             }
             for rx in Prescription.query.order_by(Prescription.date_issued.desc()).all()
         ]
+        # Suggestion/autocomplete <datalist> sources for the New Claim form
+        # only (medicine Particulars/Brand/Doctor's Name, Hospital
+        # Particulars/Patient Name/Name of Hospital) -- gated to that tab
+        # since every other Claims Workspace tab (All Claims, Checker,
+        # Audit, Payroll, Cash Advances, Adjustments) is a full page load of
+        # its own (no client-side tab switching -- see workspace.html) and
+        # never renders these datalists, so computing all 6 distinct-value
+        # queries on every one of those loads was pure waste.
+        if active_tab == "new":
+            context["medicine_suggestions"] = [
+                row[0] for row in db.session.query(PrescriptionItem.particulars)
+                .filter(PrescriptionItem.particulars.isnot(None), PrescriptionItem.particulars != "")
+                .distinct().order_by(PrescriptionItem.particulars).limit(500).all()
+            ]
+            context["doctor_name_suggestions"] = [
+                row[0] for row in db.session.query(Prescription.doctor_name)
+                .filter(Prescription.doctor_name.isnot(None), Prescription.doctor_name != "")
+                .distinct().order_by(Prescription.doctor_name).limit(500).all()
+            ]
+            context["medicine_brand_suggestions"] = [
+                row[0] for row in db.session.query(ClaimPrescriptionCharge.brand)
+                .filter(ClaimPrescriptionCharge.brand.isnot(None), ClaimPrescriptionCharge.brand != "")
+                .distinct().order_by(ClaimPrescriptionCharge.brand).limit(500).all()
+            ]
+            context["hospital_particulars_suggestions"] = [
+                row[0] for row in db.session.query(ClaimHospitalCharge.particulars)
+                .filter(ClaimHospitalCharge.particulars.isnot(None), ClaimHospitalCharge.particulars != "")
+                .distinct().order_by(ClaimHospitalCharge.particulars).limit(500).all()
+            ]
+            context["patient_name_suggestions"] = [
+                row[0] for row in db.session.query(Claim.patient_name)
+                .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                        Claim.patient_name.isnot(None), Claim.patient_name != "")
+                .distinct().order_by(Claim.patient_name).limit(500).all()
+            ]
+            context["hospital_name_suggestions"] = [
+                row[0] for row in db.session.query(Claim.provider_name)
+                .filter(Claim.benefit_type == BenefitType.HOSPITAL.value,
+                        Claim.provider_name.isnot(None), Claim.provider_name != "")
+                .distinct().order_by(Claim.provider_name).limit(500).all()
+            ]
         employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in all_employees]
         if not employee_choices:
             context["no_employees"] = True
@@ -510,26 +575,10 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             context["new_claim_form"] = claim_form_override
         elif employee_choices:
             form = ClaimForm()
-            form.benefit_type.choices = _new_claim_benefit_type_choices()
             form.employee_id.choices = employee_choices
             if not form.claim_year.data:
                 form.claim_year.data = current_year()
-            # Re-rendering after a failed Optical & Dental submission -- keep
-            # the dropdown on "Optical & Dental" so the combined form (with
-            # its validation errors) stays visible instead of the page
-            # silently reverting to whatever the dropdown's first option is.
-            if optical_dental_form_override is not None:
-                form.benefit_type.data = "optical_dental"
             context["new_claim_form"] = form
-
-        if optical_dental_form_override is not None:
-            context["optical_dental_form"] = optical_dental_form_override
-        elif employee_choices:
-            od_form = OpticalDentalForm()
-            od_form.employee_id.choices = employee_choices
-            if not od_form.claim_year.data:
-                od_form.claim_year.data = current_year()
-            context["optical_dental_form"] = od_form
 
     if current_user.role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         checker_claims = Claim.query.filter_by(status=ClaimStatus.SUBMITTED.value).order_by(Claim.prepared_at).all()
@@ -543,14 +592,42 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
             _group_claims_for_display(audit_claims), key=lambda e: e.first.checked_at or datetime.min
         )
 
-    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        payroll_claims = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).order_by(Claim.audited_at).all()
+    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # Cashier can see this tab too (they need the Payroll Batches list
+        # to reach payroll_detail and mark one Paid) but can't generate a
+        # batch -- see the Generate Payroll Batch section's own role gate in
+        # workspace.html. Hospital claims never reach Payroll -- they're
+        # charged to a Cash Advance and settle when that CV's liquidation is
+        # confirmed instead (see claims.confirm_cash_advance_liquidation),
+        # or, if Chargeable to Office, they're already tax-exempt and
+        # outside this whole workflow.
+        payroll_claims = Claim.query.filter(
+            Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
+        ).order_by(Claim.audited_at).all()
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
         )
         context["payroll_batches"] = PayrollBatch.query.order_by(PayrollBatch.generated_at.desc()).all()
 
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        # A Preparer only ever needs to act on their OWN returned claims;
+        # Admin/TCO see every one, for oversight (same broad-access pattern
+        # as every other tab here).
+        returned_query = Claim.query.filter_by(status=ClaimStatus.RETURNED.value)
+        if current_user.role == Role.PREPARER.value:
+            returned_query = returned_query.filter_by(prepared_by_id=current_user.id)
+        context["returned_claims"] = sorted(
+            _group_claims_for_display(returned_query.all()), key=lambda e: e.first.returned_at or datetime.min
+        )
+
+    if current_user.role in (
+        Role.PREPARER.value, Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    ):
+        # Audit/Bookkeeper need this tab for its Confirm Liquidation button
+        # (see claims.confirm_cash_advance_liquidation) -- the "Register a
+        # Cash Advance" form is really a Preparer action, but showing it to
+        # Audit/Bookkeeper too is harmless (new_cash_advance's own role
+        # gate still rejects them if they somehow submitted it).
         context["cash_advance_form"] = CashAdvanceForm(formdata=None)
         all_advances = CashAdvance.query.order_by(CashAdvance.date_advanced.desc()).all()
         context["cash_advances"] = all_advances
@@ -584,15 +661,13 @@ def _build_workspace_context(active_tab="all", claim_form_override=None, optical
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
-        # A gap on a still-editable claim (not yet through payroll) should
-        # be fixed directly -- Admin Edit or the normal Checker/Audit
-        # review can still correct it. Only claims payroll has already
-        # locked (see create_adjustment's own guard) have no other path to
-        # fix a gap, so only those are worth surfacing here.
-        context["detected_gaps"] = [
-            g for g in detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
-            if g["claim"].status in HARD_LOCKED_STATUSES
-        ]
+        # Surfaced for review regardless of the claim's stage -- workspace.html's
+        # Adjustments tab shows a "Create Adjustment Entry" button only for a
+        # claim create_adjustment() would actually accept (see
+        # ADJUSTMENT_ELIGIBLE_STATUSES there), and points at the right
+        # alternative (reopen Checker/Audit, or revert + return to the
+        # Preparer) for everything still correctable directly.
+        context["detected_gaps"] = detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
         context["pending_adjustments"] = BenefitAdjustment.query.filter_by(
             status=AdjustmentStatus.PENDING.value
         ).order_by(BenefitAdjustment.created_at).all()
@@ -656,6 +731,7 @@ def new():
         hospital_gross_benefit = None
         hospital_charge_rows = []  # dicts: date, invoice_number, supplier_name, particulars, amount
         hospital_total_claim = Decimal("0")
+        is_chargeable_to_office = False
         if bt == BenefitType.HOSPITAL.value:
             if not (form.patient_name.data and form.patient_name.data.strip()):
                 flash("Name of Patient is required for a Hospitalization claim.", "danger")
@@ -678,6 +754,12 @@ def new():
                 try:
                     amount = Decimal(amt_raw) if amt_raw else None
                 except Exception:
+                    amount = None
+                # Decimal("NaN")/Decimal("Infinity") construct without
+                # raising, but a later comparison (amount <= 0) raises
+                # InvalidOperation uncaught -- normalize to the same
+                # "invalid" path as a parse failure instead of a 500.
+                if amount is not None and not amount.is_finite():
                     amount = None
                 if not particulars or not amount or amount <= 0:
                     flash("Each row in the Table of Claims needs Particulars and a valid Amount of Claim.", "danger")
@@ -703,6 +785,14 @@ def new():
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
 
+            # Chargeable to Office skips the ceiling and tax entirely (see
+            # app/tax.py's carve-out) -- a direct company expense, not
+            # something the employee is ultimately taxed on -- but it still
+            # needs a Cash Advance like every other Hospital claim: every
+            # Hospital claim must be tied to a specific CV before it can be
+            # posted at all, whether or not it's also Chargeable to Office.
+            is_chargeable_to_office = bool(request.form.get("chargeable_to_office"))
+
             # A claim can draw from more than one open cash advance if a
             # single CV's remaining balance isn't enough to cover it -- the
             # split across whichever CV(s) the preparer selects is always
@@ -710,55 +800,64 @@ def new():
             # can never fail to sum to the claim total or overdraw any one
             # CV's own remaining balance (see ClaimCashAdvanceCharge).
             raw_cash_advance_ids = request.form.getlist("cash_advance_ids")
-            if raw_cash_advance_ids:
-                selected_advances = []
-                seen_advance_ids = set()
-                for raw_id in raw_cash_advance_ids:
-                    raw_id = (raw_id or "").strip()
-                    advance = db.session.get(CashAdvance, int(raw_id)) if raw_id.isdigit() else None
-                    if not advance:
-                        flash("Select valid cash advance(s), or leave it blank.", "danger")
-                        context = _build_workspace_context("new", claim_form_override=form)
-                        return render_template("claims/workspace.html", **context)
-                    if not advance.is_open_for_charging:
-                        flash(
-                            f"CV {advance.control_number} is {advance.status.replace('_', ' ')} and can no longer "
-                            "be charged -- deselect it, or ask Audit to revert its liquidation first.",
-                            "danger",
-                        )
-                        context = _build_workspace_context("new", claim_form_override=form)
-                        return render_template("claims/workspace.html", **context)
-                    if advance.id in seen_advance_ids:
-                        continue  # same CV checked more than once -- harmless, just don't double it up
-                    seen_advance_ids.add(advance.id)
-                    selected_advances.append(advance)
+            if not raw_cash_advance_ids:
+                flash("Hospital claims must be charged to a Cash Advance.", "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
 
-                combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
-                if hospital_total_claim > combined_available:
-                    cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
+            selected_advances = []
+            seen_advance_ids = set()
+            for raw_id in raw_cash_advance_ids:
+                raw_id = (raw_id or "").strip()
+                advance = db.session.get(CashAdvance, int(raw_id)) if raw_id.isdigit() else None
+                if not advance:
+                    flash("Select valid cash advance(s), or leave it blank.", "danger")
+                    context = _build_workspace_context("new", claim_form_override=form)
+                    return render_template("claims/workspace.html", **context)
+                if not advance.is_open_for_charging:
                     flash(
-                        f"Only {combined_available:,.2f} combined remains available across the selected cash "
-                        f"advance(s) -- {cv_list} -- but {hospital_total_claim:,.2f} was requested.",
+                        f"CV {advance.control_number} is {advance.status.replace('_', ' ')} and can no longer "
+                        "be charged -- deselect it, or ask Audit to revert its liquidation first.",
                         "danger",
                     )
                     context = _build_workspace_context("new", claim_form_override=form)
                     return render_template("claims/workspace.html", **context)
+                if advance.id in seen_advance_ids:
+                    continue  # same CV checked more than once -- harmless, just don't double it up
+                seen_advance_ids.add(advance.id)
+                selected_advances.append(advance)
 
-                remaining_needed = hospital_total_claim
-                for advance in selected_advances:
-                    if remaining_needed <= 0:
-                        break
-                    draw = min(remaining_needed, advance.remaining_balance)
-                    if draw > 0:
-                        hospital_cash_advance_draws.append((advance, draw))
-                        remaining_needed -= draw
+            # A claim is allowed to exceed the selected CV(s)' combined
+            # remaining balance -- a hospital bill often does run higher
+            # than what was advanced. Every selected CV except the last
+            # still only draws up to its own remaining balance (the normal
+            # oldest-first split); the last one absorbs whatever's still
+            # needed after that, even past its own remaining balance,
+            # pushing that CV's own remaining_balance negative -- which the
+            # Liquidation Form already shows correctly as "Additional
+            # Reimbursement Due to Requestor".
+            remaining_needed = hospital_total_claim
+            for i, advance in enumerate(selected_advances):
+                if remaining_needed <= 0:
+                    break
+                is_last = i == len(selected_advances) - 1
+                draw = remaining_needed if is_last else min(remaining_needed, max(advance.remaining_balance, Decimal("0")))
+                if draw > 0:
+                    hospital_cash_advance_draws.append((advance, draw))
+                    remaining_needed -= draw
 
             # Same gross-up treatment as a Medical prescription item's Amount ->
             # Gross Benefit (see compute_gross_benefit): the Total Claim is what
             # was actually invoiced/advanced, grossed back up to the
             # tax-inclusive figure the claim itself is recorded at, then fed
             # into the normal de-minimis waterfall like any other claim.
-            hospital_gross_benefit = compute_gross_benefit(hospital_total_claim, Decimal("0"), employee.tax_rate)
+            # Chargeable to Office is fully tax-exempt (see app/tax.py's
+            # carve-out), so there's no tax to gross up for -- amount_claimed
+            # is just the raw invoiced total.
+            if is_chargeable_to_office:
+                hospital_gross_benefit = hospital_total_claim
+            else:
+                hospital_gross_benefit = compute_gross_benefit(hospital_total_claim, Decimal("0"), employee.tax_rate)
 
         rx_file = None
         rx_new_items = []
@@ -860,6 +959,8 @@ def new():
                         qty = Decimal(raw_qty) if raw_qty else None
                     except Exception:
                         qty = None
+                    if qty is not None and not qty.is_finite():
+                        qty = None
                     if not qty or qty <= 0 or qty > item.available_quantity:
                         flash(
                             f"Only {item.available_quantity} {item.max_quantity_unit}(s) remain available on "
@@ -873,6 +974,8 @@ def new():
                 try:
                     amount = Decimal(amt_raw) if amt_raw else None
                 except Exception:
+                    amount = None
+                if amount is not None and not amount.is_finite():
                     amount = None
                 if not amount or amount <= 0:
                     flash(f"Enter a valid invoice amount for '{item.particulars}'.", "danger")
@@ -978,6 +1081,8 @@ def new():
                         dosage_dec = Decimal(dosage_raw) if (dosage_raw or "").strip() else None
                     except Exception:
                         dosage_dec = None
+                    if dosage_dec is not None and not dosage_dec.is_finite():
+                        dosage_dec = None
                     try:
                         period_int = int(period_raw) if (period_raw or "").strip() else None
                     except Exception:
@@ -997,6 +1102,8 @@ def new():
                     try:
                         amount = Decimal(amt_raw) if amt_raw else None
                     except Exception:
+                        amount = None
+                    if amount is not None and not amount.is_finite():
                         amount = None
                     if amt_raw and (not amount or amount <= 0):
                         flash(f"Enter a valid invoice amount for '{particulars}'.", "danger")
@@ -1057,6 +1164,8 @@ def new():
                             discount = Decimal(disc_raw) if disc_raw else Decimal("0")
                         except Exception:
                             discount = Decimal("0")
+                        if not discount.is_finite():
+                            discount = Decimal("0")
                         if discount < 0:
                             discount = Decimal("0")
                         if discount > amount:
@@ -1096,6 +1205,8 @@ def new():
                         try:
                             qty_dec = Decimal(qty_raw) if qty_raw else None
                         except Exception:
+                            qty_dec = None
+                        if qty_dec is not None and not qty_dec.is_finite():
                             qty_dec = None
                         if not qty_dec or qty_dec <= 0:
                             flash(f"Enter the quantity claimed for '{particulars}'.", "danger")
@@ -1193,7 +1304,11 @@ def new():
                 )
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
-        elif bt == BenefitType.HOSPITAL.value:
+        elif bt == BenefitType.HOSPITAL.value and not is_chargeable_to_office:
+            # Chargeable to Office skips this whole pre-check -- it never
+            # touches the ceiling (nothing to exhaust) and isn't a
+            # reimbursement handed to the employee to confirm (see
+            # app/tax.py's carve-out).
             # Computed the same way as recalc_employee_year's MEDICAL/HOSPITAL
             # branch (see app/tax.py) so this pre-check always agrees with
             # what the claim actually gets recorded as once created: the raw
@@ -1220,6 +1335,12 @@ def new():
             hospital_tax_amount = (hospital_taxable * hospital_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
             confirmed_amount = form.confirmed_reimbursed_amount.data
+            # WTForms' NumberRange(min=0) rejects NaN but not Infinity (an
+            # Infinity Decimal compares as >= 0 just fine) -- normalize it to
+            # the same "missing" path here, since .quantize() below raises
+            # decimal.InvalidOperation uncaught on a non-finite value.
+            if confirmed_amount is not None and not confirmed_amount.is_finite():
+                confirmed_amount = None
             if confirmed_amount is None:
                 flash(
                     "Enter the Amount Actually Reimbursed to confirm it matches the Reimbursable amount shown "
@@ -1268,6 +1389,7 @@ def new():
             employee_id=employee.id,
             benefit_type=bt,
             claim_year=form.claim_year.data,
+            cba_year=(form.cba_year.data or "").strip() or None,
             amount_claimed=amount_claimed,
             prepared_by_id=current_user.id,
             status=ClaimStatus.SUBMITTED.value,
@@ -1276,8 +1398,10 @@ def new():
             provider_name=form.provider_name.data if (is_optical_or_dental or is_hospital) else None,
             invoice_number=form.invoice_number.data if is_optical_or_dental else None,
             invoice_date=form.invoice_date.data if is_optical_or_dental else None,
+            is_chargeable_to_office=is_chargeable_to_office,
             description_items=",".join(description_items) if description_items else None,
             description_other=form.description_other.data if is_optical_or_dental else None,
+            notes=((form.notes.data or "").strip() or None) if is_optical_or_dental else None,
             patient_name=form.patient_name.data.strip() if is_hospital else None,
             date_of_admission=form.date_of_admission.data if is_hospital else None,
             date_of_discharge=form.date_of_discharge.data if is_hospital else None,
@@ -1331,189 +1455,6 @@ def new():
     return render_template("claims/workspace.html", **context)
 
 
-@claims_bp.route("/new-optical-dental", methods=["POST"])
-@login_required
-@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
-def new_optical_dental():
-    """Optical and Dental are filed together as one entry, matching the
-    combined Dental & Optical Reimbursement print form's two-column layout.
-    Either side can be left entirely blank -- an employee might only have an
-    optical purchase this time, no dental -- but at least one side must be
-    filled in, and whichever side has any data must be complete. Creates a
-    Claim per side that's actually filled in ('optical' and/or 'dental');
-    when both are, they share a single control number so they display and
-    print as one entry everywhere (see _group_claims_for_display /
-    claims.print_form), while each still gets its own ceiling and
-    de-minimis pool computation exactly as it always has."""
-    form = OpticalDentalForm()
-    employee_choices = [(e.id, f"{e.full_name} ({e.department})") for e in
-                         Employee.active_query()
-                         .order_by(Employee.surname, Employee.first_name).all()]
-    form.employee_id.choices = employee_choices
-    if not employee_choices:
-        flash("Enroll at least one employee before creating a claim.", "warning")
-        return redirect(url_for("employees.new"))
-
-    if not form.validate_on_submit():
-        flash("Please check the highlighted fields below.", "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    employee = db.session.get(Employee, form.employee_id.data)
-
-    optical_desc = form.optical_description_items.data
-    optical_has_data = bool(
-        form.optical_amount_claimed.data or form.optical_provider_name.data
-        or form.optical_invoice_number.data or form.optical_invoice_date.data or optical_desc
-        or form.optical_description_other.data
-    )
-    dental_desc = form.dental_description_items.data
-    dental_has_data = bool(
-        form.dental_amount_claimed.data or form.dental_provider_name.data
-        or form.dental_invoice_number.data or form.dental_invoice_date.data or dental_desc
-        or form.dental_description_other.data
-    )
-
-    if not optical_has_data and not dental_has_data:
-        flash("Fill in at least one of Optical or Dental (the other can be left blank).", "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    if optical_has_data:
-        missing = not (
-            form.optical_amount_claimed.data
-            and form.optical_provider_name.data and form.optical_invoice_number.data
-            and form.optical_invoice_date.data
-        )
-        if missing or not (optical_desc or form.optical_description_other.data):
-            flash(
-                "Optical: since you started filling this in, it needs to be complete -- amount, "
-                "provider, invoice number, invoice date, and at least one description item -- or leave "
-                "the whole Optical side blank instead.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    if dental_has_data:
-        missing = not (
-            form.dental_amount_claimed.data
-            and form.dental_provider_name.data and form.dental_invoice_number.data
-            and form.dental_invoice_date.data
-        )
-        if missing or not (dental_desc or form.dental_description_other.data):
-            flash(
-                "Dental: since you started filling this in, it needs to be complete -- amount, "
-                "provider, invoice number, invoice date, and at least one description item -- or leave "
-                "the whole Dental side blank instead.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    year_error = _validate_claim_year(BenefitType.OPTICAL.value, form.claim_year.data)
-    if year_error:
-        flash(year_error, "danger")
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    config = _get_config(form.claim_year.data)
-    if not config:
-        flash(
-            f"Benefit amounts are not configured for {form.claim_year.data} yet. "
-            "Ask an Admin to set them under Settings first.",
-            "danger",
-        )
-        context = _build_workspace_context("new", optical_dental_form_override=form)
-        return render_template("claims/workspace.html", **context)
-
-    # Don't post a side whose available benefit is already exhausted (zero)
-    # -- there'd be nothing to reimburse. A claim that's merely bigger than
-    # what's left still posts normally, capped at the available amount by
-    # the usual ceiling computation in recalc_employee_year below.
-    if optical_has_data:
-        optical_available = _available_benefit_before(employee, form.claim_year.data, config, BenefitType.OPTICAL.value)
-        if optical_available <= 0:
-            flash(
-                f"Optical: the available Optical benefit for {employee.full_name} in {form.claim_year.data} "
-                "is already exhausted -- nothing left to reimburse, so this side can't be posted.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-    if dental_has_data:
-        dental_available = _available_benefit_before(employee, form.claim_year.data, config, BenefitType.DENTAL.value)
-        if dental_available <= 0:
-            flash(
-                f"Dental: the available Dental benefit for {employee.full_name} in {form.claim_year.data} "
-                "is already exhausted -- nothing left to reimburse, so this side can't be posted.",
-                "danger",
-            )
-            context = _build_workspace_context("new", optical_dental_form_override=form)
-            return render_template("claims/workspace.html", **context)
-
-    prepared_at = datetime.utcnow()
-    # One control number for the whole entry -- see _group_claims_for_display,
-    # which collapses claims sharing a form_number into a single row wherever
-    # claims are listed (same mechanism the Medical Allowance / HMO Premium
-    # batch entry already uses). Assigned even when only one side is filed,
-    # so a later-added other side (a separate submission) could in principle
-    # share it too -- harmless if that never happens.
-    shared_form_number = assign_batch_form_number(BenefitType.OPTICAL.value, prepared_at)
-
-    optical_claim = None
-    if optical_has_data:
-        optical_claim = Claim(
-            employee_id=employee.id, benefit_type=BenefitType.OPTICAL.value,
-            claim_year=form.claim_year.data, amount_claimed=form.optical_amount_claimed.data,
-            prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
-            form_number=shared_form_number,
-            rv_number=form.rv_number.data,
-            provider_name=form.optical_provider_name.data, invoice_number=form.optical_invoice_number.data,
-            invoice_date=form.optical_invoice_date.data,
-            description_items=",".join(optical_desc) if optical_desc else None,
-            description_other=form.optical_description_other.data,
-        )
-        db.session.add(optical_claim)
-
-    dental_claim = None
-    if dental_has_data:
-        dental_claim = Claim(
-            employee_id=employee.id, benefit_type=BenefitType.DENTAL.value,
-            claim_year=form.claim_year.data, amount_claimed=form.dental_amount_claimed.data,
-            prepared_by_id=current_user.id, prepared_at=prepared_at, status=ClaimStatus.SUBMITTED.value,
-            form_number=shared_form_number,
-            rv_number=form.rv_number.data,
-            provider_name=form.dental_provider_name.data, invoice_number=form.dental_invoice_number.data,
-            invoice_date=form.dental_invoice_date.data,
-            description_items=",".join(dental_desc) if dental_desc else None,
-            description_other=form.dental_description_other.data,
-        )
-        db.session.add(dental_claim)
-
-    db.session.flush()  # assign ids for document storage
-    primary_claim = optical_claim or dental_claim
-
-    # Supporting documents are shared by the whole entry -- saved once, but
-    # linked to every claim created here so they show up regardless of which
-    # one is viewed.
-    for f in form.documents.data or []:
-        if f and getattr(f, "filename", ""):
-            filename = secure_filename(f.filename)
-            if not filename:
-                continue
-            path = storage.save(f, f"claim_{primary_claim.id}", filename)
-            for claim in (optical_claim, dental_claim):
-                if claim:
-                    db.session.add(ClaimDocument(claim_id=claim.id, filename=filename, filepath=path))
-
-    recalc_employee_year(employee, form.claim_year.data, config)
-    db.session.commit()
-    label = "Optical & Dental" if (optical_claim and dental_claim) else ("Optical" if optical_claim else "Dental")
-    flash(f"{label} claim submitted for audit (Control No. {shared_form_number}).", "success")
-    return redirect(url_for("claims.detail", claim_id=primary_claim.id))
-
-
 # Hospitalization cash-advance workflow: the preparer registers a cash
 # advance against a Check Voucher (CV) -- not tied to any one employee --
 # then, as Hospital claims are filed (see the Hospital branch of new()
@@ -1540,6 +1481,51 @@ def new_cash_advance():
     db.session.add(advance)
     db.session.commit()
     flash(f"Cash advance registered under CV {advance.control_number} for {advance.amount:,.2f}.", "success")
+    return redirect(url_for("claims.index", tab="cash_advances"))
+
+
+@claims_bp.route("/cash-advances/<int:advance_id>/return-info", methods=["POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def update_cash_advance_return_info(advance_id):
+    """Saves the OR Number/Date for the amount the requestor physically
+    returns on an under-utilized advance -- independent of (and normally
+    done before) actually marking the advance liquidated or printing its
+    Liquidation Form, both of which require this filled in first whenever
+    there's something to return. Can be re-saved any time before the CV is
+    liquidated."""
+    advance = db.session.get(CashAdvance, advance_id)
+    if not advance:
+        abort(404)
+    if advance.status != CashAdvanceStatus.OPEN.value:
+        flash(f"CV {advance.control_number} is no longer open -- its return info can't be changed.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    or_number = (request.form.get("return_or_number") or "").strip()
+    or_date_raw = (request.form.get("return_or_date") or "").strip()
+    amount_raw = (request.form.get("return_amount") or "").strip()
+    or_date = None
+    if or_date_raw:
+        try:
+            or_date = datetime.strptime(or_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Enter a valid OR Date.", "danger")
+            return redirect(url_for("claims.index", tab="cash_advances"))
+    amount = None
+    if amount_raw:
+        try:
+            amount = Decimal(amount_raw)
+        except InvalidOperation:
+            amount = None
+    if not or_number or not or_date or amount is None or amount <= 0:
+        flash("Enter the Amount Returned, OR Number, and OR Date.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    advance.return_or_number = or_number
+    advance.return_or_date = or_date
+    advance.return_amount = amount
+    db.session.commit()
+    flash(f"Return info saved for CV {advance.control_number}.", "success")
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
@@ -1580,25 +1566,26 @@ def cash_advance_liquidation(advance_id):
     if not advance:
         abort(404)
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
+    total_recoverable = advance.total_recoverable
 
-    # A second, independent recoverable amount, distinct from unused
-    # balance: a claim charged to this CV that later got ceiling-capped
-    # already had its full raw hospital bill paid out of this advance, but
-    # the employee's final (tax/ceiling-adjusted) entitlement came in lower
-    # -- allocated proportionally to this CV's own share of the draw when
-    # the claim spans more than one advance.
-    tax_ceiling_shortfall = Decimal("0")
-    for charge in advance.active_charges:
-        claim = charge.claim
-        if claim.cash_adjustment is not None and claim.cash_adjustment < 0:
-            drawn_total = claim.cash_advance_drawn_total
-            share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
-            tax_ceiling_shortfall += Decimal(str(-claim.cash_adjustment)) * share
-    tax_ceiling_shortfall = tax_ceiling_shortfall.quantize(Decimal("0.01"))
+    # The OR Number/Date/Amount for the money physically returned are
+    # required before this form can be printed, whenever there's actually
+    # something to return -- otherwise the printed form would show a blank
+    # reference for money that's supposed to already be receipted.
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date and advance.return_amount):
+        flash(
+            f"Enter the OR Number, OR Date, and Amount Returned for the {total_recoverable:,.2f} to be returned "
+            f"on CV {advance.control_number} before printing its Liquidation Form.", "danger",
+        )
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    assign_liquidation_number(advance, datetime.utcnow())
+    db.session.commit()
 
     return render_template(
         "claims/cash_advance_liquidation.html", advance=advance, signatories=signatories,
-        tax_ceiling_shortfall=tax_ceiling_shortfall,
+        tax_ceiling_shortfall=advance.tax_ceiling_shortfall, total_recoverable=total_recoverable,
+        printed_on=date.today(),
     )
 
 
@@ -1618,6 +1605,14 @@ def request_cash_advance_liquidation(advance_id):
         flash(f"CV {advance.control_number} is not open (already {advance.status.replace('_', ' ')}).", "danger")
         return redirect(url_for("claims.index", tab="cash_advances"))
 
+    total_recoverable = advance.total_recoverable
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date and advance.return_amount):
+        flash(
+            f"Enter the OR Number, OR Date, and Amount Returned for the {total_recoverable:,.2f} to be returned "
+            f"on CV {advance.control_number} before marking it as liquidated.", "danger",
+        )
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
     advance.status = CashAdvanceStatus.PENDING_LIQUIDATION.value
     advance.liquidation_requested_by_id = current_user.id
     advance.liquidation_requested_at = datetime.utcnow()
@@ -1628,10 +1623,19 @@ def request_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/confirm-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.CONFIRM_LIQUIDATION.value],
+)
 def confirm_cash_advance_liquidation(advance_id):
-    """Audit/Admin confirms a pending liquidation -- permanently closed
-    from this point on; cannot be reopened for charging again."""
+    """Audit/Bookkeeper/Admin confirms a pending liquidation -- permanently
+    closed from this point on; cannot be reopened for charging again. This
+    is also the point a Hospital claim charged to this CV is actually
+    settled: Hospital claims never go through Payroll (see the
+    payroll_claims query in _build_workspace_context) -- confirming
+    liquidation here marks every still-AUDITED charge against this CV Paid
+    and locked, the same way mark_paid() does for an ordinary payroll
+    batch."""
     advance = db.session.get(CashAdvance, advance_id)
     if not advance:
         abort(404)
@@ -1641,32 +1645,49 @@ def confirm_cash_advance_liquidation(advance_id):
         return redirect(url_for("claims.index", tab="cash_advances"))
 
     # Once liquidated, this CV can never be charged or reopened again --
-    # including to record a shortfall discovered later. If a charged
-    # claim's own figures are still mutable (not yet PAYROLL_GENERATED/
-    # PAID/CLOSED), a still-pending correction or ceiling-capping could
-    # change how much it was actually entitled to, leaving no way to
-    # recover or record the difference once this CV is gone for good.
-    still_mutable = [c.claim for c in advance.active_charges if c.claim.status not in HARD_LOCKED_STATUSES]
-    if still_mutable:
-        claim_list = ", ".join(f"#{c.id} ({c.status})" for c in still_mutable)
+    # including to record a shortfall discovered later. A charge still
+    # earlier than AUDITED (SUBMITTED/CHECKED/RETURNED) hasn't had its
+    # figures confirmed yet, so liquidating now would lock in whatever's on
+    # file before Checker/Audit ever signed off on it. AUDITED and anything
+    # already HARD_LOCKED (paid/closed some other way) are both fine to
+    # proceed with -- AUDITED is the normal case this route itself settles
+    # below.
+    not_yet_audited = [
+        c.claim for c in advance.active_charges
+        if c.claim.status not in ({ClaimStatus.AUDITED.value} | HARD_LOCKED_STATUSES)
+    ]
+    if not_yet_audited:
+        claim_list = ", ".join(f"#{c.id} ({c.status})" for c in not_yet_audited)
         flash(
             f"CV {advance.control_number} can't be liquidated yet -- claim(s) charged against it are still "
-            f"not final: {claim_list}. Wait until they've gone through payroll before confirming liquidation.",
+            f"not audited: {claim_list}. Wait until they've been audited before confirming liquidation.",
             "danger",
         )
         return redirect(url_for("claims.index", tab="cash_advances"))
 
+    now = datetime.utcnow()
+    settled_claim_ids = []
+    for charge in advance.active_charges:
+        claim = charge.claim
+        if claim.status == ClaimStatus.AUDITED.value:
+            claim.status = ClaimStatus.PAID.value
+            claim.closed_at = now
+            settled_claim_ids.append(claim.id)
+
     advance.status = CashAdvanceStatus.LIQUIDATED.value
     advance.liquidated_by_id = current_user.id
-    advance.liquidated_at = datetime.utcnow()
+    advance.liquidated_at = now
     db.session.commit()
-    flash(f"CV {advance.control_number} liquidation confirmed -- permanently closed.", "success")
+    message = f"CV {advance.control_number} liquidation confirmed -- permanently closed."
+    if settled_claim_ids:
+        message += f" Claim(s) {', '.join('#' + str(i) for i in settled_claim_ids)} marked Paid."
+    flash(message, "success")
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
 @claims_bp.route("/cash-advances/<int:advance_id>/revert-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def revert_cash_advance_liquidation(advance_id):
     """Audit/Admin sends a pending liquidation back to open -- e.g. Audit
     finds an issue and it needs more claims charged/corrected first."""
@@ -1708,6 +1729,7 @@ def new_recurring_benefit_batch():
     benefit_label = dict(BenefitType.choices())[bt]
 
     claim_year = request.form.get("claim_year", type=int) or current_year()
+    cba_year = (request.form.get("cba_year", "") or "").strip() or None
     selected_ids = request.form.getlist("selected_employee_ids", type=int)
 
     if not selected_ids:
@@ -1762,6 +1784,8 @@ def new_recurring_benefit_batch():
             amount = Decimal(amount_raw) if amount_raw else None
         except Exception:
             amount = None
+        if amount is not None and not amount.is_finite():
+            amount = None
         if not amount or amount <= 0:
             skipped.append(employee.full_name)
             continue
@@ -1770,6 +1794,7 @@ def new_recurring_benefit_batch():
             employee_id=employee.id,
             benefit_type=bt,
             claim_year=claim_year,
+            cba_year=cba_year,
             amount_claimed=amount,
             prepared_by_id=current_user.id,
             prepared_at=prepared_at,
@@ -2132,6 +2157,181 @@ def revert_claim(claim_id):
     return redirect(url_for("claims.detail", claim_id=claim.id))
 
 
+@claims_bp.route("/<int:claim_id>/return", methods=["POST"])
+@login_required
+@roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def return_to_preparer(claim_id):
+    """Checker/Audit disapproves a claim currently in their own queue,
+    sending it back to the Preparer for revision -- distinct from
+    revert_claim's same-role undo (which drops a claim back into the
+    ordinary queue, indistinguishable from a fresh submission). The
+    Preparer sees it on their own Returned tab/dashboard card and fixes +
+    resubmits it via resubmit_claim, which sends it back to whichever
+    stage returned_from_status records."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+
+    if claim.status == ClaimStatus.SUBMITTED.value:
+        if current_user.role not in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+            abort(403)
+    elif claim.status == ClaimStatus.CHECKED.value:
+        if current_user.role not in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+            abort(403)
+    else:
+        flash("Only a claim currently in the Checker or Audit Queue can be returned to the Preparer.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to return a claim to the Preparer.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    original_status = claim.status
+    now = datetime.utcnow()
+
+    def _return(c):
+        db.session.add(ClaimCorrection(
+            claim_id=c.id, field_changed="status",
+            old_value=c.status, new_value=ClaimStatus.RETURNED.value,
+            reason=reason, corrected_by_id=current_user.id,
+        ))
+        c.returned_from_status = c.status
+        c.status = ClaimStatus.RETURNED.value
+        c.return_reason = reason
+        c.returned_by_id = current_user.id
+        c.returned_at = now
+
+    _return(claim)
+
+    # Same lockstep handling as revert_claim: an Optical & Dental pair only
+    # moves together while both sides are still genuinely at the same stage.
+    sibling = _optical_dental_sibling(claim)
+    sibling_returned = bool(sibling and sibling.status == original_status)
+    if sibling_returned:
+        _return(sibling)
+
+    db.session.commit()
+    message = f"Claim #{claim.id} returned to the Preparer for revision."
+    if sibling_returned:
+        message += f" Its linked claim #{sibling.id} was returned too."
+    flash(message, "success")
+    return redirect(url_for("claims.detail", claim_id=claim.id))
+
+
+@claims_bp.route("/<int:claim_id>/resubmit", methods=["GET", "POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def resubmit_claim(claim_id):
+    """The Preparer's side of return_to_preparer: fix whatever the Checker/
+    Audit remarks called out, add a response, and send it back to
+    whichever stage it was returned from. Reuses the exact same field-
+    correction machinery admin_edit() uses (_apply_corrections and the
+    per-type dynamic-row helpers) rather than duplicating it -- only the
+    surrounding permission and status-transition policy differs, since
+    admin_edit's own SUBMITTED->AUDITED auto-promotion is specific to an
+    Admin's edit standing in for a full re-review, not what a Preparer
+    resubmission means."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+
+    if current_user.role == Role.PREPARER.value and claim.prepared_by_id != current_user.id:
+        abort(403)
+
+    if claim.status != ClaimStatus.RETURNED.value:
+        flash("Only a claim currently returned for revision can be resubmitted.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    open_cash_advances = []
+    if claim.benefit_type == BenefitType.HOSPITAL.value and not claim.cash_advance_charges:
+        open_cash_advances = sorted(
+            (a for a in CashAdvance.query.all() if a.is_open_for_charging and a.remaining_balance > 0),
+            key=lambda a: a.date_advanced,
+        )
+
+    form = AdminEditForm(obj=claim)
+    if request.method == "GET" and claim.benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+        if claim.benefit_type == BenefitType.DENTAL.value:
+            form.dental_description_items.data = claim.description_items_list
+        else:
+            form.optical_description_items.data = claim.description_items_list
+
+    if form.validate_on_submit():
+        year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
+        if year_error:
+            flash(year_error, "danger")
+            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+
+        old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
+        changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
+        if changes is None:
+            flash("A response is required (it's also the reason recorded against anything you changed).", "danger")
+            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
+
+            ca_changes, ca_error = _apply_hospital_cash_advance_draw(claim, current_user.id, form.correction_reason.data)
+            if ca_error:
+                flash(ca_error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + ca_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
+
+        response_text = (form.correction_reason.data or "").strip()
+        destination_status = claim.returned_from_status or ClaimStatus.SUBMITTED.value
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="status",
+            old_value=ClaimStatus.RETURNED.value, new_value=destination_status,
+            reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
+        ))
+        claim.status = destination_status
+
+        # Same lockstep handling as return_to_preparer/revert_claim: a legacy
+        # Optical & Dental pair (sharing one form_number) that was returned
+        # together only moves back together while the sibling is still
+        # genuinely at RETURNED too -- its own fields aren't touched here
+        # (this form only carries the primary claim's data), just its status,
+        # so it doesn't sit stuck in Returned after this side is fixed.
+        sibling = _optical_dental_sibling(claim)
+        sibling_resubmitted = bool(sibling and sibling.status == ClaimStatus.RETURNED.value)
+        if sibling_resubmitted:
+            sibling_destination = sibling.returned_from_status or ClaimStatus.SUBMITTED.value
+            db.session.add(ClaimCorrection(
+                claim_id=sibling.id, field_changed="status",
+                old_value=ClaimStatus.RETURNED.value, new_value=sibling_destination,
+                reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
+            ))
+            sibling.status = sibling_destination
+
+        affected_years = {old_effective_year, claim.effective_ceiling_year}
+        if sibling_resubmitted:
+            affected_years.add(sibling.effective_ceiling_year)
+        missing_years = _recalc_effective_years(claim.employee, affected_years, force_claim_ids={claim.id})
+        for year in missing_years:
+            flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
+
+        db.session.commit()
+        message = "Claim resubmitted."
+        if sibling_resubmitted:
+            message += f" Its linked claim #{sibling.id} was resubmitted too."
+        flash(message, "success")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
+
+    return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+
+
 @claims_bp.route("/<int:claim_id>/print")
 @login_required
 def print_form(claim_id):
@@ -2346,8 +2546,19 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
         )
     else:
         check("benefit_type", form.benefit_type.data)
-    check("amount_claimed", form.amount_claimed.data)
+    # Medical/Hospital's Amount Claimed is a hidden field on
+    # checker_review/audit_review/admin_edit/resubmit_claim (it's
+    # auto-computed from the itemized Doctor's Prescription / Table of
+    # Claims rows, never typed in directly -- see those templates) --
+    # applying it here would let a tampered hidden-input value stick
+    # whenever the itemized rows themselves aren't also changed (the row-
+    # correction helpers below only overwrite amount_claimed when a row
+    # actually changed). Skipped for those two types; every other type
+    # still has a real, directly-editable Amount Claimed field.
+    if original_benefit_type not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+        check("amount_claimed", form.amount_claimed.data)
     check("claim_year", form.claim_year.data)
+    check("cba_year", (form.cba_year.data or "").strip() or None)
     if include_cash_advance:
         check(
             "cash_advanced_amount",
@@ -2387,6 +2598,7 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
             )
             check("description_items", ",".join(selected_items) if selected_items else None)
             check("description_other", (form.description_other.data or "").strip() or None)
+            check("notes", (form.notes.data or "").strip() or None)
 
     # Hospital only -- same original-type gating as Optical/Dental above.
     # The Table of Claims itself (a variable-length set of ClaimHospitalCharge
@@ -2475,10 +2687,32 @@ def checker_review(claim_id):
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
 
         old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_cash_advance=False)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+
+        # Medical/Hospital's Amount Claimed is auto-computed from their own
+        # itemized rows (Doctor's Prescription / Table of Claims), never
+        # typed in directly -- see the hidden amount_claimed input in
+        # checker_review.html's macro. Same original-type gating as
+        # admin_edit()'s own equivalent block: the template only ever
+        # rendered/submitted these rows for whatever type the claim WAS when
+        # the page loaded. Never applies to the linked side -- Optical &
+        # Dental's shared sibling is never Medical or Hospital.
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
 
         linked_old_effective_year = None
         if linked_claim:
@@ -2543,6 +2777,9 @@ def audit_review(claim_id):
     if claim.status in HARD_LOCKED_STATUSES:
         flash("This claim has already been through payroll/paid and its figures are locked -- it can no longer be edited.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
+    if claim.status == ClaimStatus.RETURNED.value:
+        flash("This claim was returned to the Preparer -- it can't be audited again until they resubmit it.", "danger")
+        return redirect(url_for("claims.detail", claim_id=claim.id))
 
     linked_claim = _optical_dental_sibling(claim)
     # Optical & Dental are normally reviewed and approved TOGETHER, one
@@ -2587,10 +2824,32 @@ def audit_review(claim_id):
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
 
         old_effective_year = claim.effective_ceiling_year
+        original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_cash_advance=False)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
             return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+
+        # Medical/Hospital's Amount Claimed is auto-computed from their own
+        # itemized rows (Doctor's Prescription / Table of Claims), never
+        # typed in directly -- see the hidden amount_claimed input in
+        # audit_review.html's macro. Same original-type gating as
+        # admin_edit()'s own equivalent block: the template only ever
+        # rendered/submitted these rows for whatever type the claim WAS when
+        # the page loaded. Never applies to the linked side -- Optical &
+        # Dental's shared sibling is never Medical or Hospital.
+        if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
+        elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
 
         linked_old_effective_year = None
         if linked_claim:
@@ -2940,6 +3199,12 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
             amount = Decimal(amt_raw) if amt_raw else None
         except Exception:
             amount = None
+        # Decimal("NaN")/Decimal("Infinity") construct without raising, but
+        # any later comparison (amount <= 0) raises InvalidOperation
+        # uncaught -- normalize to the same "invalid" path as a parse
+        # failure instead of a 500.
+        if amount is not None and not amount.is_finite():
+            amount = None
         if not particulars or not amount or amount <= 0:
             return None, "Each row in the Table of Claims needs Particulars and a valid Amount of Claim."
 
@@ -2991,7 +3256,14 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
 
     old_total_claim = claim.invoice_amount
     old_amount_claimed = claim.amount_claimed
-    new_gross_benefit = compute_gross_benefit(total, Decimal("0"), claim.employee.tax_rate)
+    # Chargeable to Office is fully tax-exempt (see app/tax.py's carve-out) --
+    # amount_claimed is just the raw invoiced total, same as new()'s own
+    # Hospital branch. Grossing it up here would silently re-tax a claim
+    # that's supposed to be a face-value company expense.
+    if claim.is_chargeable_to_office:
+        new_gross_benefit = total
+    else:
+        new_gross_benefit = compute_gross_benefit(total, Decimal("0"), claim.employee.tax_rate)
 
     for old_charge in list(claim.hospital_charges):
         db.session.delete(old_charge)
@@ -3073,6 +3345,11 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
             amount = Decimal(amt_raw) if amt_raw else None
         except Exception:
             amount = None
+        # Decimal("NaN")/Decimal("Infinity") construct without raising, but
+        # any later comparison raises InvalidOperation uncaught -- normalize
+        # to the same "invalid" path as a parse failure instead of a 500.
+        if amount is not None and not amount.is_finite():
+            amount = None
         if not amount or amount <= 0:
             return None, f"Enter a valid Amount for '{charge.prescription_item.particulars}'."
 
@@ -3080,6 +3357,8 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         try:
             discount = Decimal(disc_raw) if disc_raw else Decimal("0")
         except Exception:
+            discount = Decimal("0")
+        if not discount.is_finite():
             discount = Decimal("0")
         if discount < 0:
             discount = Decimal("0")
@@ -3177,24 +3456,23 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
         return [], None
 
     claim_total = claim.invoice_amount if claim.invoice_amount is not None else Decimal("0")
-    combined_available = sum((a.remaining_balance for a in selected_advances), Decimal("0"))
-    if claim_total > combined_available:
-        cv_list = ", ".join(f"CV {a.control_number} ({a.remaining_balance:,.2f} left)" for a in selected_advances)
-        return None, (
-            f"Only {combined_available:,.2f} combined remains available across the selected cash "
-            f"advance(s) -- {cv_list} -- but {claim_total:,.2f} was requested."
-        )
 
     reason = (reason or "").strip()
     if not reason:
         return None, "A reason is required to charge this claim to a cash advance."
 
+    # A claim is allowed to exceed the selected CV(s)' combined remaining
+    # balance -- see the identical reasoning in new()'s own Hospital branch.
+    # Every selected CV except the last still only draws up to its own
+    # remaining balance; the last absorbs whatever's left, even past its
+    # own remaining balance.
     remaining_needed = claim_total
     draws = []
-    for advance in selected_advances:
+    for i, advance in enumerate(selected_advances):
         if remaining_needed <= 0:
             break
-        draw = min(remaining_needed, advance.remaining_balance)
+        is_last = i == len(selected_advances) - 1
+        draw = remaining_needed if is_last else min(remaining_needed, max(advance.remaining_balance, Decimal("0")))
         if draw > 0:
             draws.append((advance, draw))
             remaining_needed -= draw
@@ -3220,7 +3498,10 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
 
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.ADMIN_EDIT_CLAIMS.value],
+)
 def admin_edit(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
@@ -3336,15 +3617,22 @@ def admin_edit(claim_id):
 
 @claims_bp.route("/payroll/generate", methods=["POST"])
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.GENERATE_PAYROLL.value],
+)
 def generate_payroll():
     claim_ids = _parse_claim_ids(request.form.getlist("claim_ids"))
     if not claim_ids:
         flash("Select at least one audited claim.", "warning")
         return redirect(url_for("claims.index", tab="payroll"))
 
+    # Hospital claims never reach a payroll batch -- see the payroll_claims
+    # query in _build_workspace_context for why; this defends the route
+    # itself against a crafted request bypassing that queue's own filtering.
     claims = Claim.query.filter(
-        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value
+        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value,
+        Claim.benefit_type != BenefitType.HOSPITAL.value,
     ).all()
     if not claims:
         flash("No eligible claims selected.", "warning")
@@ -3371,7 +3659,7 @@ def generate_payroll():
 
 @claims_bp.route("/payroll/<int:batch_id>")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_detail(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3382,7 +3670,7 @@ def payroll_detail(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/mark-paid", methods=["POST"])
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def mark_paid(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3400,7 +3688,7 @@ def mark_paid(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/print")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_print(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3419,7 +3707,7 @@ def payroll_print(batch_id):
 
 @claims_bp.route("/payroll/<int:batch_id>/csv")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def payroll_csv(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
@@ -3456,11 +3744,24 @@ def payroll_csv(batch_id):
 # app/tax.py's freeze policy), a cancellation or correction elsewhere can
 # leave a claim's on-file figures diverging from what they'd be if freely
 # recomputed today. detect_all_adjustment_gaps() surfaces that divergence
-# read-only; nothing below ever touches a Claim's own tax_snapshot -- the
-# gap is instead booked as its own BenefitAdjustment, paid out (or recovered
-# from the employee) through its own Adjustment Payroll, mirroring the
-# Claim -> PayrollBatch flow exactly.
+# read-only, for ANY non-cancelled claim regardless of stage, so nothing
+# gets missed -- but nothing below ever touches a Claim's own tax_snapshot,
+# and an actual BenefitAdjustment can only be booked once a claim has
+# actually been PAID (or CLOSED). Before that point, the claim can still be
+# corrected directly and re-approved -- through Checker/Audit's own review
+# (which can be reopened directly on an Audited claim to edit-and-approve),
+# or by reverting it (Payroll can pull a Payroll-Generated claim back to
+# Checked; Audit/Checker can send it further back to the Preparer via
+# Disapprove/Return) -- so a fresh Check/Audit naturally re-freezes it with
+# correct figures, with no separate Adjustment entry needed at all. Once
+# actually paid, that redo is no longer possible (the money's already out),
+# so a supplementary BenefitAdjustment -- paid out (or recovered from the
+# employee) through its own Adjustment Payroll, mirroring the Claim ->
+# PayrollBatch flow -- becomes the only way to true up the difference.
 # ---------------------------------------------------------------------------
+
+ADJUSTMENT_ELIGIBLE_STATUSES = {ClaimStatus.PAID.value, ClaimStatus.CLOSED.value}
+
 
 @claims_bp.route("/adjustments/<int:claim_id>/create", methods=["POST"])
 @login_required
@@ -3469,13 +3770,26 @@ def create_adjustment(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
         abort(404)
-    if claim.status not in HARD_LOCKED_STATUSES:
-        flash(
-            f"Claim #{claim.id} is still '{claim.status}', not yet paid -- correct it directly through "
-            "Admin Edit (or the normal Checker/Audit review) instead of booking a Benefit Adjustment. "
-            "Adjustment entries are only for claims that have already gone through payroll and can no "
-            "longer be corrected any other way.", "warning",
-        )
+    if claim.status not in ADJUSTMENT_ELIGIBLE_STATUSES:
+        if claim.status == ClaimStatus.PAYROLL_GENERATED.value:
+            flash(
+                f"Claim #{claim.id} is still Payroll Generated, not yet paid -- have Payroll revert it out of "
+                "its batch, then have Audit correct and re-approve it (or return it to the Preparer) instead "
+                "of booking a Benefit Adjustment. Adjustment entries are only for claims that have already "
+                "been paid, once a straight correction is no longer possible.", "warning",
+            )
+        elif claim.status == ClaimStatus.AUDITED.value:
+            flash(
+                f"Claim #{claim.id} is still Audited, not yet paid -- reopen Audit/Correct to fix it directly "
+                "and re-approve, or revert it and return it to the Preparer, instead of booking a Benefit "
+                "Adjustment. Adjustment entries are only for claims that have already been paid, once a "
+                "straight correction is no longer possible.", "warning",
+            )
+        else:
+            flash(
+                f"Claim #{claim.id} is still '{claim.status}', not yet audited -- correct it directly through "
+                "the normal Checker/Audit review instead of booking a Benefit Adjustment.", "warning",
+            )
         return redirect(url_for("claims.index", tab="adjustments"))
     if BenefitAdjustment.query.filter(
         BenefitAdjustment.claim_id == claim.id,

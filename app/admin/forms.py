@@ -1,9 +1,14 @@
 from flask_wtf import FlaskForm
-from wtforms import IntegerField, DecimalField, StringField, SelectField, PasswordField
+from wtforms import IntegerField, DecimalField, StringField, SelectField, SelectMultipleField, PasswordField, widgets
 from wtforms.validators import DataRequired, NumberRange, Optional, Length
 
-from app.models import Role
+from app.models import Role, Capability
 from app.utils import upper_filter
+
+
+class MultiCheckboxField(SelectMultipleField):
+    widget = widgets.ListWidget(prefix_label=False)
+    option_widget = widgets.CheckboxInput()
 
 
 class BenefitConfigForm(FlaskForm):
@@ -59,6 +64,9 @@ class EditUserForm(FlaskForm):
     position = StringField("Position", validators=[DataRequired(), Length(max=100)], filters=[upper_filter])
     department = StringField("Department", validators=[DataRequired(), Length(max=100)], filters=[upper_filter])
     role = SelectField("Role", choices=Role.choices(), validators=[DataRequired()])
+    capabilities = MultiCheckboxField(
+        "Additional Capabilities", choices=Capability.choices(), validators=[Optional()]
+    )
     new_password = PasswordField("New Password (leave blank to keep current)", validators=[Optional()])
     confirm_password = PasswordField("Confirm New Password", validators=[Optional()])
 

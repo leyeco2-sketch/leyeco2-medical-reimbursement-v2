@@ -32,6 +32,8 @@
     {% else %}
       NO
     {% endif %}
+    &nbsp;&nbsp;&nbsp;
+    <strong>CBA Year:</strong> {{ claim.cba_year or (dental_claim.cba_year if dental_claim else '') or (optical_claim.cba_year if optical_claim else '') or '&nbsp;'|safe }}
   </div>
   <hr>
 
@@ -71,6 +73,9 @@
         <input type="checkbox" disabled {{ 'checked' if 'frames' in items }}> Frames<br>
         <input type="checkbox" disabled {{ 'checked' if optical_claim and optical_claim.description_other }}>
         Other: {{ (optical_claim.description_other or '__________________') if optical_claim else '__________________' }}
+        {% if optical_claim and optical_claim.notes %}
+        <br><strong>Additional Notes:</strong> {{ optical_claim.notes }}
+        {% endif %}
       </td>
       <td>
         <strong>Description of Service:</strong><br>
@@ -82,6 +87,9 @@
         <input type="checkbox" disabled {{ 'checked' if 'root_canal' in items }}> Root Canal<br>
         <input type="checkbox" disabled {{ 'checked' if dental_claim and dental_claim.description_other }}>
         Other: {{ (dental_claim.description_other or '__________________') if dental_claim else '__________________' }}
+        {% if dental_claim and dental_claim.notes %}
+        <br><strong>Additional Notes:</strong> {{ dental_claim.notes }}
+        {% endif %}
       </td>
     </tr>
   </table>
@@ -148,11 +156,11 @@
     {% if not optical_amount_correction and not dental_amount_correction %}&nbsp;{% endif %}
   </p>
 
-  <p class="fw-bold mb-1">Audit Remarks:</p>
+  <p class="fw-bold mb-1">Remarks:</p>
   <div class="print-line">
     {% set remarks = [] %}
-    {% if optical_claim and optical_claim.audit_correction_reason %}{{ remarks.append('Optical: ' ~ optical_claim.audit_correction_reason) or '' }}{% endif %}
-    {% if dental_claim and dental_claim.audit_correction_reason %}{{ remarks.append('Dental: ' ~ dental_claim.audit_correction_reason) or '' }}{% endif %}
+    {% if optical_claim and optical_claim.remarks_summary %}{{ remarks.append('Optical: ' ~ optical_claim.remarks_summary) or '' }}{% endif %}
+    {% if dental_claim and dental_claim.remarks_summary %}{{ remarks.append('Dental: ' ~ dental_claim.remarks_summary) or '' }}{% endif %}
     {{ remarks|join(' -- ') }}
   </div>
   <div class="print-line">&nbsp;</div>

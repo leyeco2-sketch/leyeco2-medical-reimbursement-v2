@@ -37,6 +37,18 @@ ADDITIVE_COLUMNS = [
     ("employees", "retired_at", "TIMESTAMP"),
     ("employees", "retired_by_id", "INTEGER"),
     ("claim_hospital_charges", "supplier_name", "VARCHAR(255)"),
+    ("claims", "return_reason", "TEXT"),
+    ("claims", "returned_by_id", "INTEGER"),
+    ("claims", "returned_at", "TIMESTAMP"),
+    ("claims", "returned_from_status", "VARCHAR(20)"),
+    ("claims", "is_chargeable_to_office", "BOOLEAN"),
+    ("claims", "notes", "TEXT"),
+    ("claims", "cba_year", "VARCHAR(20)"),
+    ("cash_advances", "liquidation_number", "VARCHAR(20)"),
+    ("cash_advances", "return_or_number", "VARCHAR(100)"),
+    ("cash_advances", "return_or_date", "DATE"),
+    ("users", "extra_capabilities", "TEXT"),
+    ("cash_advances", "return_amount", "NUMERIC(12,2)"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

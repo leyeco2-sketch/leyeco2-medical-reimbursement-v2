@@ -2350,20 +2350,9 @@ def print_form(claim_id):
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
     if claim.benefit_type == BenefitType.MEDICAL.value:
         return render_template("claims/print_form_medical.html", claim=claim, signatories=signatories)
-
-    # Optical & Dental filed together (see claims.new_optical_dental) share
-    # one control number -- find the sibling so the combined print form
-    # (already laid out in two columns) shows both instead of just
-    # whichever claim_id was given. A legacy standalone claim with no
-    # shared sibling just renders with the other column blank, as before.
-    sibling = _optical_dental_sibling(claim)
-    optical_claim = claim if claim.benefit_type == BenefitType.OPTICAL.value else sibling
-    dental_claim = claim if claim.benefit_type == BenefitType.DENTAL.value else sibling
-
-    return render_template(
-        "claims/print_form.html", claim=claim, optical_claim=optical_claim,
-        dental_claim=dental_claim, signatories=signatories,
-    )
+    if claim.benefit_type == BenefitType.OPTICAL.value:
+        return render_template("claims/print_form_optical.html", claim=claim, signatories=signatories)
+    return render_template("claims/print_form_dental.html", claim=claim, signatories=signatories)
 
 
 @claims_bp.route("/documents/<int:doc_id>/download")

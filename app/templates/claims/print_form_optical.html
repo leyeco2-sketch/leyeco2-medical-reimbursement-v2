@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Optical Reimbursement Form - {{ claim.form_number }}{% endblock %}
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.detail', claim_id=claim.id) }}"><i class="bi bi-arrow-left"></i> Back to Claim</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet position-relative">
+
+  {% if claim.is_cancelled %}
+  <div class="audit-stamp audit-stamp-pending">
+    DELETED / VOID
+  </div>
+  {% elif claim.is_audited %}
+  <div class="audit-stamp audit-stamp-audited">
+    AUDITED
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">OPTICAL REIMBURSEMENT FORM</h4>
+  <div class="text-center mb-3">
+    <strong>Form No.:</strong> {{ claim.form_number }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Prepared:</strong> {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '' }} &nbsp;&nbsp;&nbsp;
+    <strong>Chargeable to Prior Year:</strong>
+    {% if claim.is_prior_year_charge %}
+      YES ({{ claim.claim_year }})
+    {% else %}
+      NO
+    {% endif %}
+    &nbsp;&nbsp;&nbsp;
+    <strong>CBA Year:</strong> {{ claim.cba_year or '&nbsp;'|safe }}
+  </div>
+  <hr>
+
+  <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr><th style="width:30%">Employee Name</th><td>{{ claim.employee.full_name }}</td></tr>
+    <tr><th>Department</th><td>{{ claim.employee.department }}</td></tr>
+    <tr><th>Position</th><td>{{ claim.employee.position }}</td></tr>
+    <tr><th>RV Number and Date</th><td>{{ claim.rv_number or '&nbsp;'|safe }}</td></tr>
+    <tr><th>Date of Purchase</th><td>{{ claim.service_date.strftime('%Y-%m-%d') if claim.service_date else '&nbsp;'|safe }}</td></tr>
+  </table>
+  <hr>
+
+  <h6 class="fw-bold">CLAIM INFORMATION</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr><th style="width:30%">Optical Provider</th><td>{{ claim.provider_name or '&nbsp;'|safe }}</td></tr>
+    <tr><th>Invoice No.</th><td>{{ claim.invoice_number or '&nbsp;'|safe }}</td></tr>
+    <tr><th>Invoice Date</th><td>{{ claim.invoice_date.strftime('%Y-%m-%d') if claim.invoice_date else '&nbsp;'|safe }}</td></tr>
+    <tr>
+      <th>Description of Purchase</th>
+      <td>
+        {% set items = claim.description_items_list %}
+        <input type="checkbox" disabled {{ 'checked' if 'eyeglasses' in items }}> Eyeglasses<br>
+        <input type="checkbox" disabled {{ 'checked' if 'prescription_lenses' in items }}> Prescription Lenses<br>
+        <input type="checkbox" disabled {{ 'checked' if 'frames' in items }}> Frames<br>
+        <input type="checkbox" disabled {{ 'checked' if claim.description_other }}>
+        Other: {{ claim.description_other or '__________________' }}
+        {% if claim.notes %}
+        <br><strong>Additional Notes:</strong> {{ claim.notes }}
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+  <hr>
+
+  <h6 class="fw-bold">REIMBURSEMENT AMOUNT</h6>
+  <p class="text-muted small mb-1">Amount is the allowable claim (after ceiling), inclusive of tax. Tax and Net Reimbursable (Amount less Tax) are computed automatically by the system.</p>
+  <table class="table table-bordered table-sm print-table text-end">
+    <tr>
+      <th style="width:25%">Benefit</th>
+      <th>Amount</th>
+      <th>Tax</th>
+      <th>Net Reimbursable</th>
+    </tr>
+    <tr class="fw-bold table-active">
+      <td class="text-start">Optical</td>
+      {% if claim.tax_snapshot %}
+      <td>{{ claim.tax_snapshot.allowable_claim|money }}</td>
+      <td>{{ claim.tax_snapshot.tax_amount|money }}</td>
+      <td>{{ claim.tax_snapshot.net_reimbursable|money }}</td>
+      {% else %}
+      <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+      {% endif %}
+    </tr>
+  </table>
+  {% if claim.tax_snapshot and claim.tax_snapshot.excess_over_ceiling > 0 %}
+  <p class="text-muted small mb-0">Excess over ceiling (not reimbursed): {{ claim.tax_snapshot.excess_over_ceiling|money }}</p>
+  {% endif %}
+
+  {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
+  <p><strong>Corrected Amount per Audit, if applicable:</strong>
+    {% if amount_correction and claim.tax_snapshot %}
+      {{ claim.tax_snapshot.net_reimbursable|money }}
+    {% else %}&nbsp;{% endif %}
+  </p>
+
+  <p class="fw-bold mb-1">Remarks:</p>
+  <div class="print-line">{{ claim.remarks_summary or '' }}</div>
+  <div class="print-line">&nbsp;</div>
+  <hr>
+
+  <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
+  <p>
+    <input type="checkbox" disabled {{ 'checked' if claim.has_requisition_voucher }}> Requisition Voucher &nbsp;&nbsp;&nbsp;
+    <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice
+    {% if claim.documents %}<span class="text-muted small">({{ claim.documents|length }} file(s) attached in system)</span>{% endif %}
+  </p>
+  <hr>
+
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table">
+    <tr>
+      <th style="width:50%">Prepared By:</th>
+      <th>Checked By:</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ claim.prepared_by.full_name }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ claim.prepared_by.position }}</span>
+          <span>Date: {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '__________' }}</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ signatories.checked_by_position or '' }}</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <th>Audited By:</th>
+      <th>Noted By:</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ claim.audited_by.full_name if claim.audited_by else '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ claim.audited_by.position if claim.audited_by else '' }}</span>
+          <span>Date: {{ claim.audited_at.strftime('%Y-%m-%d') if claim.audited_at else '__________' }}</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ signatories.noted_by_position or '' }}</span>
+          <span>Date: __________</span>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

@@ -44,11 +44,6 @@
           current year. Reported in: {{ claim.reporting_year }}.
         </div>
       </div>
-      <div class="mb-2">
-        {{ form.cba_year.label(class="form-label") }}
-        {{ form.cba_year(class="form-control") }}
-        {% for e in form.cba_year.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-      </div>
 
       {% if claim.benefit_type in ['optical', 'dental'] %}
       <div class="card mb-3">
@@ -88,10 +83,6 @@
           <div class="mb-2">
             {{ form.description_other.label(class="form-label") }}
             {{ form.description_other(class="form-control") }}
-          </div>
-          <div class="mb-2">
-            {{ form.notes.label(class="form-label") }}
-            {{ form.notes(class="form-control", rows="3") }}
           </div>
         </div>
       </div>

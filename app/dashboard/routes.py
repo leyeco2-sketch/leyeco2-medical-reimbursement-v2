@@ -7,9 +7,8 @@ from app.models import (
     Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
     BenefitAdjustment, AdjustmentStatus,
 )
-from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps
+from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps, HARD_LOCKED_STATUSES
 from app.utils import current_year
-from app.claims.routes import _group_claims_for_display
 
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
@@ -73,28 +72,6 @@ def index():
         row["tax"] += tax
         row["net"] += net
         row["count"] += 1
-
-    # Chart-ready aggregates for the KPI/chart row -- all derived from the
-    # same `claims` list already fetched above, no extra queries.
-    total_claims_count = sum(row["count"] for row in totals.values())
-    total_net_reimbursed = sum(row["net"] for row in totals.values())
-
-    # 3 broad status buckets (not the full workflow-stage list) for the
-    # "Claims by Status" donut -- fine-grained per-queue counts still live
-    # in needs_attention below for the actionable queue cards.
-    status_breakdown = {"in_review": 0, "audited": 0, "paid": 0}
-    for c in claims:
-        # RETURNED (disapproved, sent back to the Preparer) folds into
-        # "in_review" -- it's still awaiting further action, not paid or
-        # locked, same as SUBMITTED/CHECKED. Without this, a returned claim
-        # (counted in total_claims_count above) fell through every bucket
-        # here, undercounting this donut chart against that KPI card.
-        if c.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value):
-            status_breakdown["in_review"] += 1
-        elif c.status in (ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value):
-            status_breakdown["audited"] += 1
-        elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
-            status_breakdown["paid"] += 1
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
@@ -169,42 +146,21 @@ def index():
         needs_attention["pending_liquidation_count"] = CashAdvance.query.filter_by(
             status=CashAdvanceStatus.PENDING_LIQUIDATION.value
         ).count()
-    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        # Hospital claims never reach Payroll -- see the payroll_claims query
-        # in claims.routes._build_workspace_context.
-        needs_attention["payroll_ready_count"] = Claim.query.filter(
-            Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
-        ).count()
-    # None (not just an empty list) for a role that shouldn't see this card
-    # at all -- dashboard/index.html's "Returned / For Revision" section
-    # gates on `is not none`, since it's always passed to the template
-    # either way and an empty list would otherwise look identical to "no
-    # role check applies here."
-    returned_claims = None
-    if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        # A Preparer only needs to know about THEIR OWN returned claims;
-        # Admin/TCO see every one, for oversight -- same scoping as the
-        # Returned tab itself (claims.routes._build_workspace_context).
-        returned_query = Claim.query.filter_by(status=ClaimStatus.RETURNED.value)
-        if current_user.role == Role.PREPARER.value:
-            returned_query = returned_query.filter_by(prepared_by_id=current_user.id)
-        returned_claims = sorted(
-            _group_claims_for_display(returned_query.all()), key=lambda e: e.first.returned_at or datetime.min
-        )
-        needs_attention["returned_for_revision_count"] = len(returned_claims)
+    if current_user.role in (Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+        needs_attention["payroll_ready_count"] = Claim.query.filter_by(status=ClaimStatus.AUDITED.value).count()
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
         already_booked_ids = {
             a.claim_id for a in BenefitAdjustment.query.filter(
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
-        # Matches claims.routes._build_workspace_context's Adjustments tab --
-        # surfaced regardless of the claim's stage (a still-editable claim
-        # is fixed directly, a paid one needs an actual adjustment entry,
-        # but both are worth this KPI flagging for review).
-        needs_attention["adjustment_gaps_count"] = len(
-            detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
-        )
+        # Matches claims.routes._build_workspace_context's Adjustments tab:
+        # only claims payroll has already locked have no path to fix a gap
+        # other than a booked adjustment, so only those count here.
+        needs_attention["adjustment_gaps_count"] = len([
+            g for g in detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
+            if g["claim"].status in HARD_LOCKED_STATUSES
+        ])
 
     return render_template(
         "dashboard/index.html",
@@ -216,8 +172,4 @@ def index():
         year=year,
         years=all_years,
         needs_attention=needs_attention,
-        total_claims_count=total_claims_count,
-        total_net_reimbursed=total_net_reimbursed,
-        status_breakdown=status_breakdown,
-        returned_claims=returned_claims,
     )

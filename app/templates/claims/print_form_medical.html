@@ -34,8 +34,6 @@
     {% else %}
       NO
     {% endif %}
-    &nbsp;&nbsp;&nbsp;
-    <strong>CBA Year:</strong> {{ claim.cba_year or '&nbsp;'|safe }}
   </div>
   <hr>
 
@@ -152,8 +150,8 @@
     {% endif %}
   </p>
 
-  <p class="fw-bold mb-1">Remarks:</p>
-  <div class="print-line">{{ claim.remarks_summary }}</div>
+  <p class="fw-bold mb-1">Audit Remarks:</p>
+  <div class="print-line">{{ claim.audit_correction_reason or '' }}</div>
   <div class="print-line">&nbsp;</div>
   <hr>
 

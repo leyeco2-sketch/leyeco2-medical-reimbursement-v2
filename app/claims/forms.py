@@ -23,10 +23,6 @@ class ClaimForm(FlaskForm):
     claim_year = IntegerField(
         "Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)],
     )
-    # Plain informational label for which Collective Bargaining Agreement
-    # period this claim falls under -- never read by any ceiling/pool/tax
-    # computation, purely a reference field.
-    cba_year = StringField("CBA Year", validators=[Optional(), Length(max=20)])
     # Optional at the WTForms level -- required for every benefit type except
     # Medical, where it's computed automatically from the prescription items'
     # Gross Benefit (see claims/routes.py) rather than typed in directly.
@@ -47,8 +43,6 @@ class ClaimForm(FlaskForm):
     optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
     dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
     description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
-    # Optical/Dental only -- free-text notes from the preparer about the claim.
-    notes = TextAreaField("Additional Notes", validators=[Optional(), Length(max=2000)])
 
     # Hospitalization claims only. service_date/provider_name above are
     # reused here (Date of Claim / Name of Hospital) -- same pattern as
@@ -89,6 +83,38 @@ class ClaimForm(FlaskForm):
     rx_document = FileField("Doctor's Prescription (scan/photo)", validators=[FileAllowed(ALLOWED)])
 
 
+class OpticalDentalForm(FlaskForm):
+    """Optical and Dental are filed together as one entry (matching the
+    combined Dental & Optical Reimbursement print form's two-column layout),
+    but remain two separate Claim records underneath -- each keeps its own
+    ceiling and de-minimis pool computation, they just share one control
+    number and are shown/printed together (see claims.new_optical_dental).
+    Either side can be left entirely blank (an employee might only have an
+    optical purchase this time, no dental) -- at least one side must be
+    filled in, and whichever side has any data in it must be complete. That
+    business rule lives in the route, not here, since it depends on
+    comparing both sides together -- these fields are all Optional() at the
+    WTForms level."""
+    employee_id = SelectField("Employee", coerce=int, validators=[DataRequired()])
+    claim_year = IntegerField("Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)])
+    rv_number = StringField("RV Number and Date", validators=[Optional(), Length(max=100)])
+    documents = MultipleFileField("Supporting Documents", validators=[FileAllowed(ALLOWED)])
+
+    optical_amount_claimed = DecimalField("Optical Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
+    optical_provider_name = StringField("Optical Provider", validators=[Optional(), Length(max=150)])
+    optical_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
+    optical_invoice_date = DateField("Invoice Date", validators=[Optional()])
+    optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
+    optical_description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
+
+    dental_amount_claimed = DecimalField("Dental Amount Claimed", validators=[Optional(), NumberRange(min=0.01)], places=2)
+    dental_provider_name = StringField("Dentist / Dental Clinic", validators=[Optional(), Length(max=150)])
+    dental_invoice_number = StringField("Invoice No.", validators=[Optional(), Length(max=100)])
+    dental_invoice_date = DateField("Invoice Date", validators=[Optional()])
+    dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
+    dental_description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
+
+
 class PrescriptionDosageForm(FlaskForm):
     dosage_per_day = DecimalField("Dosage per Day", validators=[DataRequired(), NumberRange(min=0.01)], places=2)
     dosage_unit = StringField("Unit (tablet, ml, capsule, ...)", validators=[DataRequired(), Length(max=30)])
@@ -127,7 +153,6 @@ class AuditForm(FlaskForm):
     claim_year = IntegerField(
         "Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)],
     )
-    cba_year = StringField("CBA Year", validators=[Optional(), Length(max=20)])
     has_requisition_voucher = BooleanField("Requisition Voucher")
     has_supporting_invoice = BooleanField("Supporting Invoice")
     has_other_documents = BooleanField("Others")
@@ -155,7 +180,6 @@ class AdminEditForm(AuditForm):
     optical_description_items = MultiCheckboxField("Description of Purchase", choices=OPTICAL_DESCRIPTION_CHOICES)
     dental_description_items = MultiCheckboxField("Description of Service", choices=DENTAL_DESCRIPTION_CHOICES)
     description_other = StringField("Other (please specify)", validators=[Optional(), Length(max=150)])
-    notes = TextAreaField("Additional Notes", validators=[Optional(), Length(max=2000)])
 
     # Hospitalization Details (Hospital claims only)
     patient_name = StringField("Name of Patient", validators=[Optional(), Length(max=150)])

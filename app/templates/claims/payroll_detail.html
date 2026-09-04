@@ -7,7 +7,7 @@
   <div>
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.payroll_csv', batch_id=batch.id) }}"><i class="bi bi-download"></i> Export CSV</a>
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('claims.payroll_print', batch_id=batch.id) }}" target="_blank"><i class="bi bi-printer-fill"></i> Print Reimbursement Form</a>
-    {% if batch.status == 'draft' and current_user.role in ['cashier', 'admin', 'tax_compliance'] %}
+    {% if batch.status == 'draft' %}
     <form method="post" action="{{ url_for('claims.mark_paid', batch_id=batch.id) }}" class="d-inline">
       <button class="btn btn-success btn-sm" onclick="return confirm('Mark this batch as paid and close all its claims?')"><i class="bi bi-check-circle"></i> Mark Paid</button>
     </form>

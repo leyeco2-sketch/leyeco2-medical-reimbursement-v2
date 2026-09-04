@@ -24,16 +24,6 @@
             {{ form.role(class="form-select") }}
             {% for e in form.role.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
           </div>
-          <div class="mb-3">
-            {{ form.capabilities.label(class="form-label") }}
-            <div class="form-text mt-0 mb-1">Grants specific extra abilities on top of the Role above -- e.g. a Preparer who may also generate payroll.</div>
-            {% for subfield in form.capabilities %}
-            <div class="form-check">
-              {{ subfield(class="form-check-input") }}
-              {{ subfield.label(class="form-check-label") }}
-            </div>
-            {% endfor %}
-          </div>
           <hr>
           <p class="text-muted small">Leave both password fields blank to keep the current password.</p>
           <div class="mb-3">

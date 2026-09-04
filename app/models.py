@@ -21,15 +21,6 @@ class Role(str, enum.Enum):
     # holding the old value (a stray late registration, etc.), the same way
     # ADDITIVE_COLUMNS entries are never removed once shipped.
     PAYROLL = "payroll"
-    # Marks a payroll batch Paid (see claims.mark_paid) -- Payroll itself
-    # only generates the batch now. Hospital claims never reach a batch at
-    # all (see BOOKKEEPER below), so there's nothing to exclude here.
-    CASHIER = "cashier"
-    # Confirms a Cash Advance liquidation (see claims.confirm_cash_advance_liquidation),
-    # which is also the point a Hospital claim charged to that CV is marked
-    # Paid -- Hospital claims skip Payroll/Cashier entirely, settling here
-    # instead once their CV is liquidated.
-    BOOKKEEPER = "bookkeeper"
     ADMIN = "admin"
     # Full Admin-equivalent privileges (see schema_sync.USER_ROLE_ASSIGNMENTS
     # for the one-time assignment of this role to its first holder). Stored
@@ -60,36 +51,6 @@ def role_label(value):
     Jinja filter) anywhere a role is shown to a user, instead of rendering
     the raw stored string directly."""
     return _ROLE_DISPLAY_LABELS.get(value, (value or "").replace("_", " ").title())
-
-
-class Capability(str, enum.Enum):
-    """An extra ability the Tax Compliance Officer can grant a specific user
-    on top of their normal role, via Edit User -- e.g. a Preparer who should
-    also be able to generate payroll, without becoming a full Payroll user
-    (and losing the ability to prepare claims). Checked ALONGSIDE, never
-    instead of, the normal role check -- see roles_required's `capabilities`
-    kwarg in app/utils.py: a route/template stays gated to its usual
-    role(s), OR any user separately granted the matching capability.
-
-    Deliberately a short, fixed list of the specific actions this has
-    actually been asked for, not a generic role-replacement scheme --
-    adding a new one just means: a new member here, one roles_required(...,
-    capabilities=[...]) call at the guarded route, and the matching template
-    visibility check."""
-    GENERATE_PAYROLL = "generate_payroll"
-    ADMIN_EDIT_CLAIMS = "admin_edit_claims"
-    CONFIRM_LIQUIDATION = "confirm_liquidation"
-
-    @classmethod
-    def choices(cls):
-        return [(c.value, _CAPABILITY_LABELS.get(c.value, c.value.replace("_", " ").title())) for c in cls]
-
-
-_CAPABILITY_LABELS = {
-    Capability.GENERATE_PAYROLL.value: "Generate Payroll",
-    Capability.ADMIN_EDIT_CLAIMS.value: "Admin Edit Claims",
-    Capability.CONFIRM_LIQUIDATION.value: "Confirm Cash Advance Liquidation",
-}
 
 
 class UserStatus(str, enum.Enum):
@@ -182,10 +143,6 @@ class ClaimStatus(str, enum.Enum):
     CANCELLED = "cancelled"  # Preparer/Admin "delete" of an unaudited claim -- a
     # soft delete so the audit trail (corrections, uploaded documents) survives;
     # excluded from all tax/ceiling computation and from dashboard/ledger totals.
-    RETURNED = "returned"  # Checker/Audit disapproved it -- back with the Preparer
-    # for revision (see Claim.return_reason/returned_from_status below), distinct
-    # from revert_claim()'s same-role undo which drops a claim back into the
-    # ordinary queue indistinguishable from a fresh submission.
 
 
 class User(UserMixin, db.Model):
@@ -201,10 +158,6 @@ class User(UserMixin, db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     status = db.Column(db.String(20), nullable=False, default=UserStatus.PENDING.value)
-    # Comma-separated Capability values -- extra abilities granted on top of
-    # role, editable via Admin/TCO's Edit User. See Capability's own
-    # docstring and roles_required's `capabilities` kwarg (app/utils.py).
-    extra_capabilities = db.Column(db.Text, nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     approved_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
@@ -229,13 +182,6 @@ class User(UserMixin, db.Model):
 
     def has_role(self, *roles):
         return self.role in roles
-
-    @property
-    def capabilities_list(self):
-        return self.extra_capabilities.split(",") if self.extra_capabilities else []
-
-    def has_capability(self, *capabilities):
-        return any(c in self.capabilities_list for c in capabilities)
 
     def __repr__(self):
         return f"<User {self.username} ({self.role})>"
@@ -606,12 +552,6 @@ class Claim(db.Model):
     date_of_admission = db.Column(db.Date, nullable=True)
     date_of_discharge = db.Column(db.Date, nullable=True)
     invoice_amount = db.Column(db.Numeric(12, 2), nullable=True)
-    # Hospital claims only -- fully tax-exempt and excluded from the
-    # employee's shared ceiling entirely (see app/tax.py's carve-out in
-    # recalc_employee_year/ledger_summary_for_employee/detect_adjustment_gaps).
-    # Still requires a Cash Advance like every other Hospital claim, though --
-    # see new()'s validation.
-    is_chargeable_to_office = db.Column(db.Boolean, default=False)
     # Legacy single-CV reference, superseded by ClaimCashAdvanceCharge (a
     # claim can now draw from more than one cash advance). Left in place,
     # unread by current code, purely so old rows keep their original value.
@@ -637,16 +577,6 @@ class Claim(db.Model):
     invoice_date = db.Column(db.Date, nullable=True)
     description_items = db.Column(db.String(255), nullable=True)  # comma-separated choice keys
     description_other = db.Column(db.String(150), nullable=True)
-    # Optical/Dental only -- free-text notes the Preparer adds about the
-    # claim, shown alongside the rest of the claim's own details. Generic
-    # enough to reuse for another benefit type later, but only exposed on
-    # Optical/Dental for now, per how it was requested.
-    notes = db.Column(db.Text, nullable=True)
-
-    # Plain informational label for which Collective Bargaining Agreement
-    # period this claim falls under -- never read by any ceiling/pool/tax
-    # computation, purely a reference field shown alongside the claim.
-    cba_year = db.Column(db.String(20), nullable=True)
 
     # Audit-confirmed supporting-documents checklist (every benefit type
     # except Medical Allowance/HMO Premium, which have no supporting
@@ -684,17 +614,6 @@ class Claim(db.Model):
     cancelled_at = db.Column(db.DateTime, nullable=True)
     cancel_reason = db.Column(db.Text, nullable=True)
 
-    # Set when Checker/Audit disapproves a claim (status -> RETURNED, see
-    # claims.return_to_preparer) -- returned_from_status ('submitted' or
-    # 'checked') is which queue resubmit_claim() sends it back into. Not
-    # cleared on resubmission -- they stay as "this claim was returned once,
-    # here's why/when"; the full back-and-forth (this reason, then the
-    # Preparer's response) is what ClaimCorrection already records.
-    return_reason = db.Column(db.Text, nullable=True)
-    returned_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
-    returned_at = db.Column(db.DateTime, nullable=True)
-    returned_from_status = db.Column(db.String(20), nullable=True)
-
     employee = db.relationship("Employee", back_populates="claims")
     # Superseded by cash_advance_charges below (a Hospital claim can now
     # draw from more than one cash advance) -- this single FK/relationship
@@ -715,7 +634,6 @@ class Claim(db.Model):
     audited_by = db.relationship("User", foreign_keys=[audited_by_id])
     admin_reviewed_by = db.relationship("User", foreign_keys=[admin_reviewed_by_id])
     cancelled_by = db.relationship("User", foreign_keys=[cancelled_by_id])
-    returned_by = db.relationship("User", foreign_keys=[returned_by_id])
     documents = db.relationship("ClaimDocument", back_populates="claim", cascade="all, delete-orphan")
     corrections = db.relationship("ClaimCorrection", back_populates="claim", cascade="all, delete-orphan",
                                    order_by="ClaimCorrection.corrected_at")
@@ -751,42 +669,6 @@ class Claim(db.Model):
     @property
     def description_items_list(self):
         return self.description_items.split(",") if self.description_items else []
-
-    @property
-    def remarks_timeline(self):
-        """Every distinct correction "event" recorded against this claim,
-        formatted as "(Role: Date) Reason" in the order they actually
-        happened -- e.g. what the Checker flagged, then what Audit flagged.
-        Replaces the old single audit_correction_reason field (still kept,
-        and still updated by _apply_corrections for audit_trail.py's own
-        use) for display purposes, since that field only ever held the
-        LATEST reason and silently discarded every earlier stage's remark.
-
-        One correction event often touches several fields at once, each
-        getting its own ClaimCorrection row sharing the same corrector/
-        reason -- those are collapsed into a single entry here by grouping
-        on (corrected_by, reason, day), since corrected_at is set per-row
-        by an independent datetime.utcnow() default and can differ by a
-        few microseconds within the same event; day-level grouping also
-        matches the date-only granularity actually shown."""
-        entries = []
-        seen = set()
-        for c in self.corrections:
-            if not c.reason:
-                continue
-            day = c.corrected_at.date() if c.corrected_at else None
-            key = (c.corrected_by_id, c.reason, day)
-            if key in seen:
-                continue
-            seen.add(key)
-            role = role_label(c.corrected_by.role) if c.corrected_by else "Unknown"
-            date_str = c.corrected_at.strftime("%m/%d/%Y") if c.corrected_at else ""
-            entries.append(f"({role}: {date_str}) {c.reason}")
-        return entries
-
-    @property
-    def remarks_summary(self):
-        return "; ".join(self.remarks_timeline)
 
     @property
     def description_choices(self):
@@ -1063,22 +945,6 @@ class CashAdvance(db.Model):
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     date_advanced = db.Column(db.Date, nullable=False)  # disbursed date of the Check Voucher
 
-    # The Liquidation Form's own control number -- distinct from control_number
-    # (the CV itself) -- assigned once, on that form's first print (see
-    # form_numbering.assign_liquidation_number), never changed afterward.
-    liquidation_number = db.Column(db.String(20), nullable=True, index=True)
-    # OR Number/Date for the cash the requestor physically returns when the
-    # advance wasn't fully utilized -- required (see claims.routes) before
-    # the Liquidation Form can be printed or the advance marked liquidated
-    # whenever there's still a positive amount to return.
-    return_or_number = db.Column(db.String(100), nullable=True)
-    return_or_date = db.Column(db.Date, nullable=True)
-    # The actual amount the requestor's OR evidences as returned -- captured
-    # alongside the OR Number/Date since the OR is proof of a specific
-    # received amount, not assumed to always equal total_recoverable below
-    # (e.g. rounding, or a partial return).
-    return_amount = db.Column(db.Numeric(12, 2), nullable=True)
-
     status = db.Column(db.String(20), nullable=False, default=CashAdvanceStatus.OPEN.value)
     liquidation_requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     liquidation_requested_at = db.Column(db.DateTime, nullable=True)
@@ -1102,13 +968,7 @@ class CashAdvance(db.Model):
 
     @property
     def active_charges(self):
-        # ch.claim should never actually be None (claims are only ever soft-
-        # cancelled, never hard-deleted, and the FK is non-nullable) -- but a
-        # single historical orphan (e.g. from a bulk Query.delete() that
-        # skipped ORM cascade) would otherwise crash this property, and with
-        # it every page that lists Cash Advances (including the New Claim
-        # form for every user), so it's skipped defensively instead.
-        return [ch for ch in self.charges if ch.claim is not None and not ch.claim.is_cancelled]
+        return [ch for ch in self.charges if not ch.claim.is_cancelled]
 
     @property
     def charged_total(self):
@@ -1117,32 +977,6 @@ class CashAdvance(db.Model):
     @property
     def remaining_balance(self):
         return self.amount - self.charged_total
-
-    @property
-    def tax_ceiling_shortfall(self):
-        """A claim charged here later got ceiling-capped, so this advance
-        already paid the full hospital bill but the employee's final net
-        entitlement came in lower -- this CV's proportional share of that
-        shortfall, on top of any unused balance, is what the requestor must
-        additionally return (see total_recoverable)."""
-        shortfall = Decimal("0")
-        for charge in self.active_charges:
-            claim = charge.claim
-            if claim.cash_adjustment is not None and claim.cash_adjustment < 0:
-                drawn_total = claim.cash_advance_drawn_total
-                share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
-                shortfall += Decimal(str(-claim.cash_adjustment)) * share
-        return shortfall.quantize(Decimal("0.01"))
-
-    @property
-    def total_recoverable(self):
-        """Total amount the requestor must physically return -- unused
-        balance (never charged to any claim) plus any tax_ceiling_shortfall.
-        Zero or negative means nothing to return (fully- or over-utilized --
-        see remaining_balance for the additional-reimbursement-due case
-        instead)."""
-        unused_balance = self.remaining_balance if self.remaining_balance > 0 else Decimal("0")
-        return unused_balance + self.tax_ceiling_shortfall
 
     def __repr__(self):
         return f"<CashAdvance {self.id} {self.control_number} {self.amount}>"

@@ -592,11 +592,16 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             _group_claims_for_display(audit_claims), key=lambda e: e.first.checked_at or datetime.min
         )
 
-    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
+    if current_user.role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value) \
+            or current_user.has_capability(Capability.GENERATE_PAYROLL.value):
         # Cashier can see this tab too (they need the Payroll Batches list
         # to reach payroll_detail and mark one Paid) but can't generate a
         # batch -- see the Generate Payroll Batch section's own role gate in
-        # workspace.html. Hospital claims never reach Payroll -- they're
+        # workspace.html. Also shown to anyone separately granted the
+        # generate_payroll capability -- without this, that grant would be
+        # inert: the tab (and the button whose own visibility check already
+        # honors the capability) would never even render for them. Hospital
+        # claims never reach Payroll -- they're
         # charged to a Cash Advance and settle when that CV's liquidation is
         # confirmed instead (see claims.confirm_cash_advance_liquidation),
         # or, if Chargeable to Office, they're already tax-exempt and
@@ -622,12 +627,14 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
 
     if current_user.role in (
         Role.PREPARER.value, Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
-    ):
+    ) or current_user.has_capability(Capability.CONFIRM_LIQUIDATION.value):
         # Audit/Bookkeeper need this tab for its Confirm Liquidation button
         # (see claims.confirm_cash_advance_liquidation) -- the "Register a
         # Cash Advance" form is really a Preparer action, but showing it to
         # Audit/Bookkeeper too is harmless (new_cash_advance's own role
-        # gate still rejects them if they somehow submitted it).
+        # gate still rejects them if they somehow submitted it). Also shown
+        # to anyone separately granted the confirm_liquidation capability,
+        # for the same reason as the Payroll tab's capability check above.
         context["cash_advance_form"] = CashAdvanceForm(formdata=None)
         all_advances = CashAdvance.query.order_by(CashAdvance.date_advanced.desc()).all()
         context["cash_advances"] = all_advances
@@ -1517,6 +1524,11 @@ def update_cash_advance_return_info(advance_id):
             amount = Decimal(amount_raw)
         except InvalidOperation:
             amount = None
+    # Decimal("NaN")/Decimal("Infinity") construct without raising, but the
+    # amount <= 0 comparison below raises InvalidOperation uncaught on NaN --
+    # normalize to the same "invalid" path as a parse failure instead of a 500.
+    if amount is not None and not amount.is_finite():
+        amount = None
     if not or_number or not or_date or amount is None or amount <= 0:
         flash("Enter the Amount Returned, OR Number, and OR Date.", "danger")
         return redirect(url_for("claims.index", tab="cash_advances"))
@@ -1687,7 +1699,10 @@ def confirm_cash_advance_liquidation(advance_id):
 
 @claims_bp.route("/cash-advances/<int:advance_id>/revert-liquidation", methods=["POST"])
 @login_required
-@roles_required(Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.CONFIRM_LIQUIDATION.value],
+)
 def revert_cash_advance_liquidation(advance_id):
     """Audit/Admin sends a pending liquidation back to open -- e.g. Audit
     finds an issue and it needs more claims charged/corrected first."""
@@ -3648,7 +3663,10 @@ def generate_payroll():
 
 @claims_bp.route("/payroll/<int:batch_id>")
 @login_required
-@roles_required(Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+@roles_required(
+    Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.GENERATE_PAYROLL.value],
+)
 def payroll_detail(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:

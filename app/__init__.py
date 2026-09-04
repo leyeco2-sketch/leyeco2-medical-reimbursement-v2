@@ -54,7 +54,7 @@ def create_app(config_class=Config):
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(reports_bp)
 
-    from app.models import BenefitType
+    from app.models import BenefitType, Capability
 
     @app.context_processor
     def inject_claims_nav_types():
@@ -74,9 +74,11 @@ def create_app(config_class=Config):
                 "new_claim": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "checker": role in (Role.CHECKER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
                 "audit": role in (Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
-                "payroll": role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "payroll": role in (Role.PAYROLL.value, Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+                    or current_user.has_capability(Capability.GENERATE_PAYROLL.value),
                 "returned": role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
-                "cash_advances": role in (Role.PREPARER.value, Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
+                "cash_advances": role in (Role.PREPARER.value, Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+                    or current_user.has_capability(Capability.CONFIRM_LIQUIDATION.value),
                 "adjustments": role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value),
             },
         }

@@ -19,14 +19,14 @@
   <h4 class="text-center fw-bold mb-1">LIQUIDATION OF CASH ADVANCE</h4>
   <div class="text-center mb-1">
     (Hospitalization Benefit) &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
-    Date: {{ printed_on.strftime('%Y-%m-%d') }}
+    Date: {{ printed_on.strftime('%m/%d/%y') }}
   </div>
   <table class="table table-bordered table-sm print-table mb-3">
     <tr>
       <th style="width:15%">CA Requested By</th>
       <td style="width:35%">{{ advance.requested_by or '—' }}</td>
       <th style="width:15%">CA Registered By</th>
-      <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}</td>
+      <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%m/%d/%y') if advance.prepared_at else '' }}</td>
     </tr>
   </table>
 
@@ -56,12 +56,12 @@
       </tr>
       {% for item in c.hospital_charges %}
         <tr>
-          <td>{{ item.date.strftime('%Y-%m-%d') if item.date else '—' }}</td>
+          <td>{{ item.date.strftime('%m/%d/%y') if item.date else '—' }}</td>
           <td>{{ item.invoice_number or '—' }}</td>
           <td>{{ item.particulars or '—' }}</td>
           <td>{{ (c.provider_name or '—') if loop.first else '' }}</td>
-          <td>{{ (c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—') if loop.first else '' }}</td>
-          <td>{{ (c.date_of_discharge.strftime('%Y-%m-%d') if c.date_of_discharge else '—') if loop.first else '' }}</td>
+          <td>{{ (c.date_of_admission.strftime('%m/%d/%y') if c.date_of_admission else '—') if loop.first else '' }}</td>
+          <td>{{ (c.date_of_discharge.strftime('%m/%d/%y') if c.date_of_discharge else '—') if loop.first else '' }}</td>
           <td class="text-end">{{ item.amount|money }}</td>
           <td class="text-end fw-bold">
             {% if loop.last %}
@@ -92,11 +92,11 @@
         </tr>
         <tr>
           <th>CV Date</th>
-          <td>{{ advance.cv_date.strftime('%Y-%m-%d') if advance.cv_date else '—' }}</td>
+          <td>{{ advance.cv_date.strftime('%m/%d/%y') if advance.cv_date else '—' }}</td>
         </tr>
         <tr>
           <th>Date Disbursed</th>
-          <td>{{ advance.date_advanced.strftime('%Y-%m-%d') if advance.date_advanced else '—' }}</td>
+          <td>{{ advance.date_advanced.strftime('%m/%d/%y') if advance.date_advanced else '—' }}</td>
         </tr>
         <tr>
           <th>Advanced Amount</th>
@@ -120,7 +120,7 @@
         {% if total_recoverable > 0 %}
         {% set still_owed = total_recoverable - (advance.return_amount or 0) %}
         <tr>
-          <th class="text-start">Amount Returned &mdash; OR Number: {{ advance.return_or_number or '—' }} &nbsp; OR Date: {{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '—' }}</th>
+          <th class="text-start">Amount Returned &mdash; OR Number: {{ advance.return_or_number or '—' }} &nbsp; OR Date: {{ advance.return_or_date.strftime('%m/%d/%y') if advance.return_or_date else '—' }}</th>
           <td>{{ (advance.return_amount or 0)|money }}</td>
         </tr>
         <tr class="table-active">

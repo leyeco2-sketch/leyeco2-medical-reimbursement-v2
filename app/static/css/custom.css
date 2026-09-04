@@ -738,6 +738,16 @@ h3, h5.card-title {
     line-height: 1.15;
     white-space: nowrap;
   }
+  /* Liquidation Form's itemized expenses table -- Particulars can run long
+     (e.g. "HOSPITAL BILL - PAYMENT FOR EGD"); same tighten-and-nowrap
+     technique as .benefit-summary-table above to keep every row on one
+     line instead of Bootstrap's default wrapping breaking it onto two. */
+  .liquidation-expenses-table th, .liquidation-expenses-table td {
+    padding: .1rem .3rem;
+    font-size: 9.5px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
   .print-line {
     min-height: 1rem;
     margin-bottom: .25rem;

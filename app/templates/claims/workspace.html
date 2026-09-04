@@ -966,8 +966,13 @@
             <form method="post" action="{{ url_for('claims.update_cash_advance_return_info', advance_id=advance.id) }}" class="row g-2 align-items-end mb-3">
               {{ cash_advance_form.csrf_token }}
               <div class="col-auto">
-                <label class="form-label small mb-0">Returned Amount OR Number</label>
-                <input type="text" name="return_or_number" class="form-control form-control-sm" style="width:180px;" value="{{ advance.return_or_number or '' }}">
+                <label class="form-label small mb-0">Amount Returned</label>
+                <input type="number" step="0.01" min="0" name="return_amount" class="form-control form-control-sm" style="width:140px;"
+                       value="{{ advance.return_amount if advance.return_amount is not none else (advance.total_recoverable if advance.total_recoverable > 0 else '') }}">
+              </div>
+              <div class="col-auto">
+                <label class="form-label small mb-0">OR Number</label>
+                <input type="text" name="return_or_number" class="form-control form-control-sm" style="width:160px;" value="{{ advance.return_or_number or '' }}">
               </div>
               <div class="col-auto">
                 <label class="form-label small mb-0">OR Date</label>
@@ -979,7 +984,10 @@
                 </button>
               </div>
               <div class="col-12">
-                <div class="form-text mb-0">Required, once there's an unused balance to return, before this CV's Liquidation Form can be printed or it can be marked as liquidated.</div>
+                <div class="form-text mb-0">
+                  {% if advance.total_recoverable > 0 %}Suggested amount to return: {{ advance.total_recoverable|money }}. {% endif %}
+                  Required, once there's an unused balance to return, before this CV's Liquidation Form can be printed or it can be marked as liquidated.
+                </div>
               </div>
             </form>
             {% endif %}

@@ -1073,6 +1073,11 @@ class CashAdvance(db.Model):
     # whenever there's still a positive amount to return.
     return_or_number = db.Column(db.String(100), nullable=True)
     return_or_date = db.Column(db.Date, nullable=True)
+    # The actual amount the requestor's OR evidences as returned -- captured
+    # alongside the OR Number/Date since the OR is proof of a specific
+    # received amount, not assumed to always equal total_recoverable below
+    # (e.g. rounding, or a partial return).
+    return_amount = db.Column(db.Numeric(12, 2), nullable=True)
 
     status = db.Column(db.String(20), nullable=False, default=CashAdvanceStatus.OPEN.value)
     liquidation_requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
@@ -1112,6 +1117,32 @@ class CashAdvance(db.Model):
     @property
     def remaining_balance(self):
         return self.amount - self.charged_total
+
+    @property
+    def tax_ceiling_shortfall(self):
+        """A claim charged here later got ceiling-capped, so this advance
+        already paid the full hospital bill but the employee's final net
+        entitlement came in lower -- this CV's proportional share of that
+        shortfall, on top of any unused balance, is what the requestor must
+        additionally return (see total_recoverable)."""
+        shortfall = Decimal("0")
+        for charge in self.active_charges:
+            claim = charge.claim
+            if claim.cash_adjustment is not None and claim.cash_adjustment < 0:
+                drawn_total = claim.cash_advance_drawn_total
+                share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
+                shortfall += Decimal(str(-claim.cash_adjustment)) * share
+        return shortfall.quantize(Decimal("0.01"))
+
+    @property
+    def total_recoverable(self):
+        """Total amount the requestor must physically return -- unused
+        balance (never charged to any claim) plus any tax_ceiling_shortfall.
+        Zero or negative means nothing to return (fully- or over-utilized --
+        see remaining_balance for the additional-reimbursement-due case
+        instead)."""
+        unused_balance = self.remaining_balance if self.remaining_balance > 0 else Decimal("0")
+        return unused_balance + self.tax_ceiling_shortfall
 
     def __repr__(self):
         return f"<CashAdvance {self.id} {self.control_number} {self.amount}>"

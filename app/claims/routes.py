@@ -2,7 +2,7 @@ import csv
 import io
 import os
 from datetime import datetime, date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
 from flask import (
     Blueprint, render_template, redirect, url_for, flash, request,
@@ -1503,6 +1503,7 @@ def update_cash_advance_return_info(advance_id):
 
     or_number = (request.form.get("return_or_number") or "").strip()
     or_date_raw = (request.form.get("return_or_date") or "").strip()
+    amount_raw = (request.form.get("return_amount") or "").strip()
     or_date = None
     if or_date_raw:
         try:
@@ -1510,12 +1511,19 @@ def update_cash_advance_return_info(advance_id):
         except ValueError:
             flash("Enter a valid OR Date.", "danger")
             return redirect(url_for("claims.index", tab="cash_advances"))
-    if not or_number or not or_date:
-        flash("Enter both an OR Number and OR Date.", "danger")
+    amount = None
+    if amount_raw:
+        try:
+            amount = Decimal(amount_raw)
+        except InvalidOperation:
+            amount = None
+    if not or_number or not or_date or amount is None or amount <= 0:
+        flash("Enter the Amount Returned, OR Number, and OR Date.", "danger")
         return redirect(url_for("claims.index", tab="cash_advances"))
 
     advance.return_or_number = or_number
     advance.return_or_date = or_date
+    advance.return_amount = amount
     db.session.commit()
     flash(f"Return info saved for CV {advance.control_number}.", "success")
     return redirect(url_for("claims.index", tab="cash_advances"))
@@ -1551,28 +1559,6 @@ def delete_cash_advance(advance_id):
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
-def _cash_advance_recoverable(advance):
-    """Total amount the requestor must physically return for this Cash
-    Advance -- unused balance (never charged to any claim) plus any
-    tax/ceiling shortfall (a claim charged here later got ceiling-capped, so
-    the advance already paid the full hospital bill but the employee's
-    final entitlement came in lower, allocated proportionally to this CV's
-    own share of that claim's draw). Zero or negative means nothing to
-    return (fully- or over-utilized -- see remaining_balance for the
-    additional-reimbursement-due case instead). Returns
-    (total_recoverable, tax_ceiling_shortfall)."""
-    tax_ceiling_shortfall = Decimal("0")
-    for charge in advance.active_charges:
-        claim = charge.claim
-        if claim.cash_adjustment is not None and claim.cash_adjustment < 0:
-            drawn_total = claim.cash_advance_drawn_total
-            share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
-            tax_ceiling_shortfall += Decimal(str(-claim.cash_adjustment)) * share
-    tax_ceiling_shortfall = tax_ceiling_shortfall.quantize(Decimal("0.01"))
-    unused_balance = advance.remaining_balance if advance.remaining_balance > 0 else Decimal("0")
-    return unused_balance + tax_ceiling_shortfall, tax_ceiling_shortfall
-
-
 @claims_bp.route("/cash-advances/<int:advance_id>/liquidation")
 @login_required
 def cash_advance_liquidation(advance_id):
@@ -1580,16 +1566,16 @@ def cash_advance_liquidation(advance_id):
     if not advance:
         abort(404)
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
-    total_recoverable, tax_ceiling_shortfall = _cash_advance_recoverable(advance)
+    total_recoverable = advance.total_recoverable
 
-    # The OR Number/Date for the amount physically returned are required
-    # before this form can be printed, whenever there's actually something
-    # to return -- otherwise the printed form would show a blank reference
-    # for money that's supposed to already be receipted.
-    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date):
+    # The OR Number/Date/Amount for the money physically returned are
+    # required before this form can be printed, whenever there's actually
+    # something to return -- otherwise the printed form would show a blank
+    # reference for money that's supposed to already be receipted.
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date and advance.return_amount):
         flash(
-            f"Enter the OR Number and OR Date for the {total_recoverable:,.2f} to be returned on CV "
-            f"{advance.control_number} before printing its Liquidation Form.", "danger",
+            f"Enter the OR Number, OR Date, and Amount Returned for the {total_recoverable:,.2f} to be returned "
+            f"on CV {advance.control_number} before printing its Liquidation Form.", "danger",
         )
         return redirect(url_for("claims.index", tab="cash_advances"))
 
@@ -1598,7 +1584,8 @@ def cash_advance_liquidation(advance_id):
 
     return render_template(
         "claims/cash_advance_liquidation.html", advance=advance, signatories=signatories,
-        tax_ceiling_shortfall=tax_ceiling_shortfall, total_recoverable=total_recoverable,
+        tax_ceiling_shortfall=advance.tax_ceiling_shortfall, total_recoverable=total_recoverable,
+        printed_on=date.today(),
     )
 
 
@@ -1618,11 +1605,11 @@ def request_cash_advance_liquidation(advance_id):
         flash(f"CV {advance.control_number} is not open (already {advance.status.replace('_', ' ')}).", "danger")
         return redirect(url_for("claims.index", tab="cash_advances"))
 
-    total_recoverable, _shortfall = _cash_advance_recoverable(advance)
-    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date):
+    total_recoverable = advance.total_recoverable
+    if total_recoverable > 0 and not (advance.return_or_number and advance.return_or_date and advance.return_amount):
         flash(
-            f"Enter the OR Number and OR Date for the {total_recoverable:,.2f} to be returned on CV "
-            f"{advance.control_number} before marking it as liquidated.", "danger",
+            f"Enter the OR Number, OR Date, and Amount Returned for the {total_recoverable:,.2f} to be returned "
+            f"on CV {advance.control_number} before marking it as liquidated.", "danger",
         )
         return redirect(url_for("claims.index", tab="cash_advances"))
 

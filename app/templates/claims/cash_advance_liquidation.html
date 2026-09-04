@@ -17,9 +17,13 @@
   {% include "claims/_print_header.html" %}
 
   <h4 class="text-center fw-bold mb-1">LIQUIDATION OF CASH ADVANCE</h4>
-  <div class="text-center mb-3">
+  <div class="text-center mb-1">
     (Hospitalization Benefit) &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
-    Date: {{ (advance.liquidation_requested_at or advance.liquidated_at).strftime('%Y-%m-%d') if (advance.liquidation_requested_at or advance.liquidated_at) else '—' }}
+    Date: {{ printed_on.strftime('%Y-%m-%d') }}
+  </div>
+  <div class="text-center mb-3">
+    CA Requested By: {{ advance.requested_by or '—' }} &nbsp;|&nbsp;
+    CA Registered By: {{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}
   </div>
 
   <h6 class="fw-bold mt-3">HOSPITALIZATION EXPENSES</h6>
@@ -43,7 +47,7 @@
       {% set c = charge.claim %}
       <tr class="table-active">
         <td colspan="8" class="fw-bold">
-          {{ c.patient_name or '—' }} &mdash; Charge to {{ 'Office' if c.is_chargeable_to_office else 'Employee' }}
+          {{ c.patient_name or '—' }} &mdash; Charge to {{ 'Office' if c.is_chargeable_to_office else c.employee.full_name }}
         </td>
       </tr>
       {% for item in c.hospital_charges %}
@@ -75,21 +79,11 @@
   </table>
   </div>
 
-  {% set unused_balance = advance.remaining_balance if advance.remaining_balance > 0 else 0 %}
-  {% set total_recoverable = unused_balance + tax_ceiling_shortfall %}
   <div class="row mt-3">
     <div class="col-6">
       <table class="table table-bordered table-sm print-table">
         <tr>
-          <th style="width:30%">CA Requested By</th>
-          <td>{{ advance.requested_by or '—' }}</td>
-        </tr>
-        <tr>
-          <th>CA Registered By</th>
-          <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%Y-%m-%d') if advance.prepared_at else '' }}</td>
-        </tr>
-        <tr>
-          <th>CV Number</th>
+          <th style="width:30%">CV Number</th>
           <td>{{ advance.control_number or '—' }}</td>
         </tr>
         <tr>
@@ -120,13 +114,14 @@
         </tr>
         {% endif %}
         {% if total_recoverable > 0 %}
+        {% set still_owed = total_recoverable - (advance.return_amount or 0) %}
         <tr>
           <th class="text-start">Amount Returned &mdash; OR Number: {{ advance.return_or_number or '—' }} &nbsp; OR Date: {{ advance.return_or_date.strftime('%Y-%m-%d') if advance.return_or_date else '—' }}</th>
-          <td>{{ total_recoverable|money }}</td>
+          <td>{{ (advance.return_amount or 0)|money }}</td>
         </tr>
         <tr class="table-active">
           <th class="text-start fw-bold">Remaining Balance</th>
-          <td class="fw-bold fs-5">0.00</td>
+          <td class="fw-bold fs-5">{{ still_owed|money }}</td>
         </tr>
         {% elif advance.remaining_balance < 0 %}
         <tr class="table-active">

@@ -430,6 +430,16 @@ h3, h5.card-title {
 .print-table th {
   text-align: center;
 }
+/* A SIGN-OFF row's cells almost never have equally-long content -- one
+   signatory already has a real name/position/date filled in while the
+   others are still blank placeholder lines -- so without a fixed layout,
+   the browser's default table sizing steals width away from the filled-in
+   column toward the emptier ones instead of respecting each <th>'s
+   declared width evenly. Forces every sign-off table's columns to their
+   declared (equal) width regardless of which cell has real content. */
+.sign-off-table {
+  table-layout: fixed;
+}
 .print-line {
   border-bottom: 1px solid #333;
   min-height: 1.6rem;

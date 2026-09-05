@@ -143,25 +143,29 @@
     {% endif %}
   </table>
 
-  {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
-  <p><strong>Corrected Amount per Audit, if applicable:</strong>
-    {% if amount_correction and claim.tax_snapshot %}
-      {{ claim.tax_snapshot.net_reimbursable|money }}
-    {% else %}
-      &nbsp;
-    {% endif %}
-  </p>
+  <div class="row">
+    <div class="col-6">
+      {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
+      <p><strong>Corrected Amount per Audit, if applicable:</strong>
+        {% if amount_correction and claim.tax_snapshot %}
+          {{ claim.tax_snapshot.net_reimbursable|money }}
+        {% else %}
+          &nbsp;
+        {% endif %}
+      </p>
 
-  <p class="fw-bold mb-1">Remarks:</p>
-  <div class="print-line">{{ claim.remarks_summary }}</div>
-  <div class="print-line">&nbsp;</div>
-  <hr>
-
-  <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
-  <p>
-    <input type="checkbox" disabled {{ 'checked' if rx and rx.document_filename }}> Doctor's Prescription (scan/photo) on file
-    {% if claim.documents %}<span class="text-muted small">&nbsp;&nbsp;({{ claim.documents|length }} additional file(s) attached in system)</span>{% endif %}
-  </p>
+      <p class="fw-bold mb-1">Remarks:</p>
+      <div class="print-line">{{ claim.remarks_summary }}</div>
+      <div class="print-line">&nbsp;</div>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
+      <p>
+        <input type="checkbox" disabled {{ 'checked' if rx and rx.document_filename }}> Doctor's Prescription (scan/photo) on file
+        {% if claim.documents %}<span class="text-muted small">&nbsp;&nbsp;({{ claim.documents|length }} additional file(s) attached in system)</span>{% endif %}
+      </p>
+    </div>
+  </div>
   <hr>
 
   <h6 class="fw-bold">SIGN-OFF</h6>

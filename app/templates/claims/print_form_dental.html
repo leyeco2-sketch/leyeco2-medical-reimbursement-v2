@@ -112,11 +112,14 @@
     </div>
     <div class="col-6">
       <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
-      <p>
+      <p class="mb-1">
         <input type="checkbox" disabled {{ 'checked' if claim.has_requisition_voucher }}> Requisition Voucher &nbsp;&nbsp;&nbsp;
-        <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice
-        {% if claim.documents %}<span class="text-muted small">({{ claim.documents|length }} file(s) attached in system)</span>{% endif %}
+        <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice<br>
+        <input type="checkbox" disabled {{ 'checked' if claim.has_other_documents }}> Others: {{ claim.other_documents_description if claim.has_other_documents and claim.other_documents_description else '__________________' }}
       </p>
+      {% if claim.documents %}
+      <p class="small text-muted mb-0">Attached: {{ claim.documents|map(attribute='filename')|join(', ') }}</p>
+      {% endif %}
     </div>
   </div>
   <hr>

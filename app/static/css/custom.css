@@ -424,6 +424,13 @@ h3, h5.card-title {
 .print-sheet.print-legal-landscape {
   max-width: 1300px;
 }
+/* Optical/Dental's own two-column layout plus a 4-across sign-off row need
+   more on-screen room than the 850px default -- a signatory's full name
+   otherwise wraps onto two lines when reviewed on screen (not printing),
+   even though the print page itself is standard Letter width. */
+.print-sheet.print-half-letter {
+  max-width: 950px;
+}
 .print-table th, .print-table td {
   vertical-align: top;
 }
@@ -562,6 +569,7 @@ h3, h5.card-title {
 @page half-letter {
   size: letter;
   margin: 0.4in;
+  margin-top: 0.2in;
 }
 .print-half-letter {
   page: half-letter;

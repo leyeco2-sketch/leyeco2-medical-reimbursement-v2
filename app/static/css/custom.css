@@ -540,12 +540,14 @@ h3, h5.card-title {
   page: legal-landscape;
 }
 /* Optical & Dental Reimbursement Forms -- half of short bondpaper
-   (8.5in x 5.5in), opted in via "print-half-letter" on .print-sheet. Their
+   (5.5in x 8.5in, portrait by default -- the print dialog's own Orientation
+   control still switches it to landscape on request, this only sets the
+   initial choice), opted in via "print-half-letter" on .print-sheet. Their
    content is compact enough (two-column layout, one-line sign-off rows) to
    fit a half sheet, so there's no reason to spend a full Letter page
    mostly blank on them. */
 @page half-letter {
-  size: 8.5in 5.5in;
+  size: 5.5in 8.5in;
   margin: 0.25in;
 }
 .print-half-letter {
@@ -805,6 +807,17 @@ h3, h5.card-title {
     padding: .06rem .25rem;
     font-size: 8.5px;
     line-height: 1.1;
+  }
+  /* SIGN-OFF's 4-across columns leave very little width per signatory (even
+     less in half-letter's portrait default) -- Position and Date squeezed
+     onto one line via d-flex/justify-content-between wrap mid-word into an
+     unreadable mess. Stack them instead so each gets the cell's full width
+     on its own line. */
+  .print-half-letter .print-table .d-flex.justify-content-between {
+    display: block;
+  }
+  .print-half-letter .print-table .d-flex.justify-content-between span {
+    display: block;
   }
   .print-half-letter .print-line {
     min-height: .5rem;

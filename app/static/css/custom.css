@@ -459,6 +459,17 @@ h3, h5.card-title {
   min-height: 1.6rem;
   margin-bottom: .5rem;
 }
+/* Same blank fill-in line as .print-line, but inline -- for a short label
+   like "Others: ____" that sits on one line rather than needing its own
+   full-width row. A literal run of underscore characters renders as a
+   solid black bar once its containing text is any color other than plain
+   black (e.g. inherited from a themed/highlighted context), so this draws
+   an actual line instead. */
+.print-line-inline {
+  display: inline-block;
+  min-width: 12rem;
+  border-bottom: 1px solid #333;
+}
 /* The payroll form's per-benefit tables and its Grand Total row are
    separate <table> elements (so each benefit's rows stay together
    without an oversized single table) -- table-layout: fixed plus a

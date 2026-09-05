@@ -413,9 +413,13 @@ h3, h5.card-title {
 /* Forms flagged landscape (see @page landscape below) also get a wider
    on-screen preview -- the 850px cap above is sized for portrait, so
    without this override the page looked just as narrow on screen even
-   though it would already print landscape correctly. */
+   though it would already print landscape correctly. 1300px (not just
+   1100px) so the Medical Reimbursement Form's many-column medicines table
+   has room for a long medicine name without cramping the other columns --
+   this doesn't change either form's actual printed page size, only how
+   wide it renders on screen. */
 .print-sheet.print-landscape {
-  max-width: 1100px;
+  max-width: 1300px;
 }
 /* Same reasoning as print-landscape above, but for the Employee Benefit
    Summary Report -- see print-legal-landscape below -- which pivots every

@@ -148,25 +148,25 @@
   <h6 class="fw-bold">SIGN-OFF</h6>
   <table class="table table-bordered table-sm print-table sign-off-table">
     <tr>
-      <th style="width:34%">Prepared By:</th>
-      <th style="width:33%">Liquidated By (Requestor):</th>
+      <th style="width:34%">Liquidated By (Requestor):</th>
+      <th style="width:33%">Audited By:</th>
       <th style="width:33%">Approved By:</th>
     </tr>
     <tr>
-      <td>
-        <br><br><br>
-        <span class="signatory-name">{{ advance.prepared_by.full_name }}</span><br>
-        <div class="d-flex justify-content-between">
-          <span>{{ advance.prepared_by.position }}</span>
-          <span>Date: __________</span>
-        </div>
-      </td>
       <td>
         <br><br><br>
         <span class="signatory-name">{{ advance.requested_by or '__________________________' }}</span><br>
         <div class="d-flex justify-content-between">
           <span>&nbsp;</span>
           <span>Date: __________</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ advance.liquidated_by.full_name if advance.liquidated_by else '__________________________' }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ advance.liquidated_by.position if advance.liquidated_by else '' }}</span>
+          <span>Date: {{ advance.liquidated_at.strftime('%Y-%m-%d') if advance.liquidated_at else '__________' }}</span>
         </div>
       </td>
       <td>

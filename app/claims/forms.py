@@ -132,6 +132,7 @@ class AuditForm(FlaskForm):
     has_supporting_invoice = BooleanField("Supporting Invoice")
     has_other_documents = BooleanField("Others")
     other_documents_description = StringField("Please specify", validators=[Optional(), Length(max=255)])
+    documents = MultipleFileField("Attach Additional Documents", validators=[FileAllowed(ALLOWED)])
     correction_reason = TextAreaField("Reason for Correction (required if you change anything above)")
 
 

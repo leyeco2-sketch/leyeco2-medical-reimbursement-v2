@@ -2500,6 +2500,20 @@ def delete_prescription_correction(correction_id):
     return redirect(url_for("claims.update_prescription_dosage", item_id=item.id))
 
 
+def _save_uploaded_documents(claim, files):
+    """Attaches each uploaded file to claim.documents -- the same
+    save-and-record pattern new() uses at initial filing, reused here so
+    Checker/Audit (and Admin Edit) can attach something the Preparer didn't
+    provide (e.g. an invoice) without sending the claim back just for that."""
+    for f in files or []:
+        if f and getattr(f, "filename", ""):
+            filename = secure_filename(f.filename)
+            if not filename:
+                continue
+            path = storage.save(f, f"claim_{claim.id}", filename)
+            db.session.add(ClaimDocument(claim_id=claim.id, filename=filename, filepath=path))
+
+
 def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, include_original_fields=False):
     """Compares form values to the claim's current values, records a
     ClaimCorrection per changed field, and applies the new values. Returns the
@@ -2735,6 +2749,7 @@ def checker_review(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
+        _save_uploaded_documents(claim, form.documents.data)
 
         claim.status = ClaimStatus.CHECKED.value
         claim.checked_by_id = current_user.id
@@ -2749,6 +2764,7 @@ def checker_review(claim_id):
                 linked_claim.has_supporting_invoice = linked_form.has_supporting_invoice.data
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
+            _save_uploaded_documents(linked_claim, linked_form.documents.data)
             linked_claim.status = ClaimStatus.CHECKED.value
             linked_claim.checked_by_id = current_user.id
             linked_claim.checked_at = datetime.utcnow()
@@ -2872,6 +2888,7 @@ def audit_review(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
+        _save_uploaded_documents(claim, form.documents.data)
 
         claim.status = ClaimStatus.AUDITED.value
         claim.audited_by_id = current_user.id
@@ -2886,6 +2903,7 @@ def audit_review(claim_id):
                 linked_claim.has_supporting_invoice = linked_form.has_supporting_invoice.data
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
+            _save_uploaded_documents(linked_claim, linked_form.documents.data)
             linked_claim.status = ClaimStatus.AUDITED.value
             linked_claim.audited_by_id = current_user.id
             linked_claim.audited_at = datetime.utcnow()
@@ -3584,6 +3602,7 @@ def admin_edit(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
+        _save_uploaded_documents(claim, form.documents.data)
 
         claim.admin_reviewed_by_id = current_user.id
         claim.admin_reviewed_at = datetime.utcnow()

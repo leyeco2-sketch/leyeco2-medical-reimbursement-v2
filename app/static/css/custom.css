@@ -809,6 +809,20 @@ h3, h5.card-title {
     line-height: 1.15;
     white-space: nowrap;
   }
+  /* 8px/tight padding above is the floor -- shrinking further would be
+     unreadable. table-layout: fixed makes each <th>'s declared width
+     (already set in the template) authoritative regardless of content, so
+     a too-long Particulars/Name of Hospital value wraps onto a second line
+     within its own column instead of stretching the whole table wider than
+     the sheet (which .table-responsive above then has to clip). */
+  .liquidation-expenses-table {
+    table-layout: fixed;
+  }
+  .liquidation-expenses-table td:nth-child(3),
+  .liquidation-expenses-table td:nth-child(4) {
+    white-space: normal;
+    word-break: break-word;
+  }
   /* .table-responsive's overflow-x:auto is a live, interactive scrollbar --
      a browser/OS UI feature that media=print does not suppress on its own,
      so a table still wider than its wrapper renders that scrollbar right

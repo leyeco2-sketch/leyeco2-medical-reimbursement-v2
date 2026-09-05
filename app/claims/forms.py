@@ -112,6 +112,7 @@ class CashAdvanceForm(FlaskForm):
     any one employee yet, see CashAdvance. The CV Number is the reference/
     control number for this record."""
     requested_by = StringField("Name Who Requested the Cash Advance", validators=[DataRequired(), Length(max=150)])
+    requested_by_position = StringField("Position of the Requestor", validators=[Optional(), Length(max=150)])
     control_number = StringField("Check Voucher Number", validators=[DataRequired(), Length(max=30)])
     cv_date = DateField("Date of Check Voucher", validators=[DataRequired()])
     date_advanced = DateField("Disbursed Date of the Check Voucher", validators=[DataRequired()])

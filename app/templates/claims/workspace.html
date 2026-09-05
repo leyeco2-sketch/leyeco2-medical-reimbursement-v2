@@ -861,6 +861,10 @@
             {{ cash_advance_form.requested_by(class="form-control", list="requestorNamesList", id="cashAdvanceRequestedByInput", autocomplete="off") }}
           </div>
           <div class="col-md-2">
+            {{ cash_advance_form.requested_by_position.label(class="form-label small") }}
+            {{ cash_advance_form.requested_by_position(class="form-control") }}
+          </div>
+          <div class="col-md-2">
             {{ cash_advance_form.control_number.label(class="form-label small") }}
             {{ cash_advance_form.control_number(class="form-control") }}
           </div>

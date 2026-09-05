@@ -1479,6 +1479,7 @@ def new_cash_advance():
 
     advance = CashAdvance(
         requested_by=form.requested_by.data.strip(),
+        requested_by_position=(form.requested_by_position.data or "").strip() or None,
         control_number=form.control_number.data.strip(),
         cv_date=form.cv_date.data,
         date_advanced=form.date_advanced.data,

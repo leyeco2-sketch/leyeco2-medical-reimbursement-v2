@@ -157,7 +157,7 @@
         <br><br><br>
         {% if advance.requested_by %}<span class="signatory-name">{{ advance.requested_by }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
-          <span>&nbsp;</span>
+          <span>{{ advance.requested_by_position or '' }}</span>
           <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>

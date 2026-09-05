@@ -1059,6 +1059,11 @@ class CashAdvance(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     control_number = db.Column(db.String(30), nullable=True, index=True)  # the Check Voucher (CV) number
     requested_by = db.Column(db.String(150), nullable=True)  # name of the person who requested the advance
+    # The requestor's position/job title -- shown on the Liquidation Form's
+    # sign-off row next to their name (see cash_advance_liquidation.html's
+    # "Liquidated By (Requestor)" column), same as every other signatory
+    # already shows their position there.
+    requested_by_position = db.Column(db.String(150), nullable=True)
     cv_date = db.Column(db.Date, nullable=True)  # date of the Check Voucher
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     date_advanced = db.Column(db.Date, nullable=False)  # disbursed date of the Check Voucher

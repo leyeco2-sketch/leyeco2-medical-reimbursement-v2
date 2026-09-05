@@ -190,12 +190,14 @@
   <h6 class="fw-bold">SIGN-OFF</h6>
   <table class="table table-bordered table-sm print-table">
     <tr>
-      <th style="width:50%">Prepared By:</th>
-      <th>Checked By:</th>
+      <th style="width:25%">Prepared By:</th>
+      <th style="width:25%">Checked By:</th>
+      <th style="width:25%">Audited By:</th>
+      <th>Noted By:</th>
     </tr>
     <tr>
       <td>
-        <br><br><br>
+        <br><br>
         <span class="signatory-name">{{ register_prepared_by }}</span><br>
         <div class="d-flex justify-content-between">
           <span>{{ register_prepared_by_position or '' }}</span>
@@ -203,21 +205,15 @@
         </div>
       </td>
       <td>
-        <br><br><br>
+        <br><br>
         <span class="signatory-name">{{ register_checked_by if all_checked else (signatories.checked_by_name or '__________________________') }}</span><br>
         <div class="d-flex justify-content-between">
           <span>{{ (register_checked_by_position if all_checked else signatories.checked_by_position) or '' }}</span>
           <span>Date: {{ register_checked_date.strftime('%Y-%m-%d') if all_checked and register_checked_date else '__________' }}</span>
         </div>
       </td>
-    </tr>
-    <tr>
-      <th>Audited By:</th>
-      <th>Noted By:</th>
-    </tr>
-    <tr>
       <td>
-        <br><br><br>
+        <br><br>
         <span class="signatory-name">{{ register_audited_by if all_audited else '__________________________' }}</span><br>
         <div class="d-flex justify-content-between">
           <span>{{ (register_audited_by_position if all_audited else '') or '' }}</span>
@@ -225,7 +221,7 @@
         </div>
       </td>
       <td>
-        <br><br><br>
+        <br><br>
         <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
         <div class="d-flex justify-content-between">
           <span>{{ signatories.noted_by_position or '' }}</span>

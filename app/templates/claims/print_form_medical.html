@@ -41,7 +41,7 @@
 
   {% set rx = claim.prescription_charges[0].prescription_item.prescription if claim.prescription_charges else None %}
   <div class="row">
-    <div class="col-md-6">
+    <div class="col-6">
       <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
       <table class="table table-bordered table-sm print-table">
         <tr><th style="width:40%">Employee Name</th><td>{{ claim.employee.full_name }}</td></tr>
@@ -49,7 +49,7 @@
         <tr><th>Position</th><td>{{ claim.employee.position }}</td></tr>
       </table>
     </div>
-    <div class="col-md-6">
+    <div class="col-6">
       <h6 class="fw-bold">PRESCRIPTION INFORMATION</h6>
       <table class="table table-bordered table-sm print-table">
         <tr><th style="width:40%">Control No.</th><td>{{ rx.control_number if rx else '' }}</td></tr>

@@ -84,12 +84,12 @@
       </td>
       <td class="text-center">
         <br><br>
-        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
       </td>
       <td class="text-center">
         <br><br>
-        <span class="signatory-name">{{ batch.paid_by.full_name if batch.paid_by else '__________________________' }}</span><br>
+        {% if batch.paid_by %}<span class="signatory-name">{{ batch.paid_by.full_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <span class="small">&nbsp;</span>
       </td>
     </tr>

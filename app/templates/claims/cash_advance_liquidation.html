@@ -155,26 +155,26 @@
     <tr>
       <td>
         <br><br><br>
-        <span class="signatory-name">{{ advance.requested_by or '__________________________' }}</span><br>
+        {% if advance.requested_by %}<span class="signatory-name">{{ advance.requested_by }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>&nbsp;</span>
-          <span>Date: __________</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>
       <td>
         <br><br><br>
-        <span class="signatory-name">{{ advance.liquidated_by.full_name if advance.liquidated_by else '__________________________' }}</span><br>
+        {% if advance.liquidated_by %}<span class="signatory-name">{{ advance.liquidated_by.full_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ advance.liquidated_by.position if advance.liquidated_by else '' }}</span>
-          <span>Date: {{ advance.liquidated_at.strftime('%Y-%m-%d') if advance.liquidated_at else '__________' }}</span>
+          <span>Date: {% if advance.liquidated_at %}{{ advance.liquidated_at.strftime('%Y-%m-%d') }}{% else %}<span class="print-line-inline print-line-date"></span>{% endif %}</span>
         </div>
       </td>
       <td>
         <br><br><br>
-        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ signatories.noted_by_position or '' }}</span>
-          <span>Date: __________</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>
     </tr>

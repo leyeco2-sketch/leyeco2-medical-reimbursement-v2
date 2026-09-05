@@ -201,31 +201,31 @@
         <span class="signatory-name">{{ register_prepared_by }}</span><br>
         <div class="d-flex justify-content-between">
           <span>{{ register_prepared_by_position or '' }}</span>
-          <span>Date: __________</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>
       <td>
         <br><br>
-        <span class="signatory-name">{{ register_checked_by if all_checked else (signatories.checked_by_name or '__________________________') }}</span><br>
+        {% if all_checked or signatories.checked_by_name %}<span class="signatory-name">{{ register_checked_by if all_checked else signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ (register_checked_by_position if all_checked else signatories.checked_by_position) or '' }}</span>
-          <span>Date: {{ register_checked_date.strftime('%Y-%m-%d') if all_checked and register_checked_date else '__________' }}</span>
+          <span>Date: {% if all_checked and register_checked_date %}{{ register_checked_date.strftime('%Y-%m-%d') }}{% else %}<span class="print-line-inline print-line-date"></span>{% endif %}</span>
         </div>
       </td>
       <td>
         <br><br>
-        <span class="signatory-name">{{ register_audited_by if all_audited else '__________________________' }}</span><br>
+        {% if all_audited %}<span class="signatory-name">{{ register_audited_by }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ (register_audited_by_position if all_audited else '') or '' }}</span>
-          <span>Date: __________</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>
       <td>
         <br><br>
-        <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ signatories.noted_by_position or '' }}</span>
-          <span>Date: __________</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
         </div>
       </td>
     </tr>

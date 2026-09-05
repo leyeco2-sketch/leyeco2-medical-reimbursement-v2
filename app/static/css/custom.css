@@ -470,6 +470,11 @@ h3, h5.card-title {
   min-width: 12rem;
   border-bottom: 1px solid #333;
 }
+/* Shorter variant for a "Date: ____" blank specifically -- the full 12rem
+   default is sized for a name or description, not a short date. */
+.print-line-inline.print-line-date {
+  min-width: 4.5rem;
+}
 /* The payroll form's per-benefit tables and its Grand Total row are
    separate <table> elements (so each benefit's rows stay together
    without an oversized single table) -- table-layout: fixed plus a

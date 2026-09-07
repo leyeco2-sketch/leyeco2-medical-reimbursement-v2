@@ -217,7 +217,7 @@
         {% if all_audited %}<span class="signatory-name">{{ register_audited_by }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
         <div class="d-flex justify-content-between">
           <span>{{ (register_audited_by_position if all_audited else '') or '' }}</span>
-          <span>Date: <span class="print-line-inline print-line-date"></span></span>
+          <span>Date: {% if all_audited and register_audited_date %}{{ register_audited_date.strftime('%Y-%m-%d') }}{% else %}<span class="print-line-inline print-line-date"></span>{% endif %}</span>
         </div>
       </td>
       <td>

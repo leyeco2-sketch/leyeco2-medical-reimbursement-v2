@@ -145,17 +145,17 @@
   <div class="row mt-3">
     <div class="col-4 text-center">
       <br>
-      <span class="signatory-name">{{ signatories.prepared_by_name or '__________________________' }}</span><br>
+      {% if signatories.prepared_by_name %}<span class="signatory-name">{{ signatories.prepared_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
       <span class="small">{{ signatories.prepared_by_position or 'Prepared By' }}</span>
     </div>
     <div class="col-4 text-center">
       <br>
-      <span class="signatory-name">{{ signatories.checked_by_name or '__________________________' }}</span><br>
+      {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
       <span class="small">{{ signatories.checked_by_position or 'Checked By' }}</span>
     </div>
     <div class="col-4 text-center">
       <br>
-      <span class="signatory-name">{{ signatories.noted_by_name or '__________________________' }}</span><br>
+      {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
       <span class="small">{{ signatories.noted_by_position or 'Noted By' }}</span>
     </div>
   </div>

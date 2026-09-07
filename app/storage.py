@@ -35,7 +35,13 @@ def save(file_storage, subdir, filename):
     if not token:
         upload_dir = os.path.join(_local_upload_dir(), subdir)
         os.makedirs(upload_dir, exist_ok=True)
-        path = os.path.join(upload_dir, filename)
+        # Prefixed with a short unique token, same as the Blob branch below --
+        # a claim can now receive uploads at several separate stages (filing,
+        # Checker, Audit, Admin Edit), so two stages picking the same filename
+        # (e.g. a generic "scan.pdf") must not silently overwrite each other.
+        # The original filename is still shown to users via ClaimDocument.filename;
+        # this prefix only affects the on-disk path.
+        path = os.path.join(upload_dir, f"{uuid.uuid4().hex[:8]}-{filename}")
         file_storage.save(path)
         return path
 

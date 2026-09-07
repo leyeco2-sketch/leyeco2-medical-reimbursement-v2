@@ -454,6 +454,15 @@ h3, h5.card-title {
 .sign-off-table {
   table-layout: fixed;
 }
+/* .print-line-inline's default 12rem min-width is sized for a name/description
+   blank on its own row -- inside a 4-across sign-off-table column on a
+   standard (non-landscape) Letter page there's only ~11rem of usable width
+   per column, so the default would overflow the cell. Narrower blank still
+   reads fine at this size and leaves room in every sign-off-table layout
+   (3-across columns have plenty of width to spare either way). */
+.sign-off-table .print-line-inline {
+  min-width: 9rem;
+}
 .print-line {
   border-bottom: 1px solid #333;
   min-height: 1.6rem;
@@ -853,7 +862,7 @@ h3, h5.card-title {
   .print-half-letter .print-table .d-flex.justify-content-between {
     display: block;
   }
-  .print-half-letter .print-table .d-flex.justify-content-between span {
+  .print-half-letter .print-table .d-flex.justify-content-between > span {
     display: block;
   }
   .print-half-letter .print-line {

@@ -133,7 +133,12 @@ class AuditForm(FlaskForm):
     has_supporting_invoice = BooleanField("Supporting Invoice")
     has_other_documents = BooleanField("Others")
     other_documents_description = StringField("Please specify", validators=[Optional(), Length(max=255)])
-    documents = MultipleFileField("Attach Additional Documents", validators=[FileAllowed(ALLOWED)])
+    # Named new_documents, not documents -- Claim already has a `documents`
+    # relationship (the ClaimDocument rows attached so far), and naming this
+    # field the same causes WTForms' obj-binding (AuditForm(obj=claim)) to
+    # leak that relationship's ORM objects into this field's .data whenever
+    # the reviewer doesn't attach a new file, crashing _save_uploaded_documents.
+    new_documents = MultipleFileField("Attach Additional Documents", validators=[FileAllowed(ALLOWED)])
     correction_reason = TextAreaField("Reason for Correction (required if you change anything above)")
 
 

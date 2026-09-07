@@ -2750,7 +2750,7 @@ def checker_review(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
-        _save_uploaded_documents(claim, form.documents.data)
+        _save_uploaded_documents(claim, form.new_documents.data)
 
         claim.status = ClaimStatus.CHECKED.value
         claim.checked_by_id = current_user.id
@@ -2765,7 +2765,7 @@ def checker_review(claim_id):
                 linked_claim.has_supporting_invoice = linked_form.has_supporting_invoice.data
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
-            _save_uploaded_documents(linked_claim, linked_form.documents.data)
+            _save_uploaded_documents(linked_claim, linked_form.new_documents.data)
             linked_claim.status = ClaimStatus.CHECKED.value
             linked_claim.checked_by_id = current_user.id
             linked_claim.checked_at = datetime.utcnow()
@@ -2889,7 +2889,7 @@ def audit_review(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
-        _save_uploaded_documents(claim, form.documents.data)
+        _save_uploaded_documents(claim, form.new_documents.data)
 
         claim.status = ClaimStatus.AUDITED.value
         claim.audited_by_id = current_user.id
@@ -2904,7 +2904,7 @@ def audit_review(claim_id):
                 linked_claim.has_supporting_invoice = linked_form.has_supporting_invoice.data
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
-            _save_uploaded_documents(linked_claim, linked_form.documents.data)
+            _save_uploaded_documents(linked_claim, linked_form.new_documents.data)
             linked_claim.status = ClaimStatus.AUDITED.value
             linked_claim.audited_by_id = current_user.id
             linked_claim.audited_at = datetime.utcnow()
@@ -3603,7 +3603,7 @@ def admin_edit(claim_id):
             claim.has_supporting_invoice = form.has_supporting_invoice.data
             claim.has_other_documents = form.has_other_documents.data
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
-        _save_uploaded_documents(claim, form.documents.data)
+        _save_uploaded_documents(claim, form.new_documents.data)
 
         claim.admin_reviewed_by_id = current_user.id
         claim.admin_reviewed_at = datetime.utcnow()

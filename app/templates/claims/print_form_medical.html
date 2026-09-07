@@ -163,7 +163,7 @@
       <p class="mb-1">
         <input type="checkbox" disabled {{ 'checked' if rx and rx.document_filename }}> Doctor's Prescription (scan/photo) on file<br>
         <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Invoice<br>
-        <input type="checkbox" disabled {{ 'checked' if claim.has_other_documents }}> Others: <span class="print-line-inline">{{ claim.other_documents_description if claim.has_other_documents else '' }}</span>
+        <input type="checkbox" disabled {{ 'checked' if claim.has_other_documents }}> Others: <span class="print-line-inline">{{ (claim.other_documents_description or '') if claim.has_other_documents else '' }}</span>
       </p>
       {% if claim.documents %}
       <p class="small text-muted mb-0">Attached: {{ claim.documents|map(attribute='filename')|join(', ') }}</p>

@@ -338,7 +338,7 @@
 
                 <div class="alert claim-balance-banner py-2 px-3 small mb-3" id="opticalDentalAvailableBalanceBox">
                   <i class="bi bi-check-circle me-1"></i>
-                  Available <span id="opticalDentalBalanceLabel">Benefit</span> Balance (net of tax): <strong id="opticalDentalAvailableBalance">—</strong>
+                  Available <span id="opticalDentalBalanceLabel">Benefit</span> Balance (tax-inclusive): <strong id="opticalDentalAvailableBalance">—</strong>
                   <span class="text-muted">(as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
                 </div>
 
@@ -520,6 +520,34 @@
                 <div class="input-group claim-icon-field" style="max-width: 260px;">
                   <span class="input-group-text">₱</span>
                   {{ new_claim_form.amount_claimed(class="form-control") }}
+                </div>
+              </div>
+            </div>
+            <div class="d-flex justify-content-end" id="opticalDentalBreakdownBox" style="display:none;">
+              <div class="card mb-3" style="width: 280px;">
+                <div class="card-body py-2 px-3">
+                  <div class="d-flex justify-content-between small">
+                    <span class="text-muted">Amount Claimed</span>
+                    <span id="opticalDentalAmountPreview">0.00</span>
+                  </div>
+                  <div class="d-flex justify-content-between small">
+                    <span class="text-muted">Available (<span id="opticalDentalBreakdownLabel">Optical</span> ceiling)</span>
+                    <span id="opticalDentalBreakdownAvailable">—</span>
+                  </div>
+                  <div class="d-flex justify-content-between fw-bold mt-1">
+                    <span>Allowable Claim</span>
+                    <span id="opticalDentalBreakdownAllowable">0.00</span>
+                  </div>
+                  <hr class="my-1">
+                  <div class="d-flex justify-content-between small">
+                    <span class="text-muted">Tax</span>
+                    <span id="opticalDentalTaxPreview">0.00</span>
+                  </div>
+                  <div class="d-flex justify-content-between fw-bold">
+                    <span>Net Reimbursable</span>
+                    <span id="opticalDentalNetPreview">0.00</span>
+                  </div>
+                  <div class="form-text mb-0">Allowable Claim is capped at Available if the claim exceeds it. The server recomputes this authoritatively on submit.</div>
                 </div>
               </div>
             </div>
@@ -1288,6 +1316,14 @@
   var medicalFields = document.getElementById('medicalPrescriptionFields');
   var amountClaimedField = document.getElementById('amountClaimedField');
   var opticalDentalNotesField = document.getElementById('opticalDentalNotesField');
+  var opticalDentalBreakdownBox = document.getElementById('opticalDentalBreakdownBox');
+  var opticalDentalBreakdownLabel = document.getElementById('opticalDentalBreakdownLabel');
+  var opticalDentalAmountPreviewEl = document.getElementById('opticalDentalAmountPreview');
+  var opticalDentalBreakdownAvailableEl = document.getElementById('opticalDentalBreakdownAvailable');
+  var opticalDentalBreakdownAllowableEl = document.getElementById('opticalDentalBreakdownAllowable');
+  var opticalDentalTaxPreviewEl = document.getElementById('opticalDentalTaxPreview');
+  var opticalDentalNetPreviewEl = document.getElementById('opticalDentalNetPreview');
+  var amountClaimedInput = document.getElementById('{{ new_claim_form.amount_claimed.id }}');
   var newClaimFormCol = document.getElementById('newClaimFormCol');
   var RECURRING_BENEFIT_LABELS = { medical_allowance: 'Medical Allowance', hmo_premium: 'HMO Premium' };
 
@@ -1421,6 +1457,8 @@
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
     if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
+    if (opticalDentalBreakdownBox) opticalDentalBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
+    if (opticalDentalBreakdownLabel) opticalDentalBreakdownLabel.textContent = isDental ? 'Dental' : 'Optical';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
     Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
     // The prescription table is wide (11+ columns) -- give it the full
@@ -1434,6 +1472,7 @@
     if (genericFields) genericFields.style.display = '';
     if (isHospital && typeof recomputeHospitalPreview === 'function') recomputeHospitalPreview();
     if (isOpticalOrDental && typeof refreshOpticalDentalBalance === 'function') refreshOpticalDentalBalance();
+    if (isOpticalOrDental && typeof recomputeOpticalDentalPreview === 'function') recomputeOpticalDentalPreview();
   }
 
   benefitSelect.addEventListener('change', applyFormMode);
@@ -1616,6 +1655,45 @@
 
     updateHospitalConfirmTally(reimbursable);
   }
+
+  // Mirrors app/tax.py's Optical/Dental branch: unlike Hospital/Medical,
+  // the amount entered is already tax-inclusive (no unwind-to-net step) --
+  // it's simply capped at the ceiling, then whatever's left in the
+  // de-minimis pool spares that slice its tax.
+  function recomputeOpticalDentalPreview() {
+    if (!amountClaimedInput) return;
+    var claimed = parseFloat((amountClaimedInput.value || '').replace(/,/g, '')) || 0;
+    if (opticalDentalAmountPreviewEl) opticalDentalAmountPreviewEl.textContent = formatMoney(claimed);
+
+    var isDental = benefitSelect.value === 'dental';
+    var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
+    var availableGross = balances ? balances[isDental ? 'dental' : 'optical'] : null;
+    var remainingPool = currentDeminimisPoolRemaining();
+    var rate = currentEmployeeTaxRate();
+
+    var cappedGross = claimed;
+    if (availableGross !== null && availableGross !== undefined) {
+      if (opticalDentalBreakdownAvailableEl) opticalDentalBreakdownAvailableEl.textContent = formatMoney(availableGross);
+      if (availableGross >= 0) cappedGross = Math.min(claimed, availableGross);
+    } else if (opticalDentalBreakdownAvailableEl) {
+      opticalDentalBreakdownAvailableEl.textContent = 'Not configured';
+    }
+
+    var nontaxable = Math.min(cappedGross, Math.max(remainingPool, 0));
+    var taxable = cappedGross - nontaxable;
+    var tax = round2(taxable * rate);
+    var netReimbursable = round2(cappedGross - tax);
+
+    if (opticalDentalBreakdownAllowableEl) opticalDentalBreakdownAllowableEl.textContent = formatMoney(cappedGross);
+    if (opticalDentalTaxPreviewEl) opticalDentalTaxPreviewEl.textContent = formatMoney(tax);
+    if (opticalDentalNetPreviewEl) opticalDentalNetPreviewEl.textContent = formatMoney(netReimbursable);
+  }
+  if (amountClaimedInput) amountClaimedInput.addEventListener('input', function () {
+    if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
+  });
+  if (employeeSelect) employeeSelect.addEventListener('change', function () {
+    if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
+  });
 
   function updateHospitalConfirmTally(reimbursable) {
     var input = document.getElementById('hospitalConfirmedReimbursedInput');

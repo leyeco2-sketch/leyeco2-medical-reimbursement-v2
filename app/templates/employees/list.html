@@ -9,11 +9,22 @@
 </div>
 
 {% if employees %}
-<div class="mb-3">
+<div class="mb-3 d-flex flex-wrap gap-2 align-items-center">
   <div class="input-group" style="max-width: 400px;">
     <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
     <input type="text" id="employeeSearch" class="form-control" placeholder="Search by name, position, or department...">
   </div>
+  <select id="employeeDepartmentFilter" class="form-select" style="max-width: 220px;">
+    <option value="">All Departments</option>
+    {% for dept in employees|map(attribute='department')|reject('equalto', None)|unique|sort %}
+    <option value="{{ dept }}">{{ dept }}</option>
+    {% endfor %}
+  </select>
+  <select id="employeeStatusFilter" class="form-select" style="max-width: 160px;">
+    <option value="">All Statuses</option>
+    <option value="active">Active</option>
+    <option value="retired">Retired</option>
+  </select>
 </div>
 {% endif %}
 
@@ -21,7 +32,7 @@
   <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Tax Rate</th><th>Enrolled</th><th>Status</th><th></th></tr></thead>
   <tbody id="employeeTableBody">
   {% for e in employees %}
-    <tr class="{{ 'text-muted' if e.is_retired else '' }}">
+    <tr class="{{ 'text-muted' if e.is_retired else '' }}" data-department="{{ e.department or '' }}" data-status="{{ 'retired' if e.is_retired else 'active' }}">
       <td>{{ e.full_name }}</td>
       <td>{{ e.position }}</td>
       <td>{{ e.department }}</td>
@@ -42,21 +53,32 @@
 <script>
 (function () {
   var input = document.getElementById('employeeSearch');
+  var deptFilter = document.getElementById('employeeDepartmentFilter');
+  var statusFilter = document.getElementById('employeeStatusFilter');
   if (!input) return;
 
   var rows = Array.prototype.slice.call(document.querySelectorAll('#employeeTableBody tr'));
   var noMatch = document.getElementById('employeeSearchNoMatch');
 
-  input.addEventListener('input', function () {
+  function applyFilters() {
     var query = input.value.trim().toLowerCase();
+    var dept = deptFilter ? deptFilter.value : '';
+    var status = statusFilter ? statusFilter.value : '';
     var visibleCount = 0;
     rows.forEach(function (row) {
-      var matches = row.textContent.toLowerCase().indexOf(query) !== -1;
+      var matchesText = row.textContent.toLowerCase().indexOf(query) !== -1;
+      var matchesDept = !dept || row.getAttribute('data-department') === dept;
+      var matchesStatus = !status || row.getAttribute('data-status') === status;
+      var matches = matchesText && matchesDept && matchesStatus;
       row.style.display = matches ? '' : 'none';
       if (matches) visibleCount++;
     });
     noMatch.style.display = visibleCount === 0 ? '' : 'none';
-  });
+  }
+
+  input.addEventListener('input', applyFilters);
+  if (deptFilter) deptFilter.addEventListener('change', applyFilters);
+  if (statusFilter) statusFilter.addEventListener('change', applyFilters);
 })();
 </script>
 {% endblock %}

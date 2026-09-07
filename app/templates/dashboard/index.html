@@ -134,6 +134,12 @@
 </div>
 {% endif %}
 
+{% if claims_nav_visibility.new_claim %}
+<div class="mb-4">
+  <a class="btn btn-primary" href="{{ url_for('claims.index', tab='new') }}"><i class="bi bi-file-earmark-plus-fill me-1"></i>Add Claim</a>
+</div>
+{% endif %}
+
 <!-- Charts -->
 <div class="row g-3 mb-4">
   <div class="col-lg-6">

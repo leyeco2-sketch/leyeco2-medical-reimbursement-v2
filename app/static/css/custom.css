@@ -654,6 +654,17 @@ h3, h5.card-title {
   border: 1px solid #bfe3c6;
   color: #1e6b31;
 }
+/* Plain (non-!important) equivalent of Bootstrap's d-flex/justify-content-end
+   utilities -- this wrapper's own visibility is toggled by JS setting
+   .style.display directly (see applyFormMode/recomputeOpticalDentalPreview
+   in workspace.html), and Bootstrap's .d-flex is `display: flex !important`,
+   which always wins over both an inline style and a later JS-set inline
+   style. Using .d-flex here left the box visibly showing for every benefit
+   type regardless of the JS toggle. */
+.claim-breakdown-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
 .claim-checkbox-pills {
   display: flex;
   flex-wrap: wrap;

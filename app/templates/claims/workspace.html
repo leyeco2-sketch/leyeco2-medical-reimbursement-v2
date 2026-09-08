@@ -1457,7 +1457,7 @@
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
     if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
-    if (opticalDentalBreakdownBox) opticalDentalBreakdownBox.style.display = isOptical ? '' : 'none';
+    if (opticalDentalBreakdownBox) opticalDentalBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
     if (opticalDentalBreakdownLabel) opticalDentalBreakdownLabel.textContent = isDental ? 'Dental' : 'Optical';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
     Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
@@ -1472,7 +1472,7 @@
     if (genericFields) genericFields.style.display = '';
     if (isHospital && typeof recomputeHospitalPreview === 'function') recomputeHospitalPreview();
     if (isOpticalOrDental && typeof refreshOpticalDentalBalance === 'function') refreshOpticalDentalBalance();
-    if (isOptical && typeof recomputeOpticalDentalPreview === 'function') recomputeOpticalDentalPreview();
+    if (isOpticalOrDental && typeof recomputeOpticalDentalPreview === 'function') recomputeOpticalDentalPreview();
   }
 
   benefitSelect.addEventListener('change', applyFormMode);
@@ -1689,10 +1689,10 @@
     if (opticalDentalNetPreviewEl) opticalDentalNetPreviewEl.textContent = formatMoney(netReimbursable);
   }
   if (amountClaimedInput) amountClaimedInput.addEventListener('input', function () {
-    if (benefitSelect.value === 'optical') recomputeOpticalDentalPreview();
+    if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
   });
   if (employeeSelect) employeeSelect.addEventListener('change', function () {
-    if (benefitSelect.value === 'optical') recomputeOpticalDentalPreview();
+    if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
   });
 
   function updateHospitalConfirmTally(reimbursable) {

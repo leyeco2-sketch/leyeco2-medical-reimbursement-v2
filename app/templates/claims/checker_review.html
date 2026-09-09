@@ -100,10 +100,18 @@
           <p class="text-danger small mb-0"><i class="bi bi-exclamation-triangle-fill"></i> No prescription on file for this claim.</p>
           {% endif %}
           {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-          <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
-            <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Reference</strong>
-            <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
-            <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+          <div class="d-flex flex-wrap gap-2 mt-2">
+            <div class="alert alert-secondary py-2 px-3 small mb-0 flex-fill" style="min-width:260px;">
+              <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Reference</strong>
+              <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
+              <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
+            </div>
+            <div class="alert alert-secondary py-2 px-3 small mb-0 flex-fill" style="min-width:260px;">
+              <strong>Reimbursement Amount</strong>
+              <div class="d-flex justify-content-between"><span>Gross Benefit Claimed</span><span>{{ c.tax_snapshot.allowable_claim|money }}</span></div>
+              <div class="d-flex justify-content-between"><span>Tax</span><span>{{ c.tax_snapshot.tax_amount|money }}</span></div>
+              <div class="d-flex justify-content-between fw-bold"><span>Total Benefit Claimed before tax</span><span>{{ c.tax_snapshot.net_reimbursable|money }}</span></div>
+            </div>
           </div>
           {% endif %}
         </div>

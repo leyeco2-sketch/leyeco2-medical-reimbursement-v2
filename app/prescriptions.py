@@ -99,12 +99,34 @@ def compute_gross_benefit(amount, discount, tax_rate):
     this same markup (see the MEDICAL/HOSPITAL branch there) before applying
     the de-minimis pool, so the two stay consistent instead of double-taxing.
 
-    Rounded to the cent immediately (matching app/tax.py's own rounding),
-    so a claim's line items always sum to exactly its Amount Claimed --
-    never a claim total that's a penny off from its own itemized breakdown."""
+    Rounded to the cent immediately, for the PER-LINE-ITEM figure shown on
+    each ClaimPrescriptionCharge (the itemized "Table of Claims" breakdown).
+    Never sum these to get a Medical claim's authoritative Amount Claimed --
+    see compute_total_gross_benefit for that; independently rounding each
+    line item before summing them drifts up to a cent from grossing up the
+    total once, which is exactly the discrepancy that function avoids."""
     net_amount = amount - discount
     rate = Decimal(str(tax_rate or 0))
     gross = net_amount * (Decimal("1") + rate)
+    return gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def compute_total_gross_benefit(net_pairs, tax_rate):
+    """A Medical claim's authoritative Amount Claimed: grosses up the SUM of
+    every line item's (amount - discount) ONCE, rounding only at the end --
+    matching workspace.html's registration-time live preview
+    (recomputeNewItemsTotals) exactly, rather than summing each line's own
+    compute_gross_benefit() (which rounds per item first and can drift up to
+    a cent from this total, since independently-rounded numbers don't
+    generally sum to the same thing as rounding their sum once). Used for
+    the claim-level total everywhere Medical claim's Amount Claimed is set
+    or recomputed; each charge still keeps its own compute_gross_benefit()
+    for the itemized per-line display, unaffected by this.
+
+    net_pairs: iterable of (amount, discount) Decimal pairs."""
+    rate = Decimal(str(tax_rate or 0))
+    total_net = sum((amount - discount for amount, discount in net_pairs), Decimal("0"))
+    gross = total_net * (Decimal("1") + rate)
     return gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 

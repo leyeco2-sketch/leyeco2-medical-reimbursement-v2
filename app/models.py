@@ -506,7 +506,12 @@ class ClaimPrescriptionCharge(db.Model):
     once at creation (net_amount grossed up by the employee's tax rate at
     that time, since amounts in this system are entered tax-inclusive) and
     stored so it never silently drifts if the employee's tax rate changes
-    later -- it's what actually feeds Claim.amount_claimed."""
+    later. It's the per-line-item figure shown on the itemized "Table of
+    Claims" -- the claim's own Claim.amount_claimed is grossed up from the
+    SUM of every charge's (amount - discount) once (see
+    app.prescriptions.compute_total_gross_benefit), not from summing these
+    already-rounded per-charge gross_benefit values, which can drift up to
+    a cent from that total."""
     __tablename__ = "claim_prescription_charges"
 
     id = db.Column(db.Integer, primary_key=True)

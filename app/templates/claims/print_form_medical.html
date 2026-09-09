@@ -103,13 +103,24 @@
       <td class="fw-bold">{{ charge.gross_benefit|money }}</td>
     </tr>
     {% endfor %}
+    {% set total_amount = claim.prescription_charges|sum(attribute='amount') %}
+    {% set total_discount = claim.prescription_charges|sum(attribute='discount') %}
+    {% set total_net = total_amount - total_discount %}
     <tr class="fw-bold table-active">
       <td class="text-start" colspan="8">TOTAL</td>
-      <td>{{ claim.prescription_charges|sum(attribute='amount')|money }}</td>
-      <td>{{ claim.prescription_charges|sum(attribute='discount')|money }}</td>
-      <td>{{ (claim.prescription_charges|sum(attribute='amount') - claim.prescription_charges|sum(attribute='discount'))|money }}</td>
-      <td>{{ claim.prescription_charges|sum(attribute='tax')|money }}</td>
-      <td>{{ claim.prescription_charges|sum(attribute='gross_benefit')|money }}</td>
+      <td>{{ total_amount|money }}</td>
+      <td>{{ total_discount|money }}</td>
+      <td>{{ total_net|money }}</td>
+      {# Tax/Gross Benefit here are derived from claim.amount_claimed (the
+         claim's authoritative, total-based grossed-up figure -- see
+         compute_total_gross_benefit) rather than summed from each row's own
+         independently-rounded Tax/Gross Benefit, so this total always
+         matches Amount Claimed exactly. Summing each row's own gross_benefit
+         can drift up to a cent from grossing up the total once, since
+         independently-rounded numbers don't generally sum to the same thing
+         as rounding their sum once. #}
+      <td>{{ (claim.amount_claimed - total_net)|money }}</td>
+      <td>{{ claim.amount_claimed|money }}</td>
     </tr>
   </table>
   {% else %}

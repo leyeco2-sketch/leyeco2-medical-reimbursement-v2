@@ -31,7 +31,7 @@ from app.tax import (
 )
 from app.form_numbering import assign_form_number, assign_batch_form_number, assign_liquidation_number
 from app.prescriptions import (
-    find_overlapping_item, compute_item_max, compute_gross_benefit,
+    find_overlapping_item, compute_item_max, compute_gross_benefit, compute_total_gross_benefit,
     assign_prescription_control_number, recompute_max_after_dosage_change, normalize_unit,
     correction_computation_breakdown,
 )
@@ -949,7 +949,11 @@ def new():
         rx_file = None
         rx_new_items = []
         rx_charges = []  # dicts: item, quantity_claimed, invoice fields, amount, discount, gross_benefit
-        rx_amount_total = Decimal("0")
+        # (amount, discount) pairs for every actually-charged row (existing
+        # and new items alike) -- the claim's Amount Claimed is grossed up
+        # from their SUM once (compute_total_gross_benefit), not from
+        # summing each row's own already-rounded gross_benefit.
+        rx_net_pairs = []
         if bt == BenefitType.MEDICAL.value:
             employee_tax_rate = employee.tax_rate
 
@@ -1122,7 +1126,7 @@ def new():
                     allocated_so_far += row_discount
                     row["discount"] = row_discount
                     row["gross_benefit"] = compute_gross_benefit(row["amount"], row_discount, employee_tax_rate)
-                    rx_amount_total += row["gross_benefit"]
+                    rx_net_pairs.append((row["amount"], row_discount))
 
             particulars_list = request.form.getlist("rx_item_particulars")
             dosage_list = request.form.getlist("rx_item_dosage_per_day")
@@ -1317,7 +1321,7 @@ def new():
                     gross_benefit = None
                     if not is_register_only:
                         gross_benefit = compute_gross_benefit(amount, discount, employee_tax_rate)
-                        rx_amount_total += gross_benefit
+                        rx_net_pairs.append((amount, discount))
 
                     rx_new_items.append({
                         "particulars": particulars, "dosage_per_day": dosage_dec, "dosage_unit": unit or None,
@@ -1342,7 +1346,7 @@ def new():
             # returns early on a validation error or gets appended.
             #
             # Deliberately keyed on whether any row HAS an amount (not on
-            # rx_amount_total > 0): a fully-discounted row (Discount ==
+            # rx_net_pairs being non-empty): a fully-discounted row (Discount ==
             # Amount) is a genuine charge with a real invoice on file --
             # compute_gross_benefit correctly nets it to 0.00 -- and must
             # still become a real Claim, not be silently reinterpreted as
@@ -1467,7 +1471,7 @@ def new():
         # reuse. invoice_number/description_other are NOT reused for
         # Hospital -- those live per-row in ClaimHospitalCharge instead.
         if bt == BenefitType.MEDICAL.value:
-            amount_claimed = rx_amount_total
+            amount_claimed = compute_total_gross_benefit(rx_net_pairs, employee_tax_rate) if rx_net_pairs else Decimal("0")
         elif is_hospital:
             amount_claimed = hospital_gross_benefit
         else:
@@ -3514,7 +3518,14 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         charge.discount = discount
         charge.gross_benefit = new_gross
 
-    new_amount_claimed = sum((c.gross_benefit for c in claim.prescription_charges), Decimal("0"))
+    # Grossed up from the SUM of every charge's (amount - discount) once --
+    # see compute_total_gross_benefit -- not from summing each charge's own
+    # already-rounded gross_benefit, which can drift up to a cent from the
+    # registration-time preview's total (workspace.html's
+    # recomputeNewItemsTotals does the same sum-then-gross-once math).
+    new_amount_claimed = compute_total_gross_benefit(
+        ((amount, discount) for _, _, _, _, amount, discount, _ in updates), claim.employee.tax_rate
+    )
     claim.amount_claimed = new_amount_claimed
 
     db.session.add(ClaimCorrection(

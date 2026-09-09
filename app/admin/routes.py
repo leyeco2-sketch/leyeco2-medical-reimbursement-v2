@@ -11,8 +11,10 @@ from app.models import (
     Claim, ClaimCorrection, ClaimHospitalCharge, ClaimPrescriptionCharge, ClaimDocument,
     ClaimCashAdvanceCharge, Prescription, PrescriptionItem, PrescriptionCorrection,
     BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
-    ProfileUpdateRequest, ProfileUpdateRequestStatus,
+    ProfileUpdateRequest, ProfileUpdateRequestStatus, BenefitType, ClaimStatus,
 )
+from app.prescriptions import compute_gross_benefit, compute_total_gross_benefit
+from app.tax import HARD_LOCKED_STATUSES, recalc_employee_year
 from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm, ConfirmForm
 from app.utils import roles_required, current_year
 
@@ -98,6 +100,112 @@ def sync_schema():
         flash("Role changes applied: " + "; ".join(role_changes), "success")
     if not added and not role_changes:
         flash("Already up to date -- nothing to add.", "info")
+    return redirect(url_for("admin.users"))
+
+
+@admin_bp.route("/recompute-medical-tax", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def recompute_medical_tax():
+    """One-time correction for a rounding bug: a Medical claim's
+    Amount Claimed used to be summed from each prescription charge's own
+    independently-rounded gross-up (compute_gross_benefit), which can drift
+    up to a cent from grossing up the claim's TOTAL net amount once (the
+    same math the registration-time live preview always used --
+    workspace.html's recomputeNewItemsTotals). Recomputes every Medical
+    claim's Amount Claimed the corrected (total-based) way, refreshes each
+    of its charges' own gross_benefit to match (so the printed itemized
+    breakdown never disagrees with the new total), and, for any claim whose
+    figure actually changes, re-runs the ceiling/pool engine for that
+    employee/year so tax_snapshot -- and every sibling claim sharing that
+    ceiling/pool -- stays consistent.
+
+    Deliberately bypasses recalc_employee_year's normal freeze-once-
+    submitted policy via force_claim_ids (same mechanism the checker/audit/
+    admin-edit correction routes already use for the one claim they're
+    directly correcting) -- every Medical claim here is being directly
+    corrected for the same reason. Still respects HARD_LOCKED_STATUSES
+    (PAYROLL_GENERATED/PAID/CLOSED): a claim past that point has already had
+    real money move on its ORIGINAL figure, so silently rewriting the
+    record afterward would make it stop matching what was actually paid --
+    those need a manual BenefitAdjustment instead, not a silent rewrite.
+    Safe to click more than once -- claims already correct are skipped."""
+    claims = Claim.query.filter(
+        Claim.benefit_type == BenefitType.MEDICAL.value,
+        Claim.status != ClaimStatus.CANCELLED.value,
+    ).all()
+
+    changed = []  # (claim, old_amount, new_amount)
+    skipped_locked = 0
+    for claim in claims:
+        if not claim.prescription_charges:
+            continue
+        rate = claim.employee.tax_rate
+        net_pairs = [(c.amount, c.discount) for c in claim.prescription_charges]
+        new_amount = compute_total_gross_benefit(net_pairs, rate)
+        fresh_charge_grosses = {c.id: compute_gross_benefit(c.amount, c.discount, rate) for c in claim.prescription_charges}
+        # Checked independently of new_amount -- a claim whose TOTAL already
+        # happens to match (a prior run already fixed it, say) can still
+        # have a stale PER-CHARGE gross_benefit sitting on file, which would
+        # otherwise never get refreshed and would visibly disagree with the
+        # (already-correct) total on the printed form.
+        charges_stale = any(c.gross_benefit != fresh_charge_grosses[c.id] for c in claim.prescription_charges)
+        if new_amount == claim.amount_claimed and not charges_stale:
+            continue
+        if claim.status in HARD_LOCKED_STATUSES:
+            skipped_locked += 1
+            continue
+        old_amount = claim.amount_claimed
+        claim.amount_claimed = new_amount
+        for charge in claim.prescription_charges:
+            charge.gross_benefit = fresh_charge_grosses[charge.id]
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="amount_claimed",
+            old_value=str(old_amount), new_value=str(new_amount),
+            reason=(
+                "System-wide correction: Amount Claimed is now grossed up once from the claim's "
+                "total net amount (matching the registration-time preview), instead of summed from "
+                "each prescription charge's independently-rounded figure."
+            ),
+            corrected_by_id=current_user.id,
+        ))
+        changed.append((claim, old_amount, new_amount))
+
+    db.session.flush()
+
+    # Re-run the ceiling/pool engine for every (employee, effective ceiling
+    # year) that had at least one claim corrected, so tax_snapshot reflects
+    # the new totals -- for every claim sharing that ceiling/pool, not just
+    # the ones just corrected (a sibling claim's Available/Excess figures
+    # depend on this one's corrected total too).
+    affected = {}
+    for claim, _, _ in changed:
+        key = (claim.employee_id, claim.effective_ceiling_year)
+        affected.setdefault(key, set()).add(claim.id)
+
+    for (employee_id, year), claim_ids in affected.items():
+        employee = db.session.get(Employee, employee_id)
+        config = BenefitConfig.query.filter_by(effective_year=year).first()
+        if employee and config:
+            recalc_employee_year(employee, year, config, force_claim_ids=claim_ids)
+
+    db.session.commit()
+
+    if changed:
+        total_delta = sum((new - old) for _, old, new in changed)
+        flash(
+            f"Recomputed {len(changed)} Medical claim(s) -- net change: {total_delta:+.2f}. "
+            f"See each claim's Correction History for the exact before/after.",
+            "success",
+        )
+    if skipped_locked:
+        flash(
+            f"{skipped_locked} Medical claim(s) already paid/closed also have a stale total but were "
+            "left untouched -- correct those with a manual adjustment instead, not a silent rewrite.",
+            "warning",
+        )
+    if not changed and not skipped_locked:
+        flash("Every Medical claim's total is already correct -- nothing to recompute.", "info")
     return redirect(url_for("admin.users"))
 
 

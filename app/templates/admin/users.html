@@ -18,13 +18,6 @@
         <i class="bi bi-database-gear"></i> Sync Database Schema
       </button>
     </form>
-    <form method="post" action="{{ url_for('admin.recompute_medical_tax') }}" id="recomputeMedicalTaxForm" class="mb-0">
-      <button type="button" class="btn btn-outline-secondary btn-sm"
-              title="One-time fix for a rounding bug in Medical claims' Amount Claimed -- safe to click more than once, skips claims already correct or already paid/closed."
-              onclick="if (confirm('Recompute Amount Claimed for every not-yet-paid Medical claim whose total was affected by the per-item rounding bug? Each change is logged in that claim\'s Correction History.')) { document.getElementById('recomputeMedicalTaxForm').submit(); }">
-        <i class="bi bi-calculator"></i> Recompute Medical Claim Totals
-      </button>
-    </form>
   </div>
 </div>
 {% if pending %}

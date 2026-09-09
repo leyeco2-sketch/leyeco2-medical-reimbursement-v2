@@ -6,16 +6,17 @@
     <div class="card border-danger">
       <div class="card-body">
         <h5 class="card-title fw-bold text-danger"><i class="bi bi-exclamation-octagon-fill me-2"></i>Reset Claims Data</h5>
-        <p>This permanently deletes:</p>
+        <p>Choose which benefit type(s) to permanently delete claims for. For each type selected, this deletes:</p>
         <ul>
-          <li>All <strong>{{ claim_count }}</strong> claim(s), and every correction ever made to one</li>
-          <li>All payroll batches, cash advances, and adjustment batches</li>
-          <li>All prescriptions and prescription items</li>
-          <li>Any uploaded documents attached to a claim or prescription</li>
+          <li>Every claim of that type, and every correction ever made to one</li>
+          <li>Prescriptions/prescription items, cash advances, and payroll/adjustment batch entries --
+            but only once nothing else still needs them (a batch or prescription shared with a type you
+            didn't select keeps whatever's left, with its total recomputed)</li>
+          <li>Any uploaded documents attached to one of those claims or prescriptions</li>
         </ul>
         <p><strong>Employees, User accounts, and Settings (benefit ceilings, signatories) are not touched.</strong></p>
-        <p>The Audit Trail Report will also come up empty afterward -- it has no storage of its own, it's
-          generated live from the data above.</p>
+        <p>The Audit Trail Report will also come up empty for whatever's deleted -- it has no storage of its
+          own, it's generated live from the data above.</p>
         <div class="alert alert-danger">
           <strong>This cannot be undone from within the app.</strong> If you have any doubt, make sure a
           recent database backup exists first (your automated nightly backup, or trigger one manually) before
@@ -23,12 +24,27 @@
         </div>
         <form method="post">
           <div class="mb-3">
+            <label class="form-label fw-bold">Benefit type(s) to delete ({{ claim_count }} claim(s) total on file):</label>
+            {% for value, label in benefit_type_choices %}
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="benefit_types" value="{{ value }}" id="bt_{{ value }}" checked>
+              <label class="form-check-label" for="bt_{{ value }}">
+                {{ label }} <span class="text-muted">({{ per_type_counts.get(value, 0) }} claim(s))</span>
+              </label>
+            </div>
+            {% endfor %}
+            <div class="mt-1">
+              <button type="button" class="btn btn-link btn-sm p-0 me-3" onclick="document.querySelectorAll('input[name=benefit_types]').forEach(function(cb){cb.checked=true;})">Select all</button>
+              <button type="button" class="btn btn-link btn-sm p-0" onclick="document.querySelectorAll('input[name=benefit_types]').forEach(function(cb){cb.checked=false;})">Select none</button>
+            </div>
+          </div>
+          <div class="mb-3">
             <label class="form-label fw-bold">Type <code>{{ confirmation_phrase }}</code> to confirm:</label>
             <input type="text" name="confirmation" class="form-control" autocomplete="off" required>
           </div>
           <button type="submit" class="btn btn-danger fw-bold w-100"
-                  onclick="return confirm('Are you absolutely sure? This permanently deletes all claims data and cannot be undone from within the app.');">
-            <i class="bi bi-trash-fill me-1"></i>Permanently Delete All Claims Data
+                  onclick="return confirm('Are you absolutely sure? This permanently deletes claims data for the selected benefit type(s) and cannot be undone from within the app.');">
+            <i class="bi bi-trash-fill me-1"></i>Permanently Delete Selected Claims Data
           </button>
         </form>
       </div>

@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, abort
 from flask_login import login_required, current_user
@@ -13,8 +14,6 @@ from app.models import (
     BenefitAdjustment, AdjustmentBatch, PayrollBatch, CashAdvance,
     ProfileUpdateRequest, ProfileUpdateRequestStatus, BenefitType, ClaimStatus,
 )
-from app.prescriptions import compute_gross_benefit, compute_total_gross_benefit
-from app.tax import HARD_LOCKED_STATUSES, recalc_employee_year
 from app.admin.forms import BenefitConfigForm, SignatoriesForm, EditUserForm, ConfirmForm
 from app.utils import roles_required, current_year
 
@@ -23,62 +22,174 @@ admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 RESET_CLAIMS_CONFIRMATION_PHRASE = "DELETE ALL CLAIMS"
 
 
+def _delete_orphaned_shared_resources(prescription_item_ids, cash_advance_ids, payroll_batch_ids, adjustment_batch_ids):
+    """After deleting a set of claims and their direct (single-owner)
+    children, cleans up the SHARED resources those claims referenced --
+    but only the ones nothing else still needs. A PrescriptionItem/
+    Prescription can be charged by more than one Medical claim (a refill),
+    a CashAdvance by more than one Hospital claim, and a PayrollBatch/
+    AdjustmentBatch by claims of several different benefit types at once
+    -- so each is only removed here if, after the deletions above, no
+    surviving row anywhere still points at it. Returns a dict of counts
+    for the flash summary."""
+    removed = {"PrescriptionItem": 0, "Prescription": 0, "CashAdvance": 0, "PayrollBatch": 0, "AdjustmentBatch": 0}
+
+    touched_prescription_ids = set()
+    for item_id in prescription_item_ids:
+        if ClaimPrescriptionCharge.query.filter_by(prescription_item_id=item_id).count():
+            continue
+        item = db.session.get(PrescriptionItem, item_id)
+        if not item:
+            continue
+        touched_prescription_ids.add(item.prescription_id)
+        PrescriptionCorrection.query.filter_by(prescription_item_id=item_id).delete()
+        db.session.delete(item)
+        removed["PrescriptionItem"] += 1
+    db.session.flush()
+
+    for prescription_id in touched_prescription_ids:
+        if PrescriptionItem.query.filter_by(prescription_id=prescription_id).count():
+            continue
+        rx = db.session.get(Prescription, prescription_id)
+        if not rx:
+            continue
+        if rx.document_filepath:
+            storage.delete(rx.document_filepath)
+        db.session.delete(rx)
+        removed["Prescription"] += 1
+
+    for cv_id in cash_advance_ids:
+        if ClaimCashAdvanceCharge.query.filter_by(cash_advance_id=cv_id).count():
+            continue
+        if Claim.query.filter_by(cash_advance_id=cv_id).count():  # legacy single-charge FK
+            continue
+        cv = db.session.get(CashAdvance, cv_id)
+        if cv:
+            db.session.delete(cv)
+            removed["CashAdvance"] += 1
+
+    for batch_id in payroll_batch_ids:
+        remaining = Claim.query.filter_by(payroll_batch_id=batch_id).all()
+        batch = db.session.get(PayrollBatch, batch_id)
+        if not batch:
+            continue
+        if remaining:
+            # Same recompute generate_payroll/bulk-revert already use when a
+            # batch loses some (not all) of its claims -- see
+            # claims.routes' vacated_batch_ids handling.
+            batch.total_amount = sum(
+                (Decimal(str(c.payroll_due if c.payroll_due is not None else 0)) for c in remaining), Decimal("0"),
+            )
+        else:
+            db.session.delete(batch)
+            removed["PayrollBatch"] += 1
+
+    for batch_id in adjustment_batch_ids:
+        remaining = BenefitAdjustment.query.filter_by(batch_id=batch_id).all()
+        batch = db.session.get(AdjustmentBatch, batch_id)
+        if not batch:
+            continue
+        if remaining:
+            batch.total_amount = sum((Decimal(str(a.adjustment_amount)) for a in remaining), Decimal("0"))
+        else:
+            db.session.delete(batch)
+            removed["AdjustmentBatch"] += 1
+
+    return removed
+
+
 @admin_bp.route("/reset-claims-data", methods=["GET", "POST"])
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def reset_claims_data():
-    """Permanently wipes every claim and everything built on top of one
-    (corrections, payroll batches, cash advances, adjustment batches,
-    prescriptions) -- e.g. to clear out test data before real go-live.
-    Employees, Users, and Settings (benefit ceilings, signatories) are left
-    untouched. The Audit Trail Report has no storage of its own -- it's
-    generated live from Claims/Corrections/PayrollBatches (see
-    app/audit_trail.py), so clearing those empties it automatically.
+    """Permanently wipes claims of the selected benefit type(s) and
+    everything built directly on top of one (corrections, prescription
+    charges, hospital charges, cash-advance charges, benefit adjustments) --
+    e.g. to clear out test data before real go-live, or to redo one
+    benefit's data without touching the rest. Employees, Users, and
+    Settings (benefit ceilings, signatories) are left untouched.
+
+    Shared resources a deleted claim referenced -- a Prescription/
+    PrescriptionItem (Medical), a CashAdvance (Hospital), or a
+    PayrollBatch/AdjustmentBatch (any non-Hospital type, possibly holding
+    claims of OTHER types too) -- are only removed if nothing else still
+    needs them; a batch that keeps some claims gets its total recomputed
+    instead of being deleted. See _delete_orphaned_shared_resources.
 
     Gated on typing an exact confirmation phrase (checked server-side, not
     just via a JS confirm()) given how irreversible this is -- there is no
     in-app undo for this one. Back up first if there's any doubt."""
+    benefit_type_choices = BenefitType.choices()
+    valid_types = {t for t, _ in benefit_type_choices}
+
     if request.method == "POST":
         if request.form.get("confirmation") != RESET_CLAIMS_CONFIRMATION_PHRASE:
             flash(f'You must type "{RESET_CLAIMS_CONFIRMATION_PHRASE}" exactly to confirm.', "danger")
             return redirect(url_for("admin.reset_claims_data"))
 
-        for doc in ClaimDocument.query.all():
+        selected_types = [t for t in request.form.getlist("benefit_types") if t in valid_types]
+        if not selected_types:
+            flash("Select at least one benefit type to delete.", "danger")
+            return redirect(url_for("admin.reset_claims_data"))
+
+        target_claims = Claim.query.filter(Claim.benefit_type.in_(selected_types)).all()
+        target_ids = [c.id for c in target_claims]
+        if not target_ids:
+            flash("No claims of the selected benefit type(s) exist -- nothing to delete.", "info")
+            return redirect(url_for("admin.reset_claims_data"))
+
+        for doc in ClaimDocument.query.filter(ClaimDocument.claim_id.in_(target_ids)).all():
             storage.delete(doc.filepath)
-        for rx in Prescription.query.filter(Prescription.document_filepath.isnot(None)).all():
-            storage.delete(rx.document_filepath)
+
+        # Collected BEFORE deleting the per-claim link rows below, so
+        # _delete_orphaned_shared_resources can tell afterward whether any
+        # of these shared resources still has a surviving reference.
+        prescription_item_ids = {
+            row.prescription_item_id for row in
+            ClaimPrescriptionCharge.query.filter(ClaimPrescriptionCharge.claim_id.in_(target_ids)).all()
+        }
+        cash_advance_ids = {
+            row.cash_advance_id for row in
+            ClaimCashAdvanceCharge.query.filter(ClaimCashAdvanceCharge.claim_id.in_(target_ids)).all()
+        } | {c.cash_advance_id for c in target_claims if c.cash_advance_id}
+        payroll_batch_ids = {c.payroll_batch_id for c in target_claims if c.payroll_batch_id}
+        adjustment_batch_ids = {
+            row.batch_id for row in
+            BenefitAdjustment.query.filter(BenefitAdjustment.claim_id.in_(target_ids), BenefitAdjustment.batch_id.isnot(None)).all()
+        }
 
         # Order matters: a child must be deleted before anything it holds a
-        # foreign key into, transitively. Claim itself is both a child (of
-        # PayrollBatch via payroll_batch_id, and of CashAdvance via the
-        # legacy cash_advance_id) AND a parent (of ClaimCorrection,
+        # foreign key into. Claim itself is a parent of ClaimCorrection,
         # ClaimHospitalCharge, ClaimDocument, ClaimCashAdvanceCharge,
-        # BenefitAdjustment, ClaimPrescriptionCharge) -- so it has to be
-        # deleted after all of the latter but before the former. Getting
-        # this wrong is invisible on local SQLite (FK constraints aren't
-        # enforced there by default) and only surfaces as a foreign-key
-        # violation against production Postgres.
+        # BenefitAdjustment, and ClaimPrescriptionCharge -- deleted after
+        # all of those, restricted to just the targeted claims throughout.
         counts = {}
-        for model in [
-            ClaimCorrection, ClaimHospitalCharge, ClaimDocument, ClaimCashAdvanceCharge,
-            BenefitAdjustment, ClaimPrescriptionCharge, Claim,
-            PrescriptionCorrection, PrescriptionItem, Prescription,
-            AdjustmentBatch, PayrollBatch, CashAdvance,
-        ]:
-            counts[model.__name__] = model.query.delete()
+        for model in [ClaimCorrection, ClaimHospitalCharge, ClaimDocument, ClaimCashAdvanceCharge, BenefitAdjustment, ClaimPrescriptionCharge]:
+            counts[model.__name__] = model.query.filter(model.claim_id.in_(target_ids)).delete(synchronize_session=False)
+        counts["Claim"] = Claim.query.filter(Claim.id.in_(target_ids)).delete(synchronize_session=False)
+        db.session.flush()
+
+        removed = _delete_orphaned_shared_resources(prescription_item_ids, cash_advance_ids, payroll_batch_ids, adjustment_batch_ids)
+        counts.update(removed)
 
         db.session.commit()
+        type_labels = dict(benefit_type_choices)
         flash(
-            "All claims and related records deleted: " +
+            f"Deleted {', '.join(type_labels[t] for t in selected_types)} claims and related records: " +
             ", ".join(f"{name} ({n})" for name, n in counts.items() if n),
             "success",
         )
         return redirect(url_for("employees.index"))
 
+    per_type_counts = dict(
+        db.session.query(Claim.benefit_type, db.func.count(Claim.id)).group_by(Claim.benefit_type).all()
+    )
     return render_template(
         "admin/reset_claims_data.html",
         confirmation_phrase=RESET_CLAIMS_CONFIRMATION_PHRASE,
         claim_count=Claim.query.count(),
+        benefit_type_choices=benefit_type_choices,
+        per_type_counts=per_type_counts,
     )
 
 
@@ -100,112 +211,6 @@ def sync_schema():
         flash("Role changes applied: " + "; ".join(role_changes), "success")
     if not added and not role_changes:
         flash("Already up to date -- nothing to add.", "info")
-    return redirect(url_for("admin.users"))
-
-
-@admin_bp.route("/recompute-medical-tax", methods=["POST"])
-@login_required
-@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
-def recompute_medical_tax():
-    """One-time correction for a rounding bug: a Medical claim's
-    Amount Claimed used to be summed from each prescription charge's own
-    independently-rounded gross-up (compute_gross_benefit), which can drift
-    up to a cent from grossing up the claim's TOTAL net amount once (the
-    same math the registration-time live preview always used --
-    workspace.html's recomputeNewItemsTotals). Recomputes every Medical
-    claim's Amount Claimed the corrected (total-based) way, refreshes each
-    of its charges' own gross_benefit to match (so the printed itemized
-    breakdown never disagrees with the new total), and, for any claim whose
-    figure actually changes, re-runs the ceiling/pool engine for that
-    employee/year so tax_snapshot -- and every sibling claim sharing that
-    ceiling/pool -- stays consistent.
-
-    Deliberately bypasses recalc_employee_year's normal freeze-once-
-    submitted policy via force_claim_ids (same mechanism the checker/audit/
-    admin-edit correction routes already use for the one claim they're
-    directly correcting) -- every Medical claim here is being directly
-    corrected for the same reason. Still respects HARD_LOCKED_STATUSES
-    (PAYROLL_GENERATED/PAID/CLOSED): a claim past that point has already had
-    real money move on its ORIGINAL figure, so silently rewriting the
-    record afterward would make it stop matching what was actually paid --
-    those need a manual BenefitAdjustment instead, not a silent rewrite.
-    Safe to click more than once -- claims already correct are skipped."""
-    claims = Claim.query.filter(
-        Claim.benefit_type == BenefitType.MEDICAL.value,
-        Claim.status != ClaimStatus.CANCELLED.value,
-    ).all()
-
-    changed = []  # (claim, old_amount, new_amount)
-    skipped_locked = 0
-    for claim in claims:
-        if not claim.prescription_charges:
-            continue
-        rate = claim.employee.tax_rate
-        net_pairs = [(c.amount, c.discount) for c in claim.prescription_charges]
-        new_amount = compute_total_gross_benefit(net_pairs, rate)
-        fresh_charge_grosses = {c.id: compute_gross_benefit(c.amount, c.discount, rate) for c in claim.prescription_charges}
-        # Checked independently of new_amount -- a claim whose TOTAL already
-        # happens to match (a prior run already fixed it, say) can still
-        # have a stale PER-CHARGE gross_benefit sitting on file, which would
-        # otherwise never get refreshed and would visibly disagree with the
-        # (already-correct) total on the printed form.
-        charges_stale = any(c.gross_benefit != fresh_charge_grosses[c.id] for c in claim.prescription_charges)
-        if new_amount == claim.amount_claimed and not charges_stale:
-            continue
-        if claim.status in HARD_LOCKED_STATUSES:
-            skipped_locked += 1
-            continue
-        old_amount = claim.amount_claimed
-        claim.amount_claimed = new_amount
-        for charge in claim.prescription_charges:
-            charge.gross_benefit = fresh_charge_grosses[charge.id]
-        db.session.add(ClaimCorrection(
-            claim_id=claim.id, field_changed="amount_claimed",
-            old_value=str(old_amount), new_value=str(new_amount),
-            reason=(
-                "System-wide correction: Amount Claimed is now grossed up once from the claim's "
-                "total net amount (matching the registration-time preview), instead of summed from "
-                "each prescription charge's independently-rounded figure."
-            ),
-            corrected_by_id=current_user.id,
-        ))
-        changed.append((claim, old_amount, new_amount))
-
-    db.session.flush()
-
-    # Re-run the ceiling/pool engine for every (employee, effective ceiling
-    # year) that had at least one claim corrected, so tax_snapshot reflects
-    # the new totals -- for every claim sharing that ceiling/pool, not just
-    # the ones just corrected (a sibling claim's Available/Excess figures
-    # depend on this one's corrected total too).
-    affected = {}
-    for claim, _, _ in changed:
-        key = (claim.employee_id, claim.effective_ceiling_year)
-        affected.setdefault(key, set()).add(claim.id)
-
-    for (employee_id, year), claim_ids in affected.items():
-        employee = db.session.get(Employee, employee_id)
-        config = BenefitConfig.query.filter_by(effective_year=year).first()
-        if employee and config:
-            recalc_employee_year(employee, year, config, force_claim_ids=claim_ids)
-
-    db.session.commit()
-
-    if changed:
-        total_delta = sum((new - old) for _, old, new in changed)
-        flash(
-            f"Recomputed {len(changed)} Medical claim(s) -- net change: {total_delta:+.2f}. "
-            f"See each claim's Correction History for the exact before/after.",
-            "success",
-        )
-    if skipped_locked:
-        flash(
-            f"{skipped_locked} Medical claim(s) already paid/closed also have a stale total but were "
-            "left untouched -- correct those with a manual adjustment instead, not a silent rewrite.",
-            "warning",
-        )
-    if not changed and not skipped_locked:
-        flash("Every Medical claim's total is already correct -- nothing to recompute.", "info")
     return redirect(url_for("admin.users"))
 
 

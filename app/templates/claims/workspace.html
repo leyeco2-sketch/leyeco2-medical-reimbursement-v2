@@ -131,6 +131,16 @@
                   <span class="text-muted">(shared with Hospital &amp; HMO Premium, as of {{ balance_reference_year|default('') }}) -- reference only, not a hard cap for a prior-year claim.</span>
                 </div>
 
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="medical_apply_deminimis" id="medicalApplyDeminimis" checked>
+                  <label class="form-check-label fw-bold" for="medicalApplyDeminimis">Apply De Minimis Exemption</label>
+                  <div class="form-text">
+                    Leave checked (the normal case) to let this claim draw on the shared de-minimis pool like
+                    any other. Uncheck to file it as fully taxable and skip the pool entirely, leaving that
+                    room for other claims.
+                  </div>
+                </div>
+
                 <div class="row g-2 mb-2 align-items-end">
                   <div class="col-md-4">
                     <label class="form-label d-block">Is Prescription New?</label>
@@ -402,6 +412,17 @@
                     A direct company expense -- fully tax-exempt and does not reduce the employee's benefit
                     ceiling. Shown on its own table in the Employee Ledger instead of the usual benefit
                     breakdown. Still requires a Cash Advance below, same as every other Hospital claim.
+                  </div>
+                </div>
+
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="hospital_apply_deminimis" id="hospitalApplyDeminimis" checked>
+                  <label class="form-check-label fw-bold" for="hospitalApplyDeminimis">Apply De Minimis Exemption</label>
+                  <div class="form-text">
+                    Leave checked (the normal case) to let this claim draw on the shared de-minimis pool like
+                    any other. Uncheck to file it as fully taxable and skip the pool entirely, leaving that
+                    room for other claims. No effect if Chargeable to Office is checked above -- that's
+                    already fully tax-exempt through a separate rule.
                   </div>
                 </div>
 

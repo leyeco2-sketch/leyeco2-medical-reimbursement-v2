@@ -879,6 +879,12 @@ def new():
             # Hospital claim must be tied to a specific CV before it can be
             # posted at all, whether or not it's also Chargeable to Office.
             is_chargeable_to_office = bool(request.form.get("chargeable_to_office"))
+            # Preparer's choice of whether this claim may draw on the shared
+            # de-minimis pool at all -- unchecked forces the whole claim
+            # taxable and leaves the pool untouched for other claims (see
+            # app/tax.py's MEDICAL/HOSPITAL branch). Checkbox defaults to
+            # checked in the form, so absence in POST data means unchecked.
+            hospital_apply_deminimis = bool(request.form.get("hospital_apply_deminimis"))
 
             # A claim can draw from more than one open cash advance if a
             # single CV's remaining balance isn't enough to cover it -- the
@@ -954,6 +960,7 @@ def new():
         # from their SUM once (compute_total_gross_benefit), not from
         # summing each row's own already-rounded gross_benefit.
         rx_net_pairs = []
+        medical_apply_deminimis = bool(request.form.get("medical_apply_deminimis"))
         if bt == BenefitType.MEDICAL.value:
             employee_tax_rate = employee.tax_rate
 
@@ -1490,6 +1497,11 @@ def new():
             invoice_number=form.invoice_number.data if is_optical_or_dental else None,
             invoice_date=form.invoice_date.data if is_optical_or_dental else None,
             is_chargeable_to_office=is_chargeable_to_office,
+            apply_deminimis=(
+                medical_apply_deminimis if bt == BenefitType.MEDICAL.value
+                else hospital_apply_deminimis if is_hospital
+                else True
+            ),
             description_items=",".join(description_items) if description_items else None,
             description_other=form.description_other.data if is_optical_or_dental else None,
             notes=((form.notes.data or "").strip() or None) if is_optical_or_dental else None,

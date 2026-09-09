@@ -617,6 +617,16 @@ class Claim(db.Model):
     # Still requires a Cash Advance like every other Hospital claim, though --
     # see new()'s validation.
     is_chargeable_to_office = db.Column(db.Boolean, default=False)
+    # Medical/Hospital only -- the Preparer's choice, at filing, of whether
+    # this claim may draw on the shared de-minimis pool at all. True (the
+    # default) is the normal case: app/tax.py's MEDICAL/HOSPITAL branch
+    # exempts whatever portion fits in the pool, same as always. False opts
+    # this specific claim OUT entirely -- the whole claim is treated as
+    # taxable and it draws nothing from the pool, leaving that room for
+    # other claims. Meaningless for every other benefit type (Optical/
+    # Dental/Medical Allowance never draw on this pool the same way; HMO
+    # Premium is exempt from it outright) -- left True there, unused.
+    apply_deminimis = db.Column(db.Boolean, nullable=False, default=True)
     # Legacy single-CV reference, superseded by ClaimCashAdvanceCharge (a
     # claim can now draw from more than one cash advance). Left in place,
     # unread by current code, purely so old rows keep their original value.

@@ -275,7 +275,16 @@ def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_id
                 # tax; whatever's covered by the pool passes through at face
                 # value (no markup needed -- it was never going to be taxed).
                 net_capped = (capped_gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                nontaxable = min(net_capped, max(remaining_pool, Decimal("0")))
+                # The Preparer can opt this specific claim entirely out of
+                # the de-minimis pool at filing (Claim.apply_deminimis) --
+                # False routes through the same nontaxable==0 path below as
+                # a claim that simply didn't fit in the pool: fully taxable,
+                # draws nothing from remaining_pool, leaving that room for
+                # other claims.
+                if getattr(claim, "apply_deminimis", True):
+                    nontaxable = min(net_capped, max(remaining_pool, Decimal("0")))
+                else:
+                    nontaxable = Decimal("0")
                 taxable = net_capped - nontaxable
                 tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
                 if nontaxable == 0:

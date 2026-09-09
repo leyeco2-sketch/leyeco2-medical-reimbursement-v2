@@ -54,6 +54,7 @@ ADDITIVE_COLUMNS = [
     ("claims", "submitted_stage_reentered_at", "TIMESTAMP"),
     ("claims", "checked_stage_days_banked", "INTEGER NOT NULL DEFAULT 0"),
     ("claims", "checked_stage_reentered_at", "TIMESTAMP"),
+    ("claims", "apply_deminimis", "BOOLEAN NOT NULL DEFAULT TRUE"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

@@ -202,7 +202,7 @@
       <td>{{ c.employee_display }}</td>
       <td>{{ c.returned_by.full_name if c.returned_by else '—' }}</td>
       <td>{{ c.returned_at.strftime('%Y-%m-%d') if c.returned_at else '—' }}</td>
-      <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
+      <td>{% if c.stage_days is none %}—{% elif c.stage_days == 0 %}Today{% else %}{{ c.stage_days }} day{{ 's' if c.stage_days != 1 }}{% endif %}</td>
       <td>
         {% if current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and c.first.prepared_by_id == current_user.id) %}
         <a class="btn btn-sm btn-primary" href="{{ url_for('claims.resubmit_claim', claim_id=c.first.id) }}"><i class="bi bi-send-check-fill"></i> Resubmit</a>

@@ -295,15 +295,41 @@ class _ClaimEntry:
         ClaimStatus.RETURNED.value: "returned_at",
     }
 
+    # Which *_stage_days_banked / *_stage_reentered_at column pair (see
+    # Claim model) backs the cumulative count for a re-enterable stage --
+    # only SUBMITTED and CHECKED can be revisited (via revert_claim or
+    # resubmit_claim) after already being left once, so only those two
+    # need one. AUDITED doesn't: audited_at is unconditionally overwritten
+    # every time audit_review approves a claim, first pass or a later one
+    # after a revert, so it's already self-correcting with no banking.
+    _BANKED_STAGE_ATTRS = {
+        ClaimStatus.SUBMITTED.value: ("submitted_stage_days_banked", "submitted_stage_reentered_at"),
+        ClaimStatus.CHECKED.value: ("checked_stage_days_banked", "checked_stage_reentered_at"),
+    }
+
     @property
-    def processing_days(self):
+    def stage_days(self):
         """Days elapsed since this claim entered its CURRENT stage -- i.e.
         how long it's been sitting with whoever's next in line, per the
         wording in status_label. None (rendered as "--") once a claim is no
         longer waiting on anyone (paid/closed/cancelled), or for a grouped
         row spanning more than one status ("mixed") where a single stage
-        start wouldn't mean anything."""
+        start wouldn't mean anything.
+
+        For SUBMITTED/CHECKED, this is a running total across every visit
+        to that stage, not just the current one -- a claim reverted or
+        returned back into a stage it already passed through once picks
+        the count back up where it left off (see _bank_and_reenter_stage)
+        rather than restarting at 0 or, worse, silently reusing the
+        original prepared_at/checked_at from its very first visit."""
         status = self.status
+        if status in self._BANKED_STAGE_ATTRS:
+            banked_attr, reentered_attr = self._BANKED_STAGE_ATTRS[status]
+            banked = getattr(self.first, banked_attr) or 0
+            stage_start = getattr(self.first, reentered_attr) or getattr(self.first, self._STAGE_START_ATTR[status])
+            if not stage_start:
+                return None
+            return banked + (datetime.utcnow() - stage_start).days
         stage_start = None
         if status in self._STAGE_START_ATTR:
             stage_start = getattr(self.first, self._STAGE_START_ATTR[status])
@@ -313,6 +339,60 @@ class _ClaimEntry:
         if not stage_start:
             return None
         return (datetime.utcnow() - stage_start).days
+
+    @property
+    def processing_days(self):
+        """Total days elapsed from prepared_at (when this claim was
+        originally posted/filed) to closed_at/cancelled_at (the moment it
+        was actually paid or cancelled), or to now if it's still moving
+        through the pipeline -- a running count of how long the whole
+        thing has taken so far, as opposed to stage_days above which only
+        covers the current stage."""
+        posted_at = self.first.prepared_at
+        if not posted_at:
+            return None
+        end_at = self.first.closed_at or self.first.cancelled_at or datetime.utcnow()
+        return (end_at - posted_at).days
+
+
+def _bank_and_reenter_stage(claim, leaving_status, entering_status):
+    """Call at every claim status transition that touches SUBMITTED or
+    CHECKED on either side -- forward (checker_review, audit_review, their
+    batch equivalents, admin_edit's SUBMITTED->AUDITED promotion) or
+    backward (revert_claim, return_to_preparer, resubmit_claim) -- so
+    _ClaimEntry.stage_days stays accurate across a stage being revisited.
+    A no-op for any status other than SUBMITTED/CHECKED on either side
+    (e.g. AUDITED->PAYROLL_GENERATED), so it's safe to call unconditionally
+    rather than only from the specific paths that actually need it.
+
+    Leaving SUBMITTED or CHECKED: banks the elapsed time since this visit
+    started (its *_stage_reentered_at if this was itself a re-entry, else
+    the normal prepared_at/checked_at) onto that stage's running total, so
+    the time isn't lost once the claim moves on.
+
+    Entering SUBMITTED or CHECKED: only revert_claim and resubmit_claim
+    land here (checker_review/audit_review/their batch equivalents always
+    freshly set checked_at/audited_at themselves), and neither of those
+    touches prepared_at/checked_at -- without this, a claim sent back into
+    a stage it already left once would compute stage_days from that
+    original, now-stale timestamp instead of from the moment it actually
+    came back.
+
+    A no-op if leaving_status == entering_status -- e.g. a Checker re-saving
+    an edit on a claim that was already CHECKED (checker_review allows this,
+    see its own docstring) isn't a real transition, and must not reset the
+    stage clock for a claim that never actually stopped waiting on Audit."""
+    if leaving_status == entering_status:
+        return
+    now = datetime.utcnow()
+    if leaving_status in _ClaimEntry._BANKED_STAGE_ATTRS:
+        banked_attr, reentered_attr = _ClaimEntry._BANKED_STAGE_ATTRS[leaving_status]
+        stage_start = getattr(claim, reentered_attr) or getattr(claim, _ClaimEntry._STAGE_START_ATTR[leaving_status])
+        if stage_start:
+            setattr(claim, banked_attr, (getattr(claim, banked_attr) or 0) + (now - stage_start).days)
+    if entering_status in _ClaimEntry._BANKED_STAGE_ATTRS:
+        _, reentered_attr = _ClaimEntry._BANKED_STAGE_ATTRS[entering_status]
+        setattr(claim, reentered_attr, now)
 
 
 def _optical_dental_sibling(claim):
@@ -2129,6 +2209,7 @@ def revert_claim(claim_id):
         if original_status == ClaimStatus.PAYROLL_GENERATED.value and c.payroll_batch_id is not None:
             vacated_batch_ids.add(c.payroll_batch_id)
             c.payroll_batch_id = None
+        _bank_and_reenter_stage(c, c.status, new_status)
         c.status = new_status
         for field in clear_fields:
             setattr(c, field, None)
@@ -2213,6 +2294,7 @@ def return_to_preparer(claim_id):
             reason=reason, corrected_by_id=current_user.id,
         ))
         c.returned_from_status = c.status
+        _bank_and_reenter_stage(c, c.status, ClaimStatus.RETURNED.value)
         c.status = ClaimStatus.RETURNED.value
         c.return_reason = reason
         c.returned_by_id = current_user.id
@@ -2312,6 +2394,7 @@ def resubmit_claim(claim_id):
             old_value=ClaimStatus.RETURNED.value, new_value=destination_status,
             reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
         ))
+        _bank_and_reenter_stage(claim, ClaimStatus.RETURNED.value, destination_status)
         claim.status = destination_status
 
         # Same lockstep handling as return_to_preparer/revert_claim: a legacy
@@ -2329,6 +2412,7 @@ def resubmit_claim(claim_id):
                 old_value=ClaimStatus.RETURNED.value, new_value=sibling_destination,
                 reason=response_text or "(resubmitted without further comment)", corrected_by_id=current_user.id,
             ))
+            _bank_and_reenter_stage(sibling, ClaimStatus.RETURNED.value, sibling_destination)
             sibling.status = sibling_destination
 
         affected_years = {old_effective_year, claim.effective_ceiling_year}
@@ -2752,6 +2836,7 @@ def checker_review(claim_id):
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
         _save_uploaded_documents(claim, form.new_documents.data)
 
+        _bank_and_reenter_stage(claim, claim.status, ClaimStatus.CHECKED.value)
         claim.status = ClaimStatus.CHECKED.value
         claim.checked_by_id = current_user.id
         claim.checked_at = datetime.utcnow()
@@ -2766,6 +2851,7 @@ def checker_review(claim_id):
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
             _save_uploaded_documents(linked_claim, linked_form.new_documents.data)
+            _bank_and_reenter_stage(linked_claim, linked_claim.status, ClaimStatus.CHECKED.value)
             linked_claim.status = ClaimStatus.CHECKED.value
             linked_claim.checked_by_id = current_user.id
             linked_claim.checked_at = datetime.utcnow()
@@ -2891,6 +2977,7 @@ def audit_review(claim_id):
             claim.other_documents_description = (form.other_documents_description.data or "").strip() or None
         _save_uploaded_documents(claim, form.new_documents.data)
 
+        _bank_and_reenter_stage(claim, claim.status, ClaimStatus.AUDITED.value)
         claim.status = ClaimStatus.AUDITED.value
         claim.audited_by_id = current_user.id
         claim.audited_at = datetime.utcnow()
@@ -2905,6 +2992,7 @@ def audit_review(claim_id):
                 linked_claim.has_other_documents = linked_form.has_other_documents.data
                 linked_claim.other_documents_description = (linked_form.other_documents_description.data or "").strip() or None
             _save_uploaded_documents(linked_claim, linked_form.new_documents.data)
+            _bank_and_reenter_stage(linked_claim, linked_claim.status, ClaimStatus.AUDITED.value)
             linked_claim.status = ClaimStatus.AUDITED.value
             linked_claim.audited_by_id = current_user.id
             linked_claim.audited_at = datetime.utcnow()
@@ -2961,6 +3049,7 @@ def checker_batch_check():
             seen_ids.add(sibling.id)
 
     for claim in claims:
+        _bank_and_reenter_stage(claim, ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value)
         claim.status = ClaimStatus.CHECKED.value
         claim.checked_by_id = current_user.id
         claim.checked_at = datetime.utcnow()
@@ -3015,6 +3104,7 @@ def audit_batch_approve():
     # side effect of nothing more than which other claims happened to be
     # selected in the same batch click.
     for claim in claims:
+        _bank_and_reenter_stage(claim, ClaimStatus.CHECKED.value, ClaimStatus.AUDITED.value)
         claim.status = ClaimStatus.AUDITED.value
         claim.audited_by_id = current_user.id
         claim.audited_at = datetime.utcnow()
@@ -3172,6 +3262,7 @@ def bulk_revert_claims():
             old_value=claim.status, new_value=new_status,
             reason=reason, corrected_by_id=current_user.id,
         ))
+        _bank_and_reenter_stage(claim, claim.status, new_status)
         claim.status = new_status
         for field in clear_fields:
             setattr(claim, field, None)
@@ -3609,6 +3700,7 @@ def admin_edit(claim_id):
         claim.admin_reviewed_at = datetime.utcnow()
         affected_years = {old_effective_year, claim.effective_ceiling_year}
         if changes and claim.status == ClaimStatus.SUBMITTED.value:
+            _bank_and_reenter_stage(claim, ClaimStatus.SUBMITTED.value, ClaimStatus.AUDITED.value)
             claim.status = ClaimStatus.AUDITED.value
             claim.audited_by_id = current_user.id
             claim.audited_at = datetime.utcnow()
@@ -3621,6 +3713,7 @@ def admin_edit(claim_id):
             # in lockstep.
             sibling = _optical_dental_sibling(claim)
             if sibling and sibling.status == ClaimStatus.SUBMITTED.value:
+                _bank_and_reenter_stage(sibling, ClaimStatus.SUBMITTED.value, ClaimStatus.AUDITED.value)
                 sibling.status = ClaimStatus.AUDITED.value
                 sibling.audited_by_id = current_user.id
                 sibling.audited_at = datetime.utcnow()

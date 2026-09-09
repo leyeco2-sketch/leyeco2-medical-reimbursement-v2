@@ -666,6 +666,26 @@ class Claim(db.Model):
     checked_at = db.Column(db.DateTime, nullable=True)
     check_correction_reason = db.Column(db.Text, nullable=True)
 
+    # Cumulative-days bookkeeping for _ClaimEntry.stage_days (app/claims/routes.py),
+    # so "how long has this claim been sitting in SUBMITTED/CHECKED" stays
+    # accurate across a revert/return that sends it back into a stage it's
+    # already visited before. prepared_at/checked_at are each set exactly
+    # once (by new()/checker_review()) and never touched again by a revert,
+    # so re-entering a stage via revert_claim() or resubmit_claim() (neither
+    # of which re-runs the route that would naturally refresh those fields)
+    # would otherwise make stage_days compute from the ORIGINAL, now-stale
+    # timestamp instead of the moment of re-entry. Whenever a claim leaves
+    # SUBMITTED or CHECKED (forward or backward), the elapsed time since it
+    # last entered that stage is added to the matching *_stage_days_banked
+    # total; whenever it re-enters SUBMITTED or CHECKED via a non-natural
+    # path, *_stage_reentered_at is set to that moment, becoming the new
+    # reference point until the next departure. See
+    # app/claims/routes.py's _bank_and_reenter_stage.
+    submitted_stage_days_banked = db.Column(db.Integer, nullable=False, default=0)
+    submitted_stage_reentered_at = db.Column(db.DateTime, nullable=True)
+    checked_stage_days_banked = db.Column(db.Integer, nullable=False, default=0)
+    checked_stage_reentered_at = db.Column(db.DateTime, nullable=True)
+
     audited_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     audited_at = db.Column(db.DateTime, nullable=True)
     audit_correction_reason = db.Column(db.Text, nullable=True)

@@ -50,6 +50,10 @@ ADDITIVE_COLUMNS = [
     ("users", "extra_capabilities", "TEXT"),
     ("cash_advances", "return_amount", "NUMERIC(12,2)"),
     ("cash_advances", "requested_by_position", "VARCHAR(150)"),
+    ("claims", "submitted_stage_days_banked", "INTEGER NOT NULL DEFAULT 0"),
+    ("claims", "submitted_stage_reentered_at", "TIMESTAMP"),
+    ("claims", "checked_stage_days_banked", "INTEGER NOT NULL DEFAULT 0"),
+    ("claims", "checked_stage_reentered_at", "TIMESTAMP"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

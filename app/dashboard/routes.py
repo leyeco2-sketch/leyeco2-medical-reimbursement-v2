@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import datetime
 
 from flask import Blueprint, render_template, request
@@ -95,6 +96,47 @@ def index():
             status_breakdown["audited"] += 1
         elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
             status_breakdown["paid"] += 1
+
+    # Average total processing time (filing to paid/closed), and average
+    # per-reviewer turnaround once a claim actually reaches their queue --
+    # Checker: filing to their check; Auditor: check to their audit
+    # approval. Both are simple point-to-point spans on whichever
+    # timestamps are on the claim right now, not the cumulative
+    # multi-visit tracking _ClaimEntry.stage_days uses (see
+    # app/claims/routes.py) -- a reviewer's own turnaround is about how
+    # long THIS claim sat with them just now, not a running total across
+    # every time it might have bounced back to them after a revert.
+    closed_claims = [
+        c for c in claims
+        if c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value) and c.prepared_at and c.closed_at
+    ]
+    avg_processing_days = (
+        round(sum(max(0, (c.closed_at - c.prepared_at).days) for c in closed_claims) / len(closed_claims), 1)
+        if closed_claims else None
+    )
+
+    checker_totals = defaultdict(lambda: [0, 0])  # user -> [total_days, count]
+    auditor_totals = defaultdict(lambda: [0, 0])
+    for c in claims:
+        if c.checked_by and c.checked_at and c.prepared_at:
+            entry = checker_totals[c.checked_by]
+            entry[0] += max(0, (c.checked_at - c.prepared_at).days)
+            entry[1] += 1
+        if c.audited_by and c.audited_at and c.checked_at:
+            entry = auditor_totals[c.audited_by]
+            entry[0] += max(0, (c.audited_at - c.checked_at).days)
+            entry[1] += 1
+
+    reviewer_processing_stats = sorted((
+        {
+            "user": user,
+            "checker_avg_days": round(checker_totals[user][0] / checker_totals[user][1], 1) if user in checker_totals else None,
+            "checker_count": checker_totals[user][1] if user in checker_totals else 0,
+            "auditor_avg_days": round(auditor_totals[user][0] / auditor_totals[user][1], 1) if user in auditor_totals else None,
+            "auditor_count": auditor_totals[user][1] if user in auditor_totals else 0,
+        }
+        for user in (set(checker_totals) | set(auditor_totals))
+    ), key=lambda row: row["user"].full_name)
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as
@@ -220,4 +262,7 @@ def index():
         total_net_reimbursed=total_net_reimbursed,
         status_breakdown=status_breakdown,
         returned_claims=returned_claims,
+        avg_processing_days=avg_processing_days,
+        closed_claims_count=len(closed_claims),
+        reviewer_processing_stats=reviewer_processing_stats,
     )

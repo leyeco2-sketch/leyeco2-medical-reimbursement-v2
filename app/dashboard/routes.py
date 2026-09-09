@@ -6,7 +6,7 @@ from flask_login import login_required, current_user
 
 from app.models import (
     Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
-    BenefitAdjustment, AdjustmentStatus,
+    BenefitAdjustment, AdjustmentStatus, User,
 )
 from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps
 from app.utils import current_year
@@ -99,13 +99,18 @@ def index():
 
     # Average total processing time (filing to paid/closed), and average
     # per-reviewer turnaround once a claim actually reaches their queue --
-    # Checker: filing to their check; Auditor: check to their audit
-    # approval. Both are simple point-to-point spans on whichever
-    # timestamps are on the claim right now, not the cumulative
-    # multi-visit tracking _ClaimEntry.stage_days uses (see
-    # app/claims/routes.py) -- a reviewer's own turnaround is about how
-    # long THIS claim sat with them just now, not a running total across
-    # every time it might have bounced back to them after a revert.
+    # Checker: from when it most recently entered their queue to their
+    # check; Auditor: from when it most recently entered CHECKED to their
+    # audit approval. "Most recently entered" (not always
+    # prepared_at/checked_at) matters because checker_review/audit_review
+    # unconditionally re-stamp checked_at/audited_at on every submission,
+    # including a re-check after a revert -- using the raw timestamp would
+    # then measure "time since original filing" instead of "this
+    # reviewer's actual turnaround on this visit".
+    # submitted_stage_reentered_at/checked_stage_reentered_at (see
+    # _bank_and_reenter_stage in app/claims/routes.py) already track
+    # exactly that re-entry point for the same reason _ClaimEntry.
+    # stage_days needs it, so reuse them here.
     closed_claims = [
         c for c in claims
         if c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value) and c.prepared_at and c.closed_at
@@ -115,28 +120,42 @@ def index():
         if closed_claims else None
     )
 
-    checker_totals = defaultdict(lambda: [0, 0])  # user -> [total_days, count]
+    # Keyed by id (not the User object) and resolved via one bulk query
+    # below -- avoids an extra query per distinct reviewer (there's no
+    # eager-loading on this claims query) and sidesteps relying on ORM
+    # instance identity/hashing to dedupe reviewers.
+    checker_totals = defaultdict(lambda: [0, 0])  # user id -> [total_days, count]
     auditor_totals = defaultdict(lambda: [0, 0])
     for c in claims:
-        if c.checked_by and c.checked_at and c.prepared_at:
-            entry = checker_totals[c.checked_by]
-            entry[0] += max(0, (c.checked_at - c.prepared_at).days)
+        if c.checked_by_id and c.checked_at and c.prepared_at:
+            start = c.submitted_stage_reentered_at or c.prepared_at
+            entry = checker_totals[c.checked_by_id]
+            entry[0] += max(0, (c.checked_at - start).days)
             entry[1] += 1
-        if c.audited_by and c.audited_at and c.checked_at:
-            entry = auditor_totals[c.audited_by]
-            entry[0] += max(0, (c.audited_at - c.checked_at).days)
+        if c.audited_by_id and c.audited_at and c.checked_at:
+            start = c.checked_stage_reentered_at or c.checked_at
+            entry = auditor_totals[c.audited_by_id]
+            entry[0] += max(0, (c.audited_at - start).days)
             entry[1] += 1
 
-    reviewer_processing_stats = sorted((
-        {
+    reviewer_ids = set(checker_totals) | set(auditor_totals)
+    reviewers_by_id = {u.id: u for u in User.query.filter(User.id.in_(reviewer_ids)).all()} if reviewer_ids else {}
+
+    reviewer_processing_stats = []
+    for user_id in reviewer_ids:
+        user = reviewers_by_id.get(user_id)
+        if not user:
+            continue  # shouldn't happen (deleting a reviewer is blocked while they have checked/audited claims), but skip rather than crash on a stale reference
+        checker_entry = checker_totals.get(user_id)
+        auditor_entry = auditor_totals.get(user_id)
+        reviewer_processing_stats.append({
             "user": user,
-            "checker_avg_days": round(checker_totals[user][0] / checker_totals[user][1], 1) if user in checker_totals else None,
-            "checker_count": checker_totals[user][1] if user in checker_totals else 0,
-            "auditor_avg_days": round(auditor_totals[user][0] / auditor_totals[user][1], 1) if user in auditor_totals else None,
-            "auditor_count": auditor_totals[user][1] if user in auditor_totals else 0,
-        }
-        for user in (set(checker_totals) | set(auditor_totals))
-    ), key=lambda row: row["user"].full_name)
+            "checker_avg_days": round(checker_entry[0] / checker_entry[1], 1) if checker_entry else None,
+            "checker_count": checker_entry[1] if checker_entry else 0,
+            "auditor_avg_days": round(auditor_entry[0] / auditor_entry[1], 1) if auditor_entry else None,
+            "auditor_count": auditor_entry[1] if auditor_entry else 0,
+        })
+    reviewer_processing_stats.sort(key=lambda row: row["user"].full_name)
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as

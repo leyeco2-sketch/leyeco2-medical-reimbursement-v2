@@ -3,6 +3,7 @@ from datetime import datetime
 
 from flask import Blueprint, render_template, request
 from flask_login import login_required, current_user
+from sqlalchemy.orm import joinedload
 
 from app.models import (
     Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
@@ -23,7 +24,9 @@ def index():
     # year), not by claim_year (the benefit year) -- a claim filed late against
     # a prior year's ceiling still shows up under the year it was filed.
     # Cancelled (deleted) claims are excluded from totals entirely.
-    claims = Claim.query.filter(
+    claims = Claim.query.options(
+        joinedload(Claim.checked_by), joinedload(Claim.audited_by),
+    ).filter(
         Claim.prepared_at >= datetime(year, 1, 1),
         Claim.prepared_at < datetime(year + 1, 1, 1),
         Claim.status != ClaimStatus.CANCELLED.value,
@@ -82,8 +85,14 @@ def index():
 
     # 3 broad status buckets (not the full workflow-stage list) for the
     # "Claims by Status" donut -- fine-grained per-queue counts still live
-    # in needs_attention below for the actionable queue cards.
+    # in needs_attention below for the actionable queue cards. Also
+    # accumulates the two processing-time stats below in the same pass,
+    # since both need to look at every claim in the year same as this loop.
     status_breakdown = {"in_review": 0, "audited": 0, "paid": 0}
+    closed_claims_count = 0
+    closed_days_total = 0
+    checker_totals = defaultdict(lambda: [0, 0])  # user -> [total_days, count]
+    auditor_totals = defaultdict(lambda: [0, 0])
     for c in claims:
         # RETURNED (disapproved, sent back to the Preparer) folds into
         # "in_review" -- it's still awaiting further action, not paid or
@@ -97,46 +106,49 @@ def index():
         elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
             status_breakdown["paid"] += 1
 
-    # Average total processing time (filing to paid/closed), and average
-    # per-reviewer turnaround once a claim actually reaches their queue --
-    # Checker: filing to their check; Auditor: check to their audit
-    # approval. Both are simple point-to-point spans on whichever
-    # timestamps are on the claim right now, not the cumulative
-    # multi-visit tracking _ClaimEntry.stage_days uses (see
-    # app/claims/routes.py) -- a reviewer's own turnaround is about how
-    # long THIS claim sat with them just now, not a running total across
-    # every time it might have bounced back to them after a revert.
-    closed_claims = [
-        c for c in claims
-        if c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value) and c.prepared_at and c.closed_at
-    ]
-    avg_processing_days = (
-        round(sum(max(0, (c.closed_at - c.prepared_at).days) for c in closed_claims) / len(closed_claims), 1)
-        if closed_claims else None
-    )
-
-    checker_totals = defaultdict(lambda: [0, 0])  # user -> [total_days, count]
-    auditor_totals = defaultdict(lambda: [0, 0])
-    for c in claims:
+        # Average total processing time (filing to paid/closed), and average
+        # per-reviewer turnaround once a claim actually reaches their queue
+        # -- Checker: from when it most recently entered their queue to
+        # their check; Auditor: from when it most recently entered CHECKED
+        # to their audit approval. "Most recently entered" (not always
+        # prepared_at/checked_at) matters because checker_review/
+        # audit_review unconditionally re-stamp checked_at/audited_at on
+        # every submission, including a re-check after a revert -- using
+        # the raw timestamp would then measure "time since original filing"
+        # instead of "this reviewer's actual turnaround on this visit".
+        # submitted_stage_reentered_at/checked_stage_reentered_at (see
+        # _bank_and_reenter_stage in app/claims/routes.py) already track
+        # exactly that re-entry point for the same reason _ClaimEntry.
+        # stage_days needs it, so reuse them here instead of assuming
+        # prepared_at/checked_at is always where this visit started.
+        if c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value) and c.prepared_at and c.closed_at:
+            closed_claims_count += 1
+            closed_days_total += max(0, (c.closed_at - c.prepared_at).days)
         if c.checked_by and c.checked_at and c.prepared_at:
+            start = c.submitted_stage_reentered_at or c.prepared_at
             entry = checker_totals[c.checked_by]
-            entry[0] += max(0, (c.checked_at - c.prepared_at).days)
+            entry[0] += max(0, (c.checked_at - start).days)
             entry[1] += 1
         if c.audited_by and c.audited_at and c.checked_at:
+            start = c.checked_stage_reentered_at or c.checked_at
             entry = auditor_totals[c.audited_by]
-            entry[0] += max(0, (c.audited_at - c.checked_at).days)
+            entry[0] += max(0, (c.audited_at - start).days)
             entry[1] += 1
 
-    reviewer_processing_stats = sorted((
-        {
+    avg_processing_days = round(closed_days_total / closed_claims_count, 1) if closed_claims_count else None
+
+    reviewer_processing_stats = []
+    for user in (set(checker_totals) | set(auditor_totals)):
+        checker_entry = checker_totals.get(user)
+        auditor_entry = auditor_totals.get(user)
+        reviewer_processing_stats.append({
             "user": user,
-            "checker_avg_days": round(checker_totals[user][0] / checker_totals[user][1], 1) if user in checker_totals else None,
-            "checker_count": checker_totals[user][1] if user in checker_totals else 0,
-            "auditor_avg_days": round(auditor_totals[user][0] / auditor_totals[user][1], 1) if user in auditor_totals else None,
-            "auditor_count": auditor_totals[user][1] if user in auditor_totals else 0,
-        }
-        for user in (set(checker_totals) | set(auditor_totals))
-    ), key=lambda row: row["user"].full_name)
+            "checker_avg_days": round(checker_entry[0] / checker_entry[1], 1) if checker_entry else None,
+            "checker_count": checker_entry[1] if checker_entry else 0,
+            "auditor_avg_days": round(auditor_entry[0] / auditor_entry[1], 1) if auditor_entry else None,
+            "auditor_count": auditor_entry[1] if auditor_entry else 0,
+        })
+    reviewer_processing_stats.sort(key=lambda row: row["user"].full_name)
 
     # "Employees Whose Benefits Exceed Limit" -- deliberately NOT "any claim
     # that got capped at the ceiling" (that's the ceiling working as

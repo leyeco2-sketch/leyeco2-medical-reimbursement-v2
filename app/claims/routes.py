@@ -352,7 +352,7 @@ class _ClaimEntry:
         if not posted_at:
             return None
         end_at = self.first.closed_at or self.first.cancelled_at or datetime.utcnow()
-        return (end_at - posted_at).days
+        return max(0, (end_at - posted_at).days)
 
 
 def _bank_and_reenter_stage(claim, leaving_status, entering_status):

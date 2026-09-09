@@ -111,6 +111,13 @@
               <div class="d-flex justify-content-between"><span>Gross Benefit Claimed</span><span>{{ c.tax_snapshot.allowable_claim|money }}</span></div>
               <div class="d-flex justify-content-between"><span>Tax</span><span>{{ c.tax_snapshot.tax_amount|money }}</span></div>
               <div class="d-flex justify-content-between fw-bold"><span>Total Benefit Claimed before tax</span><span>{{ c.tax_snapshot.net_reimbursable|money }}</span></div>
+              {% if c.tax_snapshot.deminimis_grossup_waived %}
+              <div class="mt-1 pt-1 border-top">
+                De minimis applied: {{ c.tax_snapshot.nontaxable_portion|money }} of this claim is non-taxable -- the
+                {{ c.tax_snapshot.deminimis_grossup_waived|money }} tax provision built into Amount Claimed
+                ({{ c.amount_claimed|money }}) for that portion isn't charged.
+              </div>
+              {% endif %}
             </div>
           </div>
           {% endif %}

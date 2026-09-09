@@ -242,6 +242,21 @@
             <tr><th>Allowable Claim (after ceiling)</th><td>{{ snap.allowable_claim|money }}</td></tr>
             <tr><th>Excess Over Ceiling (not reimbursed)</th><td>{{ snap.excess_over_ceiling|money }}</td></tr>
             <tr><th>Non-Taxable Benefit (de-minimis)</th><td>{{ snap.nontaxable_portion|money }}</td></tr>
+            {% if snap.deminimis_grossup_waived|default(0) %}
+            <tr>
+              <th>De Minimis Applied (Gross-Up Not Charged)</th>
+              <td>
+                {{ snap.deminimis_grossup_waived|money }}
+                <div class="form-text mb-0">
+                  Gross Amount Claimed already includes a tax provision on the assumption the whole claim
+                  would be taxable -- this much of that provision wasn't needed for the de-minimis-covered
+                  portion above, so it's not charged: {{ snap.nontaxable_portion|money }} (Non-Taxable Benefit)
+                  + {{ snap.deminimis_grossup_waived|money }} (gross-up not charged) =
+                  {{ (snap.nontaxable_portion + snap.deminimis_grossup_waived)|money }} of the ceiling-capped gross claim.
+                </div>
+              </td>
+            </tr>
+            {% endif %}
             <tr><th>Tax Portion</th><td>{{ snap.tax_amount|money }}</td></tr>
           </table>
           {% endif %}

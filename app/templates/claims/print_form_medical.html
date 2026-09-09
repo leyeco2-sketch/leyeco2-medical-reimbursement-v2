@@ -149,6 +149,15 @@
       </td>
     </tr>
     {% endif %}
+    {% if claim.tax_snapshot.deminimis_grossup_waived %}
+    <tr>
+      <td class="text-start text-muted" colspan="3">
+        De minimis applied: {{ claim.tax_snapshot.nontaxable_portion|money }} of this claim is non-taxable, so no tax is
+        computed on it -- the {{ claim.tax_snapshot.deminimis_grossup_waived|money }} tax provision built into the Table of
+        Claims total above for that portion is not charged.
+      </td>
+    </tr>
+    {% endif %}
     {% else %}
     <tr><td class="text-start">&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
     {% endif %}

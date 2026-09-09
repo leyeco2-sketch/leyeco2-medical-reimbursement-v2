@@ -320,6 +320,20 @@ def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_id
 
             before = ceiling_info[claim.id]["ceiling_available_before"]
             after = ceiling_info[claim.id]["ceiling_available_after"]
+            # How much of the prescription-level gross-up (see
+            # app.prescriptions.compute_gross_benefit) turned out not to be
+            # needed because part or all of this claim landed inside the
+            # de-minimis pool -- i.e. the gap between the grossed-up
+            # ceiling-capped figure and what's actually reportable, once the
+            # exempt portion is correctly left un-grossed. Medical/Hospital
+            # only (the only types that gross up at the prescription level
+            # before this pass unwinds it) -- 0 everywhere else, since there
+            # capped_gross and reportable_claim are the same figure by
+            # construction.
+            deminimis_grossup_waived = (
+                (capped_gross - reportable_claim) if bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value)
+                else Decimal("0")
+            )
             results[claim.id] = {
                 "gross_claimed": float(gross),
                 "allowable_claim": float(reportable_claim),
@@ -328,6 +342,7 @@ def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_id
                 "taxable_portion": float(taxable),
                 "tax_amount": float(tax_amount),
                 "net_reimbursable": float(net_reimbursable),
+                "deminimis_grossup_waived": float(deminimis_grossup_waived),
                 "display_mode": BenefitType(bt).display_mode,
                 # The raw ceiling-capped gross from pass 1 -- equal to
                 # allowable_claim for every type except HMO Premium (net

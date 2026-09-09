@@ -59,18 +59,21 @@ def _resolve_register_signatory(actual_names, fallback_name, fallback_position):
 
 
 def _net_of_tax_available(gross_available, remaining_pool, tax_rate):
-    """The ceiling-remaining figure is tax-inclusive (gross) -- this converts
-    it to its tax-exclusive equivalent: whatever still fits in the remaining
-    de-minimis pool comes through untouched (already tax-free), the taxable
-    remainder is treated as a gross figure with the employee's rate marked up
-    on top of a base, so the base is backed out by dividing by (1 + rate)."""
+    """The ceiling-remaining figure is tax-inclusive (net + tax together --
+    see app.tax's MEDICAL/HOSPITAL branch) -- this converts it to the
+    largest NET claim the ceiling can still fully absorb, tax included:
+    same g_max derivation as app.tax._medical_hospital_split (kept here as
+    a standalone two-line formula rather than importing that "private"
+    helper, since this is reference-only display math, not part of the
+    engine's own authoritative computation)."""
     gross_available = Decimal(str(gross_available))
     remaining_pool = max(Decimal(str(remaining_pool)), Decimal("0"))
     rate = Decimal(str(tax_rate))
-    nontaxable = min(gross_available, remaining_pool)
-    taxable = gross_available - nontaxable
-    tax_exclusive_taxable = taxable / (Decimal("1") + rate)
-    return float((nontaxable + tax_exclusive_taxable).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    if gross_available <= remaining_pool:
+        g_max = gross_available
+    else:
+        g_max = (gross_available + rate * remaining_pool) / (Decimal("1") + rate)
+    return float(g_max.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _employee_available_balances(employees):
@@ -1408,11 +1411,9 @@ def new():
             # reimbursement handed to the employee to confirm (see
             # app/tax.py's carve-out).
             # Computed the same way as recalc_employee_year's MEDICAL/HOSPITAL
-            # branch (see app/tax.py) so this pre-check always agrees with
-            # what the claim actually gets recorded as once created: the raw
-            # gross ceiling headroom is unwound to net, the claim is capped
-            # there, then whatever's left in the de-minimis pool spares that
-            # slice its tax.
+            # branch (see app/tax.py's _medical_hospital_split) so this
+            # pre-check always agrees with what the claim actually gets
+            # recorded as once created.
             hospital_ledger = ledger_summary_for_employee(employee, form.claim_year.data, config)
             hospital_available_gross = Decimal(str(hospital_ledger["by_type"][BenefitType.HOSPITAL.value]["available"]))
             hospital_remaining_pool = Decimal(str(hospital_ledger["summary"]["deminimis_pool_remaining"]))
@@ -1426,8 +1427,15 @@ def new():
                 return render_template("claims/workspace.html", **context)
 
             hospital_rate = employee.tax_rate
-            hospital_available_net = (hospital_available_gross / (Decimal("1") + hospital_rate)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            hospital_reimbursable_net = min(hospital_total_claim, hospital_available_net)
+            # Largest net claim (reimbursement + tax together) the ceiling
+            # can still fully absorb, given how much pool room is left --
+            # same g_max derivation as _medical_hospital_split.
+            if hospital_available_gross <= hospital_remaining_pool:
+                hospital_g_max = hospital_available_gross
+            else:
+                hospital_g_max = (hospital_available_gross + hospital_rate * hospital_remaining_pool) / (Decimal("1") + hospital_rate)
+            hospital_g_max = hospital_g_max.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            hospital_reimbursable_net = min(hospital_total_claim, hospital_g_max)
             hospital_nontaxable = min(hospital_reimbursable_net, max(hospital_remaining_pool, Decimal("0")))
             hospital_taxable = hospital_reimbursable_net - hospital_nontaxable
             hospital_tax_amount = (hospital_taxable * hospital_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

@@ -124,23 +124,6 @@ class BenefitType(str, enum.Enum):
         return [(bt.value, labels[bt]) for bt in cls]
 
     @property
-    def priority(self):
-        """De-minimis pool consumption order: 1. Medical Allowance
-        2. Optical & Dental (tied) 3. Medical & Hospitalization (tied)
-        4. HMO Premium. Tied benefit types are then ordered by prepared_at
-        (see app/tax.py:_priority_key) -- whichever was actually filed
-        first gets first claim on whatever pool remains at that tier."""
-        order = {
-            BenefitType.MEDICAL_ALLOWANCE: 1,
-            BenefitType.OPTICAL: 2,
-            BenefitType.DENTAL: 2,
-            BenefitType.MEDICAL: 3,
-            BenefitType.HOSPITAL: 3,
-            BenefitType.HMO_PREMIUM: 4,
-        }
-        return order[self]
-
-    @property
     def allows_prior_year_charge(self):
         """Only these four can be filed late against a prior year's ceiling/pool,
         per the office's actual practice -- Medical Allowance and HMO Premium

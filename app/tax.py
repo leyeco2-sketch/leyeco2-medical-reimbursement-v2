@@ -4,57 +4,71 @@ Model (confirmed with the user):
 - Per-benefit reimbursement ceilings cap how much of a claim is payable at all:
   Optical has its own ceiling, Dental has its own ceiling, and Medical + Hospital +
   HMO Premium share one combined ceiling (tax-inclusive). Medical Allowance has no
-  reimbursement ceiling of its own in this model. Ceiling consumption is locked in
-  strictly by POSTING ORDER (prepared_at, then id) -- whichever claim was actually
-  submitted first gets first claim on the ceiling, regardless of benefit type. Once
-  a claim has consumed ceiling room, no LATER-posted claim (of any benefit type,
-  including a higher-priority one) can ever retroactively reduce it; the only way
-  that room comes back is if the claim itself is cancelled. This is intentionally
-  different from the de-minimis pool below, which still runs on benefit-type
-  priority -- the two are computed in separate passes (see compute_tax_for_employee_year).
-- Separately, each employee has ONE de-minimis "pool" ceiling per year. The pool
-  is not a benefit in its own right -- it's purely the base used to determine how
-  much of an actually-claimed benefit's (already ceiling-capped) allowable amount
-  is non-taxable, and it can only be drawn against once per year, starting with
-  whichever benefit is claimed first in priority order:
-    1. Medical Allowance
-    2. Optical & Dental
-    3. Medical & Hospitalization (tied -- whichever was actually filed first)
-    4. HMO Premium
-  Whatever allowable amount doesn't fit in the remaining pool is taxable. HMO
-  Premium is exempt from the pool entirely -- it never draws on it, and its
-  full allowable amount is always taxable, regardless of how much pool is
-  still unused. It still shares the ceiling with Medical/Hospital above;
-  only its de-minimis treatment is different.
-- HMO Premium, Medical, and Hospital claims are all entered tax-exclusive:
-  the employee's net pay is exactly the (ceiling-capped, pool-adjusted) claim
-  amount, and tax is a straight rate% markup added on top of it rather than
-  deducted from it (tax = net * rate, gross-up = net * (1 + rate)). Medical
-  and Hospital's Amount Claimed already has this markup baked in at entry
-  (see compute_gross_benefit in app/prescriptions.py), so this engine unwinds
-  it back to the net figure before applying the de-minimis pool -- otherwise
-  the pre-marked-up figure would get taxed a second time. HMO Premium is
-  exempt from the pool (always 100% taxable) so its version of this needs no
-  unwind-then-pool-split step; Medical/Hospital do the full unwind -> pool
-  split -> re-markup-the-taxable-slice sequence (see the MEDICAL/HOSPITAL
-  branch below). Optical, Dental, and Medical Allowance are NOT grossed up
-  at entry -- their raw claimed amount is already tax-inclusive, so they
-  keep the simpler tax_amount = taxable * rate extraction applied directly
-  to the claimed figure.
+  reimbursement ceiling of its own in this model. Ceiling AND de-minimis pool
+  consumption are both locked in strictly by CHRONOLOGICAL/POSTING ORDER
+  (prepared_at, then id) -- whichever claim was actually submitted first gets
+  first claim on both the ceiling and the pool, regardless of benefit type.
+  There is no benefit-type priority order any more: in practice, the freeze
+  policy below already meant pool allocation tracked registration order far
+  more than a type-priority list ever did once claims were filed one at a
+  time over the course of a year rather than all at once, so posting order
+  is simply the rule now, matching the ceiling's own long-standing order.
+  Once a claim has consumed ceiling or pool room, no LATER-posted claim (of
+  any benefit type) can ever retroactively reduce it; the only way that room
+  comes back is if the claim itself is cancelled.
+- Each employee has ONE de-minimis "pool" ceiling per year, shared across
+  every benefit type except HMO Premium. Whatever allowable amount doesn't
+  fit in the remaining pool is taxable. HMO Premium is exempt from the pool
+  entirely -- it never draws on it, and its full allowable amount is always
+  taxable, regardless of how much pool is still unused. It still shares the
+  ceiling with Medical/Hospital above; only its de-minimis treatment is
+  different. A Preparer can also opt a specific Medical/Hospital claim
+  entirely out of the pool at filing (Claim.apply_deminimis) -- it becomes
+  fully taxable and draws nothing from the pool, leaving that room for
+  other claims.
+- For Optical, Dental, and Medical Allowance, tax is extracted directly from
+  the (ceiling-capped) claimed amount: tax_amount = taxable * rate, where
+  taxable is whatever doesn't fit in the remaining pool -- their raw claimed
+  amount is entered tax-inclusive, with no gross-up at entry. Medical and
+  Hospital's Amount Claimed, though, already has a worst-case-taxable markup
+  baked in at entry (see compute_gross_benefit in app/prescriptions.py:
+  gross = net * (1 + rate)) -- this engine unwinds it back to the net figure
+  ONCE, unconditionally, before splitting it against ceiling and pool (see
+  the MEDICAL/HOSPITAL branch of _compute_ceiling_and_pool_pass). From
+  there, unlike every other benefit type, a Medical/Hospital claim's ceiling
+  and its tax are NOT independent: the shared ceiling charges the
+  reimbursement AND its tax together (ceiling_consumed = net_reimbursable +
+  tax_amount), but tax_amount itself depends on how much of net_reimbursable
+  the pool can cover -- so neither figure can be solved before the other.
+  _medical_hospital_split resolves this directly: given the ceiling room A
+  and pool room N available when the claim is reached, the largest net
+  claim the ceiling can ever fully absorb (reimbursement + tax together) is
+  G_max = A if A <= N, else (A + rate*N) / (1 + rate); the claim's
+  reimbursable amount is min(net claim, G_max), taxed only on the slice
+  beyond N. HMO Premium has no such circularity -- its claimed amount is
+  already the net input (never grossed up at entry), it's always 100%
+  taxable regardless of the pool, so its ceiling charge is a fixed,
+  unconditional gross-up (net * (1 + rate)) computed the same way as before.
+  See _compute_ceiling_and_pool_pass, which necessarily resolves ceiling and
+  pool for every claim TOGETHER, in one chronological walk, rather than as
+  two independently-ordered passes.
 - "Chargeable to a prior year" is not a benefit category of its own -- it's what
   happens when Claim.claim_year (the benefit year) is earlier than the calendar
   year the claim was actually filed in (Claim.reporting_year, from prepared_at).
   Such a claim is still reported under the year it was filed (see
   Claim.reporting_year), and its CEILING math runs against claim_year (see
   Claim.effective_ceiling_year) -- but its DE-MINIMIS POOL draw runs against
-  reporting_year instead, sharing one pool, in ordinary priority order, with
-  every other claim actually filed that same calendar year regardless of which
-  claim_year each is charged to. The pool never carries a balance forward from
-  one year to the next -- what wasn't drawn on by claims filed in year N is
-  simply gone once year N+1 starts; tax treatment always follows WHEN a claim
-  is made, never which year it's charged to. See recalc_employee_year and
-  _run_pool_pass_by_reporting_year below for how the two passes are kept on
-  separate groupings.
+  reporting_year instead, sharing one pool, in the same chronological order,
+  with every other claim actually filed that same calendar year regardless of
+  which claim_year each is charged to. The pool never carries a balance
+  forward from one year to the next -- what wasn't drawn on by claims filed
+  in year N is simply gone once year N+1 starts; tax treatment always
+  follows WHEN a claim is made, never which year it's charged to. See
+  recalc_employee_year and _apply_prior_year_pool_overrides below for how
+  this (rare) case is handled once the primary claim_year-scoped pass is
+  done -- ceiling stays exactly as that pass computed it (it is genuinely
+  claim_year-scoped), and only the pool-dependent figures are corrected
+  against reporting_year's own pool.
 
 The engine recomputes the *entire* year for an employee every time it runs
 (rather than incrementally) -- but as of the freeze policy below, it only
@@ -66,8 +80,8 @@ are left untouched. See recalc_employee_year and detect_adjustment_gaps.
 
 Freeze policy: once a claim has a stored tax_snapshot, it is final -- adding,
 correcting, or cancelling some OTHER claim for the same employee/year must
-never silently change it, even if that other claim was earlier in posting/
-priority order and its cancellation would, in principle, free up ceiling/pool
+never silently change it, even if that other claim was earlier in posting
+order and its cancellation would, in principle, free up ceiling/pool
 room this claim never got to use. This is a deliberate choice over full live
 recomputation: a preparer's or auditor's already-visible figures were
 confusing when they could change out from under them for a reason that had
@@ -129,42 +143,100 @@ def _office_charged_snapshot(claim):
     }
 
 
-def _priority_key(claim):
-    prepared_at = getattr(claim, "prepared_at", None) or datetime.min
-    return (BenefitType(claim.benefit_type).priority, prepared_at, getattr(claim, "id", 0) or 0)
-
-
 def _chronological_key(claim):
     prepared_at = getattr(claim, "prepared_at", None) or datetime.min
     return (prepared_at, getattr(claim, "id", 0) or 0)
 
 
-def _compute_ceiling_pass(claims, config, tax_rate, locked_ids):
-    """PASS 1 of compute_tax_for_employee_year, extracted so recalc_employee_year
-    can run it against a different claim grouping (by claim_year) than pass 2
-    (by reporting_year -- see the de-minimis-pool-follows-the-filing-year rule
-    in the module docstring). Ceiling capping, strict posting order
-    (prepared_at, then id): whatever a claim's category ceiling has room for
-    at the moment it's posted is locked in right there -- a claim filed
-    later, of any benefit type, can never reach back and shrink an earlier
-    claim's already-capped amount.
+def _medical_hospital_split(gross, ceiling_available, pool_available, rate):
+    """The Medical/Hospital reimbursement/tax/excess split, given how much
+    ceiling and de-minimis pool room this specific claim can draw on.
 
-    Returns (ceiling_info, ceiling_used):
-    - ceiling_info: {claim.id: {"ceiling_consumed":, "ceiling_available_before":,
-      "ceiling_available_after":}} (as Decimals) for EVERY claim passed in,
-      locked or not -- a locked claim's entry replays its existing frozen
-      ceiling_consumed rather than recomputing it, exactly like before.
-    - ceiling_used: {"optical":, "dental":, "shared":} running totals this
-      whole group consumed, for the summary.
+    `gross` is the claim's raw NET amount (what the employee actually paid,
+    e.g. the pharmacy/hospital receipt total) -- already unwound by the
+    caller from Claim.amount_claimed, which stores a worst-case-taxable
+    figure grossed up at entry (see compute_gross_benefit in
+    app/prescriptions.py). This function does no further unwind/regross
+    round-trip of its own -- everything below is in that same net scale
+    except ceiling_available/ceiling_consumed, which stay in the shared
+    ceiling's own tax-inclusive scale (net + tax together).
+
+    Unlike every other benefit type, a Medical/Hospital claim's ceiling and
+    its tax are NOT independent: the ceiling must cover the reimbursement
+    AND whatever tax that reimbursement generates, together (confirmed via
+    worked examples -- see git history for this function). So the claim
+    can't simply be capped at the ceiling first and taxed second (that's
+    what the OLD version of this engine did, and it's wrong): the maximum
+    claim the ceiling can support, G_max, has to be solved for directly.
+
+    Derivation: let G' be the reimbursable amount and T its tax. If G' fits
+    entirely within the pool (G' <= pool_available), T = 0 and the ceiling
+    only has to cover G' itself -- so as much as G' = ceiling_available can
+    be nontaxable, capped at G_max = ceiling_available (whenever
+    ceiling_available <= pool_available, the whole ceiling is exactly this
+    case). Otherwise, tax applies to the slice of G' beyond the pool:
+    T = (G' - pool_available) * rate, and G' + T = ceiling_available (the
+    claim uses the whole ceiling). Solving that for G':
+        G'(1 + rate) = ceiling_available + rate * pool_available
+        G' = (ceiling_available + rate * pool_available) / (1 + rate)
+    Then the actual reimbursable is min(gross, G_max) -- the claim's own
+    amount if it fits, otherwise the ceiling caps it at G_max.
+
+    Returns (net_reimbursable, tax_amount, nontaxable, taxable,
+    excess_over_ceiling, ceiling_consumed) -- ceiling_consumed is
+    net_reimbursable + tax_amount, i.e. what this claim actually uses up
+    of the shared ceiling (reimbursement and its tax together)."""
+    A = ceiling_available
+    N = max(pool_available, Decimal("0"))
+    if A <= N:
+        g_max = A
+    else:
+        g_max = ((A + rate * N) / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+
+    net_reimbursable = min(gross, g_max)
+    nontaxable = min(net_reimbursable, N)
+    taxable = net_reimbursable - nontaxable
+    tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    excess_over_ceiling = gross - net_reimbursable
+    ceiling_consumed = net_reimbursable + tax_amount
+    return net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, ceiling_consumed
+
+
+def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
+    """Replaces the old, separate _compute_ceiling_pass (posting order) and
+    _compute_pool_and_tax_pass (benefit-type priority order) split with ONE
+    pass, in plain chronological order (prepared_at, then id) throughout --
+    no more benefit-type priority for the de-minimis pool. Confirmed with
+    the user: in practice, the freeze policy already meant pool allocation
+    tracked registration order far more than the documented priority list
+    ever did once claims were filed one at a time over a year rather than
+    all at once, so this makes the actual rule match that reality instead
+    of a priority order that was never really achievable.
+
+    Merging the two passes (rather than keeping them separate but both
+    chronological) is what actually makes Medical/Hospital's ceiling-
+    and-tax-together formula (_medical_hospital_split) possible at all: a
+    Medical/Hospital claim's ceiling consumption now depends on its own
+    tax, which depends on the pool -- so ceiling and pool have to be
+    resolved for each claim TOGETHER, in the same single walk, not as two
+    independently-ordered passes where neither could ever see the other's
+    result in time.
+
+    Returns (ceiling_info, results, ceiling_used, pool_summary) -- same
+    four pieces of information the old two functions returned between
+    them, in the same shapes callers already expect.
     """
     rate = _d(tax_rate)
     chronological = sorted(claims, key=_chronological_key)
+
     ceiling_used = {
         BenefitType.OPTICAL.value: Decimal("0"),
         BenefitType.DENTAL.value: Decimal("0"),
         "shared": Decimal("0"),
     }
+    remaining_pool = _d(config.deminimis_pool_ceiling)
     ceiling_info = {}
+    results = {}
 
     for claim in chronological:
         bt = claim.benefit_type
@@ -178,36 +250,108 @@ def _compute_ceiling_pass(claims, config, tax_rate, locked_ids):
         else:
             remaining_cat = None  # Medical Allowance: no reimbursement ceiling in this model
 
+        before = remaining_cat
+
         if claim.id in locked_ids:
-            # Frozen: replay its already-final ceiling consumption so later
-            # (chronologically) claims still see the correct remaining room.
+            # Frozen: replay its already-final consumption so later
+            # (chronologically) claims still see the correct remaining
+            # ceiling AND pool room -- exactly like before, just now both
+            # in the same pass instead of two separately-ordered ones.
             snap = claim.tax_snapshot or {}
             capped = _d(snap.get("ceiling_consumed", snap.get("allowable_claim", 0)))
+            nontaxable = _d(snap.get("nontaxable_portion", 0))
         else:
             gross = _d(claim.amount_claimed)
+
             if bt == BenefitType.HMO_PREMIUM.value:
                 # HMO's claimed amount is the net input -- the ceiling is
                 # charged the full grossed-up total (net + tax), not the net
-                # claim itself, before any capping. Quantized immediately,
-                # matching every other money figure in this module (pass 2
-                # below), so a fractional tax_rate (e.g. 12.34%) can't leave
-                # sub-cent noise in ceiling_consumed or bleed into the next
-                # claim's remaining_cat.
+                # claim itself, before any capping. HMO is exempt from the
+                # de-minimis pool entirely (always 100% taxable), so unlike
+                # Medical/Hospital there's no ceiling/tax circularity here --
+                # the full markup is a fixed, unconditional part of the
+                # gross-up, not something the pool could ever reduce.
                 full_gross_up = (gross * (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
                 capped = full_gross_up if remaining_cat is None else min(full_gross_up, remaining_cat)
+                net_allowable = (capped / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                tax_amount = (capped - net_allowable).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                nontaxable = Decimal("0")
+                taxable = net_allowable
+                net_reimbursable = net_allowable
+                reportable_claim = net_allowable  # same (net) units as gross_claimed
+                excess_over_ceiling = gross - net_allowable  # both in net units
+            elif bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+                # amount_claimed already has a worst-case-taxable markup
+                # baked in at entry (see compute_gross_benefit in
+                # app/prescriptions.py: gross = net * (1 + rate)) -- unwind
+                # it back to the raw net figure ONCE, unconditionally,
+                # before splitting it against ceiling and pool.
+                # _medical_hospital_split then runs on that net figure with
+                # no further unwind/regross round-trip of its own -- tax is
+                # simply added back on top of whatever ends up taxable, and
+                # THAT (net + tax) is what's actually charged to the shared
+                # ceiling (see that function's docstring for why this
+                # matters: it's what lets a claim's tax reduce the ceiling
+                # room left for a later claim).
+                net_claimed = (gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                # The Preparer can opt this specific claim entirely out of
+                # the de-minimis pool at filing (Claim.apply_deminimis) --
+                # False means zero pool room for this claim's own split,
+                # and (since nontaxable ends up 0) it draws nothing from
+                # remaining_pool either, leaving that room for other claims.
+                pool_for_this_claim = remaining_pool if getattr(claim, "apply_deminimis", True) else Decimal("0")
+                net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, capped = _medical_hospital_split(
+                    net_claimed, remaining_cat, pool_for_this_claim, rate
+                )
+                # By construction (see _medical_hospital_split), not a
+                # separately-rounded figure that could drift a cent from
+                # this sum -- no rounding-anchor special case needed here,
+                # unlike the old unwind-then-regross version of this branch.
+                reportable_claim = net_reimbursable + tax_amount
             else:
-                # Medical/Hospital's amount_claimed is already grossed up at
-                # entry (see compute_gross_benefit); Optical/Dental/Medical
-                # Allowance's is entered raw/tax-inclusive directly. Either
-                # way this is what's capped against the ceiling -- the pool's
-                # effect on the taxable slice (pass 2) never feeds back to
-                # shrink this ceiling consumption.
+                # Optical/Dental/Medical Allowance: entered raw/tax-inclusive
+                # directly (no prescription-level gross-up), and none of
+                # these draw on a ceiling+pool combination that could ever
+                # create the Medical/Hospital circularity above, so this
+                # stays the simple, direct split it's always been.
                 capped = gross if remaining_cat is None else min(gross, remaining_cat)
+                nontaxable = min(capped, max(remaining_pool, Decimal("0")))
+                taxable = capped - nontaxable
+                tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                net_reimbursable = (capped - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                reportable_claim = capped
+                excess_over_ceiling = gross - reportable_claim
+
+            results[claim.id] = {
+                "gross_claimed": float(gross),
+                "allowable_claim": float(reportable_claim),
+                "excess_over_ceiling": float(excess_over_ceiling),
+                "nontaxable_portion": float(nontaxable),
+                "taxable_portion": float(taxable),
+                "tax_amount": float(tax_amount),
+                "net_reimbursable": float(net_reimbursable),
+                "display_mode": BenefitType(bt).display_mode,
+                # What this claim actually uses up of its shared/category
+                # ceiling -- equal to allowable_claim for every type except
+                # HMO Premium (net units) -- includes this claim's own tax
+                # for Medical/Hospital (see _medical_hospital_split), which
+                # is what lets it correctly reduce the ceiling room left for
+                # the next claim, chronologically, below.
+                "ceiling_consumed": float(capped),
+                # Ceiling headroom immediately before/after this claim was
+                # counted, in chronological order -- shown on the Hospital/
+                # Medical claim detail pages so Audit can see the ceiling
+                # impact of approving this one claim without cross-checking
+                # the Employee Ledger. None for a benefit type with no
+                # ceiling of its own (Medical Allowance).
+                "ceiling_available_before": float(before) if before is not None else None,
+                "ceiling_available_after": (float(before - capped) if before is not None else None),
+            }
 
         ceiling_info[claim.id] = {
             "ceiling_consumed": capped,
-            "ceiling_available_before": remaining_cat,
-            "ceiling_available_after": (remaining_cat - capped) if remaining_cat is not None else None,
+            "ceiling_available_before": before,
+            "ceiling_available_after": (before - capped) if before is not None else None,
         }
 
         if bt == BenefitType.OPTICAL.value:
@@ -217,164 +361,13 @@ def _compute_ceiling_pass(claims, config, tax_rate, locked_ids):
         elif bt in SHARED_GROUP:
             ceiling_used["shared"] += capped
 
-    return ceiling_info, ceiling_used
-
-
-def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_ids):
-    """PASS 2 of compute_tax_for_employee_year, extracted for the same reason
-    as _compute_ceiling_pass. De-minimis pool + tax, in benefit-TYPE-priority
-    order (Medical Allowance -> Optical & Dental -> Medical & Hospitalization
-    -> HMO Premium), using each claim's ceiling_consumed from ceiling_info
-    (produced by _compute_ceiling_pass, possibly against a DIFFERENT claim
-    grouping/config than this pass's own de-minimis pool -- see
-    recalc_employee_year) as its starting point.
-
-    Returns (results, pool_summary): results is a dict keyed by claim.id ->
-    result dict, for non-locked claims only (locked ones aren't recomputed,
-    matching the caller's existing contract). pool_summary carries just the
-    pool-related summary keys; the caller merges in ceiling_used/ceiling
-    figures from _compute_ceiling_pass separately.
-    """
-    rate = _d(tax_rate)
-    ordered = sorted(claims, key=_priority_key)
-    remaining_pool = _d(config.deminimis_pool_ceiling)
-
-    results = {}
-    for claim in ordered:
-        bt = claim.benefit_type
-        capped_gross = ceiling_info[claim.id]["ceiling_consumed"]
-
-        if claim.id in locked_ids:
-            # Frozen: don't recompute -- just replay its already-final pool
-            # draw so the running pool total stays accurate for whatever
-            # comes next in priority order.
-            snap = claim.tax_snapshot or {}
-            nontaxable = _d(snap.get("nontaxable_portion", 0))
-        else:
-            gross = _d(claim.amount_claimed)
-
-            if bt == BenefitType.HMO_PREMIUM.value:
-                # HMO Premium's claimed amount is tax-exclusive: tax is a
-                # straight rate% markup added on top of the net claim
-                # (tax = net * rate, gross-up = net * (1 + rate)). The net
-                # portion actually payable is backed out of whatever of the
-                # (already ceiling-capped) grossed-up budget fits.
-                net_allowable = (capped_gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                tax_amount = (capped_gross - net_allowable).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                nontaxable = Decimal("0")  # HMO Premium is exempt from the de-minimis pool
-                taxable = net_allowable
-                net_reimbursable = net_allowable
-                reportable_claim = net_allowable  # same (net) units as gross_claimed
-                excess_over_ceiling = gross - net_allowable  # both in net units
-            elif bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
-                # Same tax-exclusive convention as HMO Premium above: the
-                # (already ceiling-capped) gross from pass 1 is unwound back
-                # to net before anything else. Unlike HMO, Medical/Hospital
-                # still draw on the de-minimis pool: only the taxable slice
-                # of that unwound net figure gets the markup re-applied as
-                # tax; whatever's covered by the pool passes through at face
-                # value (no markup needed -- it was never going to be taxed).
-                net_capped = (capped_gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                # The Preparer can opt this specific claim entirely out of
-                # the de-minimis pool at filing (Claim.apply_deminimis) --
-                # False routes through the same nontaxable==0 path below as
-                # a claim that simply didn't fit in the pool: fully taxable,
-                # draws nothing from remaining_pool, leaving that room for
-                # other claims.
-                if getattr(claim, "apply_deminimis", True):
-                    nontaxable = min(net_capped, max(remaining_pool, Decimal("0")))
-                else:
-                    nontaxable = Decimal("0")
-                taxable = net_capped - nontaxable
-                tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                if nontaxable == 0:
-                    # No pool exemption applies here -- the whole claim is
-                    # taxable, so unwinding capped_gross to net and then
-                    # re-grossing it back up (net_capped + tax_amount) is a
-                    # round trip that SHOULD reconstruct capped_gross exactly,
-                    # but two independently-.01-rounded halves don't always
-                    # sum back to a third independently-rounded whole (e.g.
-                    # capped_gross=100.03 at a 20% rate: net_capped=83.36,
-                    # tax=16.67, sum=100.03 -- fine, but plenty of other cent
-                    # values land a cent off either way). That's exactly the
-                    # Table-of-Claims-vs-Tax-Breakdown .01 mismatch reported
-                    # on the printed forms. Since nothing here was spared tax,
-                    # there's no reason for the reported claim to differ from
-                    # capped_gross at all, so skip the round trip: anchor
-                    # reportable_claim to capped_gross directly and derive
-                    # net_reimbursable from it (rather than net_capped) so
-                    # net_reimbursable + tax_amount still reconciles exactly
-                    # with reportable_claim on the same printed row. Confined
-                    # to this branch/condition only -- every currently-tested
-                    # pool-covered scenario (nontaxable > 0) is a deliberate,
-                    # often much-larger difference (real tax savings, not a
-                    # rounding artifact) and is left exactly as before.
-                    reportable_claim = capped_gross
-                    net_reimbursable = (reportable_claim - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                else:
-                    net_reimbursable = net_capped
-                    reportable_claim = (net_capped + tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                # Only the portion actually cut off by the ceiling counts as
-                # "excess" -- NOT the gap between gross and reportable_claim,
-                # which also shrinks whenever the pool spares part of the
-                # claim its tax markup even with no ceiling capping at all.
-                excess_over_ceiling = gross - capped_gross
-            else:
-                nontaxable = min(capped_gross, max(remaining_pool, Decimal("0")))
-                taxable = capped_gross - nontaxable
-                tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                net_reimbursable = (capped_gross - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-                reportable_claim = capped_gross
-                excess_over_ceiling = gross - reportable_claim
-
-            before = ceiling_info[claim.id]["ceiling_available_before"]
-            after = ceiling_info[claim.id]["ceiling_available_after"]
-            # How much of the prescription-level gross-up (see
-            # app.prescriptions.compute_gross_benefit) turned out not to be
-            # needed because part or all of this claim landed inside the
-            # de-minimis pool -- i.e. the gap between the grossed-up
-            # ceiling-capped figure and what's actually reportable, once the
-            # exempt portion is correctly left un-grossed. Medical/Hospital
-            # only (the only types that gross up at the prescription level
-            # before this pass unwinds it) -- 0 everywhere else, since there
-            # capped_gross and reportable_claim are the same figure by
-            # construction.
-            deminimis_grossup_waived = (
-                (capped_gross - reportable_claim) if bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value)
-                else Decimal("0")
-            )
-            results[claim.id] = {
-                "gross_claimed": float(gross),
-                "allowable_claim": float(reportable_claim),
-                "excess_over_ceiling": float(excess_over_ceiling),
-                "nontaxable_portion": float(nontaxable),
-                "taxable_portion": float(taxable),
-                "tax_amount": float(tax_amount),
-                "net_reimbursable": float(net_reimbursable),
-                "deminimis_grossup_waived": float(deminimis_grossup_waived),
-                "display_mode": BenefitType(bt).display_mode,
-                # The raw ceiling-capped gross from pass 1 -- equal to
-                # allowable_claim for every type except HMO Premium (net
-                # units) and Medical/Hospital when the pool spares part of
-                # the claim its tax (reportable_claim comes out lower).
-                "ceiling_consumed": float(capped_gross),
-                # Ceiling headroom immediately before/after this claim was
-                # counted, in POSTING order -- shown on the Hospital/Medical
-                # claim detail pages so Audit can see the ceiling impact of
-                # approving this one claim without cross-checking the
-                # Employee Ledger. None for a benefit type with no ceiling
-                # of its own (Medical Allowance).
-                "ceiling_available_before": float(before) if before is not None else None,
-                "ceiling_available_after": float(after) if after is not None else None,
-            }
-
         remaining_pool -= nontaxable
 
     pool_summary = {
         "deminimis_pool_ceiling": float(_d(config.deminimis_pool_ceiling)),
         # Replaying a locked claim's own frozen pool draw (above) can push
-        # the running total negative -- e.g. it was computed before a
-        # higher-priority claim existed and is now frozen, per the freeze
+        # the running total negative -- e.g. it was computed before an
+        # earlier-filed claim existed and is now frozen, per the freeze
         # policy, at a draw the pool can no longer actually cover. Every
         # individual claim's own nontaxable draw is already floored at 0
         # (see the min(..., max(remaining_pool, 0)) calls above), so this
@@ -382,78 +375,89 @@ def _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_id
         # negative pool silently grant more non-taxable room to anyone.
         "deminimis_pool_remaining": float(max(remaining_pool, Decimal("0"))),
     }
-    return results, pool_summary
+    return ceiling_info, results, ceiling_used, pool_summary
 
 
-def _run_pool_pass_by_reporting_year(active_claims, target_claims, ceiling_info, effective_year, config, tax_rate, target_locked_ids):
-    """Shared orchestration for recalc_employee_year (writes real snapshots)
-    and detect_adjustment_gaps (pure simulation): per the module docstring,
-    the de-minimis pool for a claim charged to claim_year effective_year is
-    actually drawn from the pool of the year the claim was FILED in
-    (reporting_year) -- not effective_year's own pool -- shared with every
-    other claim (any claim_year) filed that same calendar year, in ordinary
-    priority order.
+def _apply_prior_year_pool_overrides(claims, config, tax_rate, locked_ids, active_claims, ceiling_info, results):
+    """Ceiling is genuinely claim_year-scoped, so the merged pass above
+    (already run over `claims` = one claim_year's group, using `config`) got
+    every claim's ceiling figures right. The de-minimis POOL, though, is
+    scoped to whichever calendar year a claim was actually FILED in
+    (reporting_year) per the module docstring -- identical to claim_year for
+    the overwhelming majority of claims, but different for a prior-year
+    charge (BenefitType.allows_prior_year_charge), which draws on the pool
+    of the year it was filed in, not the year it's charged to. The primary
+    pass above assumed everyone shared claim_year's own pool; this corrects
+    just the (rare) claims where that assumption was wrong.
 
-    active_claims: this employee's full non-cancelled claim list (any year),
-        used to find pool-sharing siblings outside target_claims.
-    target_claims: the claim_year == effective_year group (already ceiling-
-        capped -- ceiling_info has an entry for every one of them).
-    target_locked_ids: ids within target_claims that must NOT be freshly
-        recomputed (already frozen, or hard-locked) -- only the remaining,
-        unlocked members of target_claims actually get a fresh result.
+    active_claims: this employee's FULL non-cancelled claim list (any
+    claim_year) -- needed to find prior-year-charge siblings elsewhere
+    already drawing on the same reporting_year's pool.
 
-    Returns a dict keyed by claim.id -> result dict. In practice this is
-    always exactly the unlocked subset of target_claims: any OTHER claim
-    pulled in because it shares a reporting year (a different claim_year)
-    always already has its own tax_snapshot -- a claim is computed the
-    moment it's first created -- so it's always locked/replayed here, never
-    given a fresh entry.
+    Mutates `results` in place for the affected claims (pool-dependent
+    figures only -- allowable_claim, excess_over_ceiling, nontaxable/taxable
+    portions, tax_amount, net_reimbursable). ceiling_consumed and the
+    ceiling_available_before/after already recorded in `ceiling_info` are
+    deliberately left as the primary pass computed them: re-deriving them
+    here too would require re-running the whole claim_year chronologically
+    with a per-claim pool-year swap baked in, for a scenario rare enough
+    that this narrower, documented approximation is the pragmatic choice.
     """
     from app.models import BenefitConfig
 
-    newly_unlocked = [c for c in target_claims if c.id not in target_locked_ids]
-    if not newly_unlocked:
-        return {}
+    rate = _d(tax_rate)
+    prior_year_claims = [
+        c for c in claims
+        if c.id not in locked_ids and c.id in results and c.reporting_year != c.effective_ceiling_year
+    ]
+    for claim in prior_year_claims:
+        reporting_year = claim.reporting_year
+        # A prior-year charge filed in a year Admin never configured at all
+        # is an edge case that shouldn't come up in practice (it'd mean
+        # ceilings/pool were never set up for the year claims are actively
+        # being filed in) -- fall back to this claim_year's own config
+        # rather than crashing the whole recompute over it.
+        pool_config = BenefitConfig.query.filter_by(effective_year=reporting_year).first() or config
 
-    results = {}
-    for reporting_year in {c.reporting_year for c in newly_unlocked}:
-        pool_group = [c for c in active_claims if c.reporting_year == reporting_year]
-        if reporting_year == effective_year:
-            pool_config = config
-        else:
-            # A prior-year charge filed in a year Admin never configured at
-            # all is an edge case that shouldn't come up in practice (it'd
-            # mean ceilings/pool were never set up for the year claims are
-            # actively being filed in) -- fall back to effective_year's own
-            # config rather than crashing the whole recompute over it.
-            pool_config = BenefitConfig.query.filter_by(effective_year=reporting_year).first() or config
-
-        this_years_unlocked_ids = {c.id for c in newly_unlocked if c.reporting_year == reporting_year}
-        pool_locked_ids = {c.id for c in pool_group if c.id not in this_years_unlocked_ids}
-
-        pool_ceiling_info = {}
-        for c in pool_group:
-            if c.id in ceiling_info:
-                pool_ceiling_info[c.id] = ceiling_info[c.id]
-            else:
-                # Not part of this claim_year's ceiling group -- a claim from
-                # a different claim_year sharing this reporting_year. Always
-                # locked (see docstring above), so only its ceiling_consumed
-                # is ever read; pulled from its own frozen snapshot instead
-                # of being recomputed here.
-                snap = c.tax_snapshot or {}
-                pool_ceiling_info[c.id] = {
-                    "ceiling_consumed": _d(snap.get("ceiling_consumed", snap.get("allowable_claim", 0))),
-                    "ceiling_available_before": None,
-                    "ceiling_available_after": None,
-                }
-
-        group_results, _pool_summary = _compute_pool_and_tax_pass(
-            pool_group, pool_ceiling_info, pool_config, tax_rate, pool_locked_ids
+        already_drawn = sum(
+            (
+                _d((c.tax_snapshot or {}).get("nontaxable_portion", 0))
+                for c in active_claims
+                if c.id != claim.id and c.reporting_year == reporting_year and c.tax_snapshot is not None
+            ),
+            Decimal("0"),
         )
-        results.update(group_results)
+        pool_available = max(_d(pool_config.deminimis_pool_ceiling) - already_drawn, Decimal("0"))
 
-    return results
+        gross = _d(claim.amount_claimed)
+        before = ceiling_info[claim.id]["ceiling_available_before"]
+        ceiling_available = _d(before) if before is not None else None
+        capped = _d(ceiling_info[claim.id]["ceiling_consumed"])
+
+        if claim.benefit_type in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+            # Same one-time unwind as the primary pass (see its MEDICAL/
+            # HOSPITAL branch) -- amount_claimed is a worst-case-taxable
+            # figure baked in at entry, not the raw net claim.
+            net_claimed = (gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, _capped = _medical_hospital_split(
+                net_claimed, ceiling_available, pool_available, rate
+            )
+            reportable_claim = net_reimbursable + tax_amount
+        else:
+            nontaxable = min(capped, pool_available)
+            taxable = capped - nontaxable
+            tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            net_reimbursable = (capped - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            reportable_claim = capped
+            excess_over_ceiling = gross - reportable_claim
+
+        entry = results[claim.id]
+        entry["allowable_claim"] = float(reportable_claim)
+        entry["excess_over_ceiling"] = float(excess_over_ceiling)
+        entry["nontaxable_portion"] = float(nontaxable)
+        entry["taxable_portion"] = float(taxable)
+        entry["tax_amount"] = float(tax_amount)
+        entry["net_reimbursable"] = float(net_reimbursable)
 
 
 def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
@@ -470,10 +474,10 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
         produced for them, so the caller must not overwrite their stored
         snapshot.
 
-    Runs both passes (see module docstring and _compute_ceiling_pass /
-    _compute_pool_and_tax_pass) against the SAME claims/config -- correct
-    whenever every claim in the group is charged to and filed in the same
-    year, which recalc_employee_year guarantees before calling this
+    Runs the merged ceiling+pool pass (see module docstring and
+    _compute_ceiling_and_pool_pass) against the SAME claims/config --
+    correct whenever every claim in the group is charged to and filed in the
+    same year, which recalc_employee_year guarantees before calling this
     directly (see there for how a prior-year charge, where those two years
     differ, is handled instead).
 
@@ -481,8 +485,7 @@ def compute_tax_for_employee_year(claims, config, tax_rate, locked_ids=None):
     plus a '_summary' key.
     """
     locked_ids = locked_ids or set()
-    ceiling_info, ceiling_used = _compute_ceiling_pass(claims, config, tax_rate, locked_ids)
-    results, pool_summary = _compute_pool_and_tax_pass(claims, ceiling_info, config, tax_rate, locked_ids)
+    _ceiling_info, results, ceiling_used, pool_summary = _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids)
     results["_summary"] = {
         **pool_summary,
         "optical_used": float(ceiling_used[BenefitType.OPTICAL.value]),
@@ -532,18 +535,17 @@ def ledger_summary_for_employee(employee, claim_year, config):
     # produce a fresh (unused, since we only need pool_summary/ceiling_used
     # here) result.
     ceiling_locked_ids = {c.id for c in effective_claims if c.tax_snapshot is not None}
-    _ceiling_info, ceiling_used = _compute_ceiling_pass(effective_claims, config, employee.tax_rate, ceiling_locked_ids)
+    _ceiling_info, _ceiling_results, ceiling_used, _ceiling_pool_summary = _compute_ceiling_and_pool_pass(
+        effective_claims, config, employee.tax_rate, ceiling_locked_ids
+    )
 
-    pool_ceiling_info = {
-        c.id: {
-            "ceiling_consumed": _d((c.tax_snapshot or {}).get("ceiling_consumed", (c.tax_snapshot or {}).get("allowable_claim", 0))),
-            "ceiling_available_before": None,
-            "ceiling_available_after": None,
-        }
-        for c in reporting_claims
-    }
-    _pool_results, pool_summary = _compute_pool_and_tax_pass(
-        reporting_claims, pool_ceiling_info, config, employee.tax_rate,
+    # Every claim here already has a stored tax_snapshot (a claim is computed
+    # the moment it's first created -- see the freeze policy in the module
+    # docstring), so this second call is pure replay too: only its
+    # pool_summary is actually used below, over reporting_claims' own scope
+    # (see the docstring above on why this can differ from effective_claims).
+    _pool_ceiling_info, _pool_results, _pool_ceiling_used, pool_summary = _compute_ceiling_and_pool_pass(
+        reporting_claims, config, employee.tax_rate,
         locked_ids={c.id for c in reporting_claims},
     )
 
@@ -670,15 +672,18 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
     sibling, not only the ones this call's claim_year group contains. Both
     existing preloaded_claims callers already fetch exactly that.
 
-    Two passes run against two DIFFERENT claim groupings (see module
-    docstring): CEILING is scoped to this claim_year (effective_year) group,
-    unchanged from before. The DE-MINIMIS POOL is scoped to whichever
-    calendar year each claim was actually FILED in (reporting_year) -- for
-    an ordinary same-year claim that's identical to effective_year, but a
-    claim filed this year and chargeable to an earlier claim_year draws on
-    THIS year's pool instead, shared in priority order with every other
-    claim actually filed this year (see _run_pool_pass_by_reporting_year).
-    Medical Allowance and HMO Premium can never be prior-year-charged (see
+    The primary pass (_compute_ceiling_and_pool_pass) is scoped to this
+    claim_year (effective_year) group, and gets CEILING right for every
+    claim in it -- ceiling is genuinely claim_year-scoped. The DE-MINIMIS
+    POOL, though, is scoped to whichever calendar year each claim was
+    actually FILED in (reporting_year) -- for an ordinary same-year claim
+    that's identical to effective_year (so the primary pass already has the
+    pool right too), but a claim filed this year and chargeable to an
+    earlier claim_year draws on THAT filing year's pool instead, shared
+    chronologically with every other claim actually filed that year. A
+    second, narrower pass (_apply_prior_year_pool_overrides) corrects just
+    those (rare) claims' pool-dependent figures afterward. Medical Allowance
+    and HMO Premium can never be prior-year-charged (see
     BenefitType.allows_prior_year_charge), so for the preloaded_claims batch
     route reporting_year always equals effective_year and this never
     triggers an extra DB round trip -- it's a pure in-memory filter of the
@@ -716,13 +721,15 @@ def recalc_employee_year(employee, effective_year, config, force_claim_ids=None,
         if c.status in HARD_LOCKED_STATUSES
         or (c.tax_snapshot is not None and c.id not in force_claim_ids)
     }
-    ceiling_info, _ceiling_used = _compute_ceiling_pass(claims, config, employee.tax_rate, locked_ids)
-    pool_results = _run_pool_pass_by_reporting_year(
-        active_claims, claims, ceiling_info, effective_year, config, employee.tax_rate, locked_ids
+    ceiling_info, results, _ceiling_used, _pool_summary = _compute_ceiling_and_pool_pass(
+        claims, config, employee.tax_rate, locked_ids
+    )
+    _apply_prior_year_pool_overrides(
+        claims, config, employee.tax_rate, locked_ids, active_claims, ceiling_info, results
     )
     for claim in claims:
-        if claim.id in pool_results:
-            claim.tax_snapshot = pool_results[claim.id]
+        if claim.id in results:
+            claim.tax_snapshot = results[claim.id]
     return None
 
 
@@ -765,9 +772,11 @@ def detect_adjustment_gaps(employee, effective_year, config):
     if not claims:
         return []
 
-    ceiling_info, _ceiling_used = _compute_ceiling_pass(claims, config, employee.tax_rate, locked_ids=set())
-    fresh_results = _run_pool_pass_by_reporting_year(
-        active_claims, claims, ceiling_info, effective_year, config, employee.tax_rate, target_locked_ids=set()
+    ceiling_info, fresh_results, _ceiling_used, _pool_summary = _compute_ceiling_and_pool_pass(
+        claims, config, employee.tax_rate, locked_ids=set()
+    )
+    _apply_prior_year_pool_overrides(
+        claims, config, employee.tax_rate, set(), active_claims, ceiling_info, fresh_results
     )
 
     gaps = []
@@ -782,9 +791,9 @@ def detect_adjustment_gaps(employee, effective_year, config):
         # benefit type net_reimbursable already reflects the full ceiling
         # + pool recomputation, so a claim can show a nonzero delta_tax
         # (its taxable/nontaxable split shifted) with delta_net == 0 (e.g.
-        # a Medical/Hospital claim whose net_capped, and therefore
-        # net_reimbursable, didn't change even though which portion of it
-        # is taxable did) -- that has nothing to pay or recover, so it's
+        # a Medical/Hospital claim whose ceiling-capped reimbursable amount,
+        # and therefore net_reimbursable, didn't change even though which
+        # portion of it is taxable did) -- that has nothing to pay or recover, so it's
         # not a real adjustment gap even though the tax composition moved.
         if abs(delta_net) < 0.01:
             continue

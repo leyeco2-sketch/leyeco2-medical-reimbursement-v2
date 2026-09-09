@@ -68,37 +68,44 @@ def test_worked_example_from_plan():
     assert dental["net_reimbursable"] == 3000
 
     # Medical's 40000 amount_claimed (already grossed up net*(1+rate) at
-    # entry -- see compute_gross_benefit) is charged to the shared ceiling
-    # at its full raw figure in POSTING order -- the ceiling pass doesn't
-    # know yet how much of it the pool will end up sparing tax on. That's
-    # what "ceiling_consumed" reflects; only after that, unwound to net
-    # (40000/1.20=33333.33), does the pool spare it entirely here.
+    # entry -- see compute_gross_benefit) is unwound back to its net figure
+    # ONCE (40000/1.20=33333.33) before splitting against ceiling and pool
+    # (see _medical_hospital_split) -- no further unwind/regross round-trip
+    # after that. 64000 of pool (90000-20000-3000-3000) is still available
+    # when medical's turn comes, well above the 50000 ceiling, so the whole
+    # net claim fits entirely within the ceiling, non-taxably -- no markup
+    # owed, and the shared ceiling is charged exactly that net figure (no
+    # tax to add on top).
     medical = results[4]
-    assert medical["ceiling_consumed"] == 40000
+    assert medical["ceiling_consumed"] == 33333.33
     assert medical["allowable_claim"] == 33333.33
     assert medical["net_reimbursable"] == 33333.33
-    assert medical["tax_amount"] == 0  # pool still covers it fully -- no markup owed
+    assert medical["tax_amount"] == 0
 
     hospital = results[5]
-    # Shared ceiling has 50000-40000=10000 left (posting order: medical's
-    # full raw 40000 already locked in ahead of it) -- hospital's 15000 is
-    # capped there, then unwound: 10000/1.20 = 8333.33 net.
-    assert hospital["ceiling_consumed"] == 10000
-    assert hospital["allowable_claim"] == 8333.33
-    assert hospital["excess_over_ceiling"] == 5000  # 15000 - 10000 capped-gross
-    assert hospital["net_reimbursable"] == 8333.33
+    # Shared ceiling has 50000-33333.33=16666.67 left (posting order) --
+    # hospital's own net claim (15000/1.20=12500) fits entirely within that
+    # and within the pool too, so it also lands non-taxably, using exactly
+    # its own net claim from the ceiling.
+    assert hospital["ceiling_consumed"] == 12500
+    assert hospital["allowable_claim"] == 12500
+    assert hospital["excess_over_ceiling"] == 0
+    assert hospital["net_reimbursable"] == 12500
+    assert hospital["tax_amount"] == 0
 
     hmo = results[6]
-    # Shared ceiling is fully exhausted by posting order (50000-40000-10000=0)
-    # before HMO's turn -- it gets nothing, even though the pool math above
-    # shows medical/hospital ended up largely non-taxable.
-    assert hmo["ceiling_consumed"] == 0
-    assert hmo["allowable_claim"] == 0
-    assert hmo["net_reimbursable"] == 0
+    # Shared ceiling has 50000-33333.33-12500=4166.67 left before HMO's
+    # turn -- far less than medical/hospital would have left it under the
+    # old worst-case-ceiling model, precisely because they turned out to
+    # need much less ceiling room than their raw amount_claimed once tax
+    # (here, none) is folded in.
+    assert hmo["ceiling_consumed"] == 4166.67
+    assert hmo["allowable_claim"] == 3472.23
+    assert hmo["net_reimbursable"] == 3472.23
+    assert hmo["tax_amount"] == 694.44
 
     summary = results["_summary"]
-    # pool used: 20000 + 3000 + 3000 + 33333.33 (medical, net) + 8333.33 (hospital, net) + 0 (hmo exempt)
-    assert summary["deminimis_pool_remaining"] == 22333.34
+    assert summary["deminimis_pool_remaining"] == 18166.67
 
 
 def test_pool_exhaustion_creates_taxable_portion():
@@ -120,19 +127,26 @@ def test_pool_exhaustion_creates_taxable_portion():
 
     medical = results[2]
     # 10000 amount_claimed unwinds to net 8333.33; pool has 5000 left ->
-    # 5000 nontaxable, 3333.33 taxable, tax = 3333.33 * 20% = 666.67.
+    # 5000 non-taxable, 3333.33 taxable, tax = 3333.33 * 20% = 666.67. Tax
+    # is ADDED on top of net_reimbursable (not backed out of it) for the
+    # shared ceiling charge: ceiling_consumed/allowable_claim = 8333.33 +
+    # 666.67 = 9000.
     assert medical["nontaxable_portion"] == 5000
     assert medical["taxable_portion"] == 3333.33
     assert medical["tax_amount"] == 666.67
     assert medical["net_reimbursable"] == 8333.33
-    assert medical["allowable_claim"] == 9000  # 8333.33 net + 666.67 re-applied tax
+    assert medical["allowable_claim"] == 9000  # 8333.33 net + 666.67 tax
 
     assert results["_summary"]["deminimis_pool_remaining"] == 0
 
 
-def test_priority_order_independent_of_submission_order():
-    """HMO submitted before Medical Allowance should still be processed after it
-    in the priority waterfall (medical allowance is priority 1, hmo is priority 6)."""
+def test_hmo_premium_pool_exemption_makes_order_irrelevant():
+    """HMO Premium never draws on the de-minimis pool (see
+    test_hmo_premium_exempt_from_deminimis_pool) -- so even though pool
+    allocation is now plain chronological/posting order (no benefit-type
+    priority list), an HMO claim posted BEFORE a Medical Allowance claim
+    still leaves the pool fully available for Medical Allowance, since
+    HMO's own turn never touches it."""
     config = FakeConfig(
         optical_ceiling=0,
         dental_ceiling=0,
@@ -157,14 +171,12 @@ def test_priority_order_independent_of_submission_order():
     assert hmo["net_reimbursable"] == 10000
 
 
-def test_ceiling_locked_by_posting_order_not_benefit_priority():
-    """A lower-priority claim (HMO) posted FIRST must keep its full ceiling
-    allocation even when a higher-priority claim (Medical) is posted after
-    it -- the ceiling is consumed strictly in posting order, unlike the
-    de-minimis pool, which stays in benefit-type priority order. Regression
-    test for the bug where a submitted Hospital claim silently displaced an
-    already-posted HMO claim's ceiling room just because Hospital outranks
-    HMO in the priority waterfall."""
+def test_ceiling_locked_by_posting_order():
+    """A claim posted FIRST must keep its full ceiling allocation even when
+    a different-type claim is posted after it -- the shared ceiling is
+    consumed strictly in posting order (chronological), never by benefit
+    type. Regression test for the bug where a submitted Hospital claim
+    silently displaced an already-posted HMO claim's ceiling room."""
     config = FakeConfig(
         optical_ceiling=0,
         dental_ceiling=0,
@@ -175,16 +187,20 @@ def test_ceiling_locked_by_posting_order_not_benefit_priority():
     results = compute_tax_for_employee_year(claims, config, tax_rate=0.20)
 
     hmo = results[1]  # posted first
-    # Unaffected by the medical claim posted after it, even though medical
-    # outranks HMO in benefit-type priority.
     assert hmo["ceiling_consumed"] == 12000  # 10000 * 1.20, uncapped
     assert hmo["net_reimbursable"] == 10000
     assert hmo["tax_amount"] == 2000
 
     medical = results[2]  # posted second, only gets what's left
-    assert medical["ceiling_consumed"] == 8000  # 20000 - 12000 already spoken for
-    assert medical["allowable_claim"] == 6666.67  # 8000 / 1.20
-    assert medical["excess_over_ceiling"] == 7000  # 15000 - 8000 capped-gross
+    # Shared ceiling has 20000-12000=8000 left. Medical's own net claim
+    # (15000/1.20=12500) exceeds that, so it's capped at 8000 -- pool
+    # (100000) is nowhere near binding, so that whole capped 8000 lands
+    # non-taxably.
+    assert medical["ceiling_consumed"] == 8000
+    assert medical["allowable_claim"] == 8000
+    assert medical["net_reimbursable"] == 8000
+    assert medical["tax_amount"] == 0
+    assert medical["excess_over_ceiling"] == 4500  # 12500 net claim - 8000 capped
 
 
 def test_shared_ceiling_caps_across_medical_hospital_hmo_combined():
@@ -201,17 +217,20 @@ def test_shared_ceiling_caps_across_medical_hospital_hmo_combined():
     ])
     results = compute_tax_for_employee_year(claims, config, tax_rate=0.20)
 
-    # Ceiling consumption is locked in by POSTING order at each claim's own
-    # raw (already-grossed) amount_claimed -- medical posts first, using
-    # 15000 of the 20000 shared ceiling outright.
-    assert results[1]["ceiling_consumed"] == 15000
-    assert results[1]["allowable_claim"] == 12500  # 15000 unwound net (pool covers it fully)
-    # Shared ceiling has 20000-15000=5000 left; hospital's 10000 gross is
-    # capped there, then unwound: 5000/1.20 = 4166.67 net.
-    assert results[2]["ceiling_consumed"] == 5000
-    assert results[2]["allowable_claim"] == 4166.67
-    assert results[2]["excess_over_ceiling"] == 5000  # 10000 gross - 5000 capped-gross
-    # Shared ceiling is fully exhausted (20000-15000-5000=0) before hmo's turn.
+    # Ceiling consumption is locked in by POSTING order -- medical posts
+    # first. Its own net claim (15000/1.20=12500) fits under the full 20000
+    # shared ceiling, and the pool (100000) isn't binding, so it lands
+    # non-taxably, using exactly 12500 of the ceiling (not the raw 15000).
+    assert results[1]["ceiling_consumed"] == 12500
+    assert results[1]["allowable_claim"] == 12500
+    assert results[1]["net_reimbursable"] == 12500
+    # Shared ceiling has 20000-12500=7500 left; hospital's own net claim
+    # (10000/1.20=8333.33) exceeds that, so it's capped at 7500 (non-taxably,
+    # pool still isn't binding).
+    assert results[2]["ceiling_consumed"] == 7500
+    assert results[2]["allowable_claim"] == 7500
+    assert results[2]["excess_over_ceiling"] == 833.33  # 8333.33 net claim - 7500 capped
+    # Shared ceiling is fully exhausted (20000-12500-7500=0) before hmo's turn.
     assert results[3]["ceiling_consumed"] == 0
     assert results[3]["allowable_claim"] == 0
 
@@ -286,3 +305,123 @@ def test_hmo_premium_capped_when_grossed_up_exceeds_remaining_ceiling():
     assert hmo["tax_amount"] == 1666.67
     assert hmo["allowable_claim"] == 8333.33  # only 8333.33 of the 15000 net claim is actually honored
     assert hmo["excess_over_ceiling"] == 6666.67  # 15000 - 8333.33
+
+
+def test_medical_hospital_split_matches_confirmed_normal_claim_example():
+    """Single Medical/Hospital claim, no ceiling excess -- verified against
+    the user's own worked spreadsheet example: Available Ceiling 75,000,
+    Claim (net) 20,000, Non-Taxable (de-minimis) 10,000, Tax rate 25%, Tax
+    2,500, Reimbursable Amount 20,000 (the full claim), Remaining Benefit
+    After Claim 52,500 (= 75,000 - 20,000 - 2,500 -- the ceiling absorbs the
+    reimbursement AND its tax together). The claim is entered/stored the
+    way the real system records it -- amount_claimed = net * (1 + rate) =
+    20000 * 1.25 = 25000 (see compute_gross_benefit) -- and this engine
+    unwinds that back to the 20,000 net claim before splitting it."""
+    config = FakeConfig(
+        optical_ceiling=0,
+        dental_ceiling=0,
+        shared_medical_hospital_hmo_ceiling=75000,
+        deminimis_pool_ceiling=10000,
+    )
+    claims = make_claims([("hospital", 25000)])
+    results = compute_tax_for_employee_year(claims, config, tax_rate=0.25)
+
+    hospital = results[1]
+    assert hospital["net_reimbursable"] == 20000
+    assert hospital["nontaxable_portion"] == 10000
+    assert hospital["taxable_portion"] == 10000
+    assert hospital["tax_amount"] == 2500
+    assert hospital["allowable_claim"] == 22500  # net + tax, together against the ceiling
+    assert hospital["excess_over_ceiling"] == 0
+    assert hospital["ceiling_consumed"] == 22500
+    assert results["_summary"]["shared_used"] == 22500
+    assert results["_summary"]["deminimis_pool_remaining"] == 0
+
+
+def test_medical_hospital_split_with_ceiling_excess():
+    """Claim exceeds the ceiling once tax is folded in -- the scenario
+    confirmed with the user: an 85,000 (net) Hospital claim against a
+    70,000 ceiling with 10,000 of de-minimis still available. g_max =
+    (70000 + 0.20*10000) / 1.20 = 60,000 is the largest net claim the
+    ceiling can ever fully absorb (reimbursement + tax together); the claim
+    is capped there. Stored amount_claimed = 85000 * 1.20 = 102000."""
+    config = FakeConfig(
+        optical_ceiling=0,
+        dental_ceiling=0,
+        shared_medical_hospital_hmo_ceiling=70000,
+        deminimis_pool_ceiling=10000,
+    )
+    claims = make_claims([("hospital", 102000)])
+    results = compute_tax_for_employee_year(claims, config, tax_rate=0.20)
+
+    hospital = results[1]
+    assert hospital["net_reimbursable"] == 60000
+    assert hospital["nontaxable_portion"] == 10000
+    assert hospital["taxable_portion"] == 50000
+    assert hospital["tax_amount"] == 10000
+    assert hospital["excess_over_ceiling"] == 25000  # 85000 net claim - 60000
+    assert hospital["allowable_claim"] == 70000  # net + tax == the entire ceiling
+    assert hospital["ceiling_consumed"] == 70000
+    assert results["_summary"]["shared_used"] == 70000
+
+
+def test_medical_hospital_tax_consumes_ceiling_for_later_claim():
+    """A Medical/Hospital claim's tax reduces the ceiling room left for a
+    LATER-posted claim, not just its reimbursement -- confirmed with the
+    user. The first claim's tax (2500) is charged to the shared ceiling
+    right alongside its reimbursement, so the second claim sees
+    75000 - 22500 = 52500 of ceiling left, not 75000 - 20000 = 55000. Net
+    claims of 20000 then 30000 are stored (per compute_gross_benefit) as
+    amount_claimed 25000 and 37500 at the 25% rate used here."""
+    config = FakeConfig(
+        optical_ceiling=0,
+        dental_ceiling=0,
+        shared_medical_hospital_hmo_ceiling=75000,
+        deminimis_pool_ceiling=10000,
+    )
+    claims = make_claims([("hospital", 25000), ("medical", 37500)])
+    results = compute_tax_for_employee_year(claims, config, tax_rate=0.25)
+
+    first = results[1]
+    assert first["ceiling_consumed"] == 22500  # 20000 net + 2500 tax
+
+    second = results[2]
+    # Ceiling remaining before this claim: 75000 - 22500 = 52500. Pool is
+    # already exhausted (10000 fully drawn by the first claim), so the
+    # whole 30000 net claim is taxable: tax = 30000 * 0.25 = 7500, using
+    # 37500 of the shared ceiling together -- well within the 52500 left.
+    assert second["nontaxable_portion"] == 0
+    assert second["taxable_portion"] == 30000
+    assert second["tax_amount"] == 7500
+    assert second["net_reimbursable"] == 30000
+    assert second["ceiling_consumed"] == 37500
+    assert second["excess_over_ceiling"] == 0
+
+
+def test_pool_follows_posting_order_not_benefit_type_priority():
+    """The de-minimis pool is drawn strictly in posting order now, with no
+    benefit-type priority list -- confirmed with the user (plain
+    registration/filing order, not a Medical Allowance -> Optical/Dental ->
+    Medical/Hospital -> HMO waterfall). Optical posted BEFORE Medical
+    Allowance gets first crack at the pool here, even though Medical
+    Allowance would have outranked it under the old priority order."""
+    config = FakeConfig(
+        optical_ceiling=10000,
+        dental_ceiling=10000,
+        shared_medical_hospital_hmo_ceiling=100000,
+        deminimis_pool_ceiling=5000,
+    )
+    claims = make_claims([
+        ("optical", 3000),
+        ("medical_allowance", 10000),
+    ])
+    results = compute_tax_for_employee_year(claims, config, tax_rate=0.20)
+
+    optical = results[1]  # posted first
+    assert optical["nontaxable_portion"] == 3000
+    assert optical["taxable_portion"] == 0
+
+    ma = results[2]  # posted second, only gets what's left
+    assert ma["nontaxable_portion"] == 2000  # 5000 - 3000
+    assert ma["taxable_portion"] == 8000
+    assert ma["tax_amount"] == 1600  # 8000 * 0.20

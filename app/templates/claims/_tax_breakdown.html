@@ -1,0 +1,95 @@
+{# Shared, spreadsheet-style tax breakdown -- three tables (Breakdown of
+   Claims / Tax Computation / Reimbursable Amount), same layout used on the
+   printable forms and every review screen so the figures always look
+   identical wherever they're shown. Labels are kept short and single-line
+   on purpose -- mixing 1- and 2-line row labels made the three tables'
+   rows drift out of alignment with each other.
+
+   Expects two variables set (via `{% set %}`) immediately before this
+   include:
+     bd_snap       -- a tax_snapshot dict (gross_claimed, tax_amount,
+                       nontaxable_portion, taxable_portion, net_reimbursable,
+                       excess_over_ceiling, ceiling_available_before/after)
+     bd_tax_rate   -- the employee's tax rate (Decimal/float/str), for
+                       display only
+   bd_benefit_type is read from bd_snap.display_mode's counterpart --
+   passed separately since tax_snapshot itself doesn't carry benefit_type.
+
+   IMPORTANT -- bd_net_claimed: gross_claimed is Claim.amount_claimed as
+   recorded. For Optical/Dental/Medical Allowance (never grossed up at
+   entry) it's already the right base for every row below. For
+   Medical/Hospital/HMO, though, it has a worst-case-taxable markup baked
+   in at entry (see compute_gross_benefit / app/tax.py's MEDICAL/HOSPITAL
+   branch) that the ceiling/excess/reimbursable math below never actually
+   runs on -- using it directly made the rows LOOK like they should
+   subtract cleanly down to Reimbursable Amount but silently didn't, off
+   by exactly that markup. Reconstruct the true base per benefit type's
+   own accounting instead (verified against app/tax.py's actual per-type
+   excess_over_ceiling definition, not assumed to be the same formula for
+   both):
+     - Optical/Dental/Medical Allowance: excess_over_ceiling is measured
+       against the raw claim (gross - ceiling-capped total), so
+       gross_claimed IS that base already.
+     - Medical/Hospital/HMO: excess_over_ceiling is measured against
+       net_reimbursable directly (see _medical_hospital_split), so the
+       base is net_reimbursable + excess_over_ceiling instead. #}
+{% set bd_has_ceiling = bd_benefit_type != 'medical_allowance' and bd_snap.get('ceiling_available_before') is not none %}
+{% set bd_tax_extracted = bd_benefit_type in ['optical', 'dental', 'medical_allowance'] %}
+{% set bd_net_claimed = bd_snap.gross_claimed if bd_tax_extracted else ((bd_snap.net_reimbursable|default(0)) + (bd_snap.excess_over_ceiling|default(0))) %}
+{% set bd_claimed_amount = (bd_snap.nontaxable_portion|default(0)) + (bd_snap.taxable_portion|default(0)) %}
+{# "Breakdown of Claims" row 2 and its ceiling math genuinely differ by
+   type, confirmed against the user's own worked spreadsheet examples (a
+   normal Optical claim, a normal Hospital claim, and a ceiling-exceeding
+   Hospital claim):
+     - Medical/Hospital/HMO: the ceiling is charged net_reimbursable + tax
+       TOGETHER, but this row shows the raw/uncapped net claim, labeled
+       "Claim" (can exceed what the ceiling could ever absorb) -- so Tax is
+       a genuinely separate deduction, and Remaining After Claim goes
+       negative (= -excess_over_ceiling) exactly when the claim exceeds the
+       ceiling, matching the user's own spreadsheet exactly.
+     - Optical/Dental/Medical Allowance: tax is extracted FROM the
+       ceiling-capped total, not added on top of it, so this row shows
+       net_reimbursable itself, labeled "Reimbursable Amount" -- matching
+       the user's own spreadsheet, where this row and Reimbursable Amount's
+       final row are the same figure. Tax is still shown as its own row
+       and still subtracted to reach Remaining After Claim (net_reimbursable
+       + tax together is what's actually charged to the ceiling, so it
+       still can't exceed Remaining Ceiling -- Remaining After Claim never
+       goes negative for these types). #}
+{% set bd_row2_label = 'Reimbursable Amount' if bd_tax_extracted else 'Claim' %}
+{% set bd_row2_value = bd_snap.net_reimbursable|default(0) if bd_tax_extracted else bd_net_claimed %}
+{% set bd_remaining_after = bd_snap.ceiling_available_before - bd_row2_value - (bd_snap.tax_amount|default(0)) %}
+<div class="row g-3 tax-breakdown-tables">
+  {% if bd_has_ceiling %}
+  <div class="col-md-4">
+    <table class="table table-bordered table-sm mb-0">
+      <tr><th colspan="2" class="table-active">Breakdown of Claims</th></tr>
+      <tr><th>Remaining Ceiling</th><td class="text-end">{{ bd_snap.ceiling_available_before|money }}</td></tr>
+      <tr><th>{{ bd_row2_label }}</th><td class="text-end">{{ bd_row2_value|money }}</td></tr>
+      <tr><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
+      <tr class="table-active fw-bold"><th>Remaining After Claim</th><td class="text-end">{{ bd_remaining_after|money }}</td></tr>
+    </table>
+  </div>
+  {% endif %}
+  <div class="col-md-4">
+    <table class="table table-bordered table-sm mb-0">
+      <tr><th colspan="2" class="table-active">Tax Computation</th></tr>
+      <tr><th>Claimed Amount</th><td class="text-end">{{ bd_claimed_amount|money }}</td></tr>
+      <tr><th>Non-Taxable (De Minimis)</th><td class="text-end">{{ bd_snap.nontaxable_portion|money }}</td></tr>
+      <tr><th>Taxable Amount</th><td class="text-end">{{ bd_snap.taxable_portion|money }}</td></tr>
+      <tr><th>Tax Rate</th><td class="text-end">{{ '%.2f'|format(bd_tax_rate|float) }}</td></tr>
+      <tr class="table-active fw-bold"><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
+    </table>
+  </div>
+  <div class="col-md-4">
+    <table class="table table-bordered table-sm mb-0">
+      <tr><th colspan="2" class="table-active">Reimbursable Amount</th></tr>
+      <tr><th>Claimed Amount</th><td class="text-end">{{ bd_net_claimed|money }}</td></tr>
+      <tr><th>Excess over Ceiling</th><td class="text-end">{{ bd_snap.excess_over_ceiling|money }}</td></tr>
+      {% if bd_tax_extracted %}
+      <tr><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
+      {% endif %}
+      <tr class="table-active fw-bold"><th>Reimbursable Amount</th><td class="text-end">{{ bd_snap.net_reimbursable|money }}</td></tr>
+    </table>
+  </div>
+</div>

@@ -73,31 +73,20 @@
   </div>
   <hr>
 
-  <h6 class="fw-bold">REIMBURSEMENT AMOUNT</h6>
-  <p class="text-muted small mb-1">Amount is the allowable claim (after ceiling), inclusive of tax. Tax and Net Reimbursable (Amount less Tax) are computed automatically by the system.</p>
+  <h6 class="fw-bold">COMPUTATION</h6>
+  {% if claim.tax_snapshot %}
+    {% set bd_snap = claim.tax_snapshot %}
+    {% set bd_benefit_type = claim.benefit_type %}
+    {% set bd_tax_rate = claim.employee.tax_rate %}
+    {% include "claims/_tax_breakdown.html" %}
+  {% else %}
   <table class="table table-bordered table-sm print-table text-end">
-    <tr>
-      <th style="width:25%">Benefit</th>
-      <th>Amount</th>
-      <th>Tax</th>
-      <th>Net Reimbursable</th>
-    </tr>
-    <tr class="fw-bold table-active">
-      <td class="text-start">Dental</td>
-      {% if claim.tax_snapshot %}
-      <td>{{ claim.tax_snapshot.allowable_claim|money }}</td>
-      <td>{{ claim.tax_snapshot.tax_amount|money }}</td>
-      <td>{{ claim.tax_snapshot.net_reimbursable|money }}</td>
-      {% else %}
-      <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
-      {% endif %}
-    </tr>
+    <tr><th style="width:25%">Benefit</th><th>Amount</th><th>Tax</th><th>Net Reimbursable</th></tr>
+    <tr><td class="text-start">Dental</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
   </table>
-  {% if claim.tax_snapshot and claim.tax_snapshot.excess_over_ceiling > 0 %}
-  <p class="text-muted small mb-0">Excess over ceiling (not reimbursed): {{ claim.tax_snapshot.excess_over_ceiling|money }}</p>
   {% endif %}
 
-  <div class="row">
+  <div class="row mt-3">
     <div class="col-6">
       {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
       <p><strong>Corrected Amount per Audit, if applicable:</strong>

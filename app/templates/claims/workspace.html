@@ -1,5 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Claims{% endblock %}
+
+{# Spreadsheet-style live-preview breakdown -- same three-table layout as
+   claims/_tax_breakdown.html (used once a claim is actually on file), just
+   populated by JS instead of a real tax_snapshot, since no claim exists
+   yet to compute one for. Values are informational only; the server always
+   recomputes authoritatively on submit -- see the recompute*Preview()
+   functions below, which mirror app/tax.py's MEDICAL/HOSPITAL and
+   Optical/Dental branches exactly. #}
+{% macro live_breakdown_tables(prefix, default_hidden=True) %}
+<div class="claim-breakdown-wrap mb-3" id="{{ prefix }}BreakdownBox"{% if default_hidden %} style="display:none;"{% endif %}>
+  <div class="row g-3 tax-breakdown-tables">
+    <div class="col-md-4">
+      <table class="table table-bordered table-sm mb-0">
+        <tr><th colspan="2" class="table-active">Breakdown of Claims</th></tr>
+        <tr><th>Remaining Ceiling</th><td class="text-end" id="{{ prefix }}BdAvailable">—</td></tr>
+        <tr><th id="{{ prefix }}BdClaimLabel">Claim</th><td class="text-end" id="{{ prefix }}BdClaim">0.00</td></tr>
+        <tr><th>Tax</th><td class="text-end" id="{{ prefix }}BdTax1">0.00</td></tr>
+        <tr class="table-active fw-bold"><th>Remaining After Claim</th><td class="text-end" id="{{ prefix }}BdRemaining">0.00</td></tr>
+      </table>
+    </div>
+    <div class="col-md-4">
+      <table class="table table-bordered table-sm mb-0">
+        <tr><th colspan="2" class="table-active">Tax Computation</th></tr>
+        <tr><th>Claimed Amount</th><td class="text-end" id="{{ prefix }}BdClaimedAmount2">0.00</td></tr>
+        <tr><th>Non-Taxable (De Minimis)</th><td class="text-end" id="{{ prefix }}BdNontaxable">0.00</td></tr>
+        <tr><th>Taxable Amount</th><td class="text-end" id="{{ prefix }}BdTaxable">0.00</td></tr>
+        <tr><th>Tax Rate</th><td class="text-end" id="{{ prefix }}BdTaxRate">0.00</td></tr>
+        <tr class="table-active fw-bold"><th>Tax</th><td class="text-end" id="{{ prefix }}BdTax2">0.00</td></tr>
+      </table>
+    </div>
+    <div class="col-md-4">
+      <table class="table table-bordered table-sm mb-0">
+        <tr><th colspan="2" class="table-active">Reimbursable Amount</th></tr>
+        <tr><th>Claimed Amount</th><td class="text-end" id="{{ prefix }}BdClaimedAmount3">0.00</td></tr>
+        <tr><th>Excess over Ceiling</th><td class="text-end" id="{{ prefix }}BdExcess">0.00</td></tr>
+        <tr id="{{ prefix }}BdTax3Row"><th>Tax</th><td class="text-end" id="{{ prefix }}BdTax3">0.00</td></tr>
+        <tr class="table-active fw-bold"><th>Reimbursable Amount</th><td class="text-end" id="{{ prefix }}BdReimbursable">0.00</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="form-text mb-0">The server recomputes this authoritatively on submit.</div>
+</div>
+{% endmacro %}
+
 {% block content %}
 <h3 class="fw-bold mb-3"><i class="bi bi-file-earmark-text me-2"></i>Claims Workspace</h3>
 
@@ -196,32 +240,18 @@
                   </div>
 
                   <div class="d-flex justify-content-end mb-3">
-                    <div class="card" style="width: 260px;" id="rxExistingItemsSummaryBox">
-                      <div class="card-body py-2 px-3">
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Total</span>
-                          <span id="rxExistingItemsTotalAmount">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between small align-items-center mt-1">
-                          <label for="rxExistingItemsDiscountTotalInput" class="text-muted mb-0">Less Discount</label>
+                    <table class="table table-bordered table-sm mb-0 tax-breakdown-tables" style="max-width: 320px;" id="rxExistingItemsSummaryBox">
+                      <tr><th colspan="2" class="table-active">Line Item Totals</th></tr>
+                      <tr><th>Total</th><td class="text-end" id="rxExistingItemsTotalAmount">0.00</td></tr>
+                      <tr>
+                        <th><label for="rxExistingItemsDiscountTotalInput" class="mb-0">Less Discount</label></th>
+                        <td class="text-end">
                           <input type="text" inputmode="decimal" class="form-control form-control-sm rx-money-input rx-discount-total-input text-end"
-                                 id="rxExistingItemsDiscountTotalInput" name="rx_existing_items_discount_total" style="width: 100px;" value="0.00">
-                        </div>
-                        <hr class="my-1">
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Total Claims</span>
-                          <span id="rxExistingItemsTotalClaims">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Tax</span>
-                          <span id="rxExistingItemsTax">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between fw-bold mt-1">
-                          <span>Total Benefit</span>
-                          <span id="rxExistingItemsTotalBenefit">0.00</span>
-                        </div>
-                      </div>
-                    </div>
+                                 id="rxExistingItemsDiscountTotalInput" name="rx_existing_items_discount_total" value="0.00">
+                        </td>
+                      </tr>
+                      <tr class="table-active fw-bold"><th>Total Claims</th><td class="text-end" id="rxExistingItemsTotalClaims">0.00</td></tr>
+                    </table>
                   </div>
                 </div>
 
@@ -261,32 +291,18 @@
                   </div>
 
                   <div class="d-flex justify-content-end mb-3">
-                    <div class="card" style="width: 260px;" id="rxItemsSummaryBox">
-                      <div class="card-body py-2 px-3">
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Total</span>
-                          <span id="rxItemsTotalAmount">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between small align-items-center mt-1">
-                          <label for="rxItemsDiscountTotalInput" class="text-muted mb-0">Less Discount</label>
+                    <table class="table table-bordered table-sm mb-0 tax-breakdown-tables" style="max-width: 320px;" id="rxItemsSummaryBox">
+                      <tr><th colspan="2" class="table-active">Line Item Totals</th></tr>
+                      <tr><th>Total</th><td class="text-end" id="rxItemsTotalAmount">0.00</td></tr>
+                      <tr>
+                        <th><label for="rxItemsDiscountTotalInput" class="mb-0">Less Discount</label></th>
+                        <td class="text-end">
                           <input type="text" inputmode="decimal" class="form-control form-control-sm rx-money-input rx-discount-total-input text-end"
-                                 id="rxItemsDiscountTotalInput" name="rx_items_discount_total" style="width: 100px;" value="0.00">
-                        </div>
-                        <hr class="my-1">
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Total Claims</span>
-                          <span id="rxItemsTotalClaims">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between small">
-                          <span class="text-muted">Tax</span>
-                          <span id="rxItemsTax">0.00</span>
-                        </div>
-                        <div class="d-flex justify-content-between fw-bold mt-1">
-                          <span>Total Benefit</span>
-                          <span id="rxItemsTotalBenefit">0.00</span>
-                        </div>
-                      </div>
-                    </div>
+                                 id="rxItemsDiscountTotalInput" name="rx_items_discount_total" value="0.00">
+                        </td>
+                      </tr>
+                      <tr class="table-active fw-bold"><th>Total Claims</th><td class="text-end" id="rxItemsTotalClaims">0.00</td></tr>
+                    </table>
                   </div>
 
                   <div class="mb-2">
@@ -296,18 +312,14 @@
                   </div>
                 </div>
 
-                <div class="alert alert-secondary mt-2 mb-0">
+                <div class="alert alert-secondary mt-2 mb-3">
                   <strong>Total Amount Claimed (auto-computed):</strong> <span id="rxTotalDisplay">0.00</span>
                   <div class="form-text mb-0">
                     Total Claims (Amount less Discount, grossed up by the employee's tax rate) --
                     this becomes the claim's Amount Claimed automatically.
                   </div>
                 </div>
-                <table class="table table-sm mb-0 mt-2">
-                  <tr><th>Total (Claimed)</th><td class="text-end" id="medicalBreakdownTotal">0.00</td></tr>
-                  <tr><th>Available Benefit</th><td class="text-end" id="medicalBreakdownAvailable">—</td></tr>
-                  <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold" id="medicalBreakdownReimbursable">0.00</td></tr>
-                </table>
+                {{ live_breakdown_tables('medical', default_hidden=False) }}
               </div>
             </div>
 
@@ -501,34 +513,11 @@
                   <i class="bi bi-plus-lg"></i> Add Row
                 </button>
 
-                <div class="d-flex justify-content-end">
-                  <div class="card" style="width: 280px;">
-                    <div class="card-body py-2 px-3">
-                      <div class="d-flex justify-content-between small">
-                        <span class="text-muted">Total Claim</span>
-                        <span id="hospitalTotalClaimPreview">0.00</span>
-                      </div>
-                      <div class="d-flex justify-content-between small">
-                        <span class="text-muted">Available</span>
-                        <span id="hospitalBreakdownAvailable">—</span>
-                      </div>
-                      <div class="d-flex justify-content-between fw-bold mt-1">
-                        <span>Reimbursable</span>
-                        <span id="hospitalBreakdownReimbursable">0.00</span>
-                      </div>
-                      <hr class="my-1">
-                      <div class="d-flex justify-content-between small">
-                        <span class="text-muted">Tax</span>
-                        <span id="hospitalTaxPreview">0.00</span>
-                      </div>
-                      <div class="d-flex justify-content-between fw-bold">
-                        <span>Total Benefit Claimed</span>
-                        <span id="hospitalTotalBenefitPreview">0.00</span>
-                      </div>
-                      <div class="form-text mb-0">Reimbursable is capped at Available if the claim exceeds it; Tax and Total Benefit Claimed are computed on the Reimbursable amount. The server recomputes this authoritatively on submit.</div>
-                    </div>
-                  </div>
+                <div class="d-flex justify-content-end mb-3">
+                  <span class="text-muted me-2">Total Claim</span>
+                  <span id="hospitalTotalClaimPreview" class="fw-bold">0.00</span>
                 </div>
+                {{ live_breakdown_tables('hospital', default_hidden=False) }}
 
                 <div class="mb-2 mt-3" id="hospitalConfirmReimbursedField">
                   {{ new_claim_form.confirmed_reimbursed_amount.label(class="form-label") }}
@@ -547,34 +536,7 @@
                 </div>
               </div>
             </div>
-            <div class="claim-breakdown-wrap" id="opticalDentalBreakdownBox" style="display:none;">
-              <div class="card mb-3" style="width: 280px;">
-                <div class="card-body py-2 px-3">
-                  <div class="d-flex justify-content-between small">
-                    <span class="text-muted">Amount Claimed</span>
-                    <span id="opticalDentalAmountPreview">0.00</span>
-                  </div>
-                  <div class="d-flex justify-content-between small">
-                    <span class="text-muted">Available (<span id="opticalDentalBreakdownLabel">Optical</span> ceiling)</span>
-                    <span id="opticalDentalBreakdownAvailable">—</span>
-                  </div>
-                  <div class="d-flex justify-content-between fw-bold mt-1">
-                    <span>Allowable Claim</span>
-                    <span id="opticalDentalBreakdownAllowable">0.00</span>
-                  </div>
-                  <hr class="my-1">
-                  <div class="d-flex justify-content-between small">
-                    <span class="text-muted">Tax</span>
-                    <span id="opticalDentalTaxPreview">0.00</span>
-                  </div>
-                  <div class="d-flex justify-content-between fw-bold">
-                    <span>Net Reimbursable</span>
-                    <span id="opticalDentalNetPreview">0.00</span>
-                  </div>
-                  <div class="form-text mb-0">Allowable Claim is capped at Available if the claim exceeds it. The server recomputes this authoritatively on submit.</div>
-                </div>
-              </div>
-            </div>
+            {{ live_breakdown_tables('od') }}
             <div class="card claim-header-card mb-3" id="opticalDentalNotesField" style="display:none;">
               <div class="card-body">
                 {{ new_claim_form.notes.label(class="form-label claim-field-label") }}
@@ -1340,13 +1302,7 @@
   var medicalFields = document.getElementById('medicalPrescriptionFields');
   var amountClaimedField = document.getElementById('amountClaimedField');
   var opticalDentalNotesField = document.getElementById('opticalDentalNotesField');
-  var opticalDentalBreakdownBox = document.getElementById('opticalDentalBreakdownBox');
-  var opticalDentalBreakdownLabel = document.getElementById('opticalDentalBreakdownLabel');
-  var opticalDentalAmountPreviewEl = document.getElementById('opticalDentalAmountPreview');
-  var opticalDentalBreakdownAvailableEl = document.getElementById('opticalDentalBreakdownAvailable');
-  var opticalDentalBreakdownAllowableEl = document.getElementById('opticalDentalBreakdownAllowable');
-  var opticalDentalTaxPreviewEl = document.getElementById('opticalDentalTaxPreview');
-  var opticalDentalNetPreviewEl = document.getElementById('opticalDentalNetPreview');
+  var odBreakdownBox = document.getElementById('odBreakdownBox');
   var amountClaimedInput = document.getElementById('{{ new_claim_form.amount_claimed.id }}');
   var newClaimFormCol = document.getElementById('newClaimFormCol');
   var RECURRING_BENEFIT_LABELS = { medical_allowance: 'Medical Allowance', hmo_premium: 'HMO Premium' };
@@ -1481,16 +1437,20 @@
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
     if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
-    if (opticalDentalBreakdownBox) opticalDentalBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
-    if (opticalDentalBreakdownLabel) opticalDentalBreakdownLabel.textContent = isDental ? 'Dental' : 'Optical';
+    if (odBreakdownBox) odBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
     Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
-    // The prescription table is wide (11+ columns) -- give it the full
-    // width ("landscape") instead of the narrow centered form column used
-    // for every other benefit type.
+    // Medical's prescription table (11+ columns) and Hospital's Table of
+    // Claims need more room than the narrow centered form column used for
+    // a simple field-only form -- give them the full width ("landscape")
+    // instead. Every benefit type's three-table spreadsheet-style
+    // breakdown (claims/_tax_breakdown.html) also reads better with that
+    // extra width, so every benefit type gets it, uniformly -- switching
+    // types shouldn't also shift the page width underneath the preparer.
+    var needsFullWidth = isMedical || isHospital || isOpticalOrDental;
     if (newClaimFormCol) {
-      newClaimFormCol.classList.toggle('col-md-8', !isMedical);
-      newClaimFormCol.classList.toggle('col-12', isMedical);
+      newClaimFormCol.classList.toggle('col-md-8', !needsFullWidth);
+      newClaimFormCol.classList.toggle('col-12', needsFullWidth);
     }
 
     if (genericFields) genericFields.style.display = '';
@@ -1521,13 +1481,9 @@
   var rxItemsDiscountTotalInput = document.getElementById('rxItemsDiscountTotalInput');
   var rxItemsTotalAmountEl = document.getElementById('rxItemsTotalAmount');
   var rxItemsTotalClaimsEl = document.getElementById('rxItemsTotalClaims');
-  var rxItemsTaxEl = document.getElementById('rxItemsTax');
-  var rxItemsTotalBenefitEl = document.getElementById('rxItemsTotalBenefit');
   var rxExistingItemsDiscountTotalInput = document.getElementById('rxExistingItemsDiscountTotalInput');
   var rxExistingItemsTotalAmountEl = document.getElementById('rxExistingItemsTotalAmount');
   var rxExistingItemsTotalClaimsEl = document.getElementById('rxExistingItemsTotalClaims');
-  var rxExistingItemsTaxEl = document.getElementById('rxExistingItemsTax');
-  var rxExistingItemsTotalBenefitEl = document.getElementById('rxExistingItemsTotalBenefit');
   var employeePrescriptionsDataEl = document.getElementById('employeePrescriptionsData');
   var employeeTaxRatesDataEl = document.getElementById('employeeTaxRatesData');
 
@@ -1594,20 +1550,85 @@
   refreshAllAvailableBalances();
 
   // ============================================================
+  // Shared spreadsheet-style breakdown renderer -- populates the three
+  // tables built by the live_breakdown_tables() macro (Breakdown of Claims
+  // / Tax Computation / Computation of Reimbursable Amount) for a given
+  // prefix ('hospital', 'medical', or 'od'). Mirrors
+  // claims/_tax_breakdown.html's field layout exactly, so a claim's live
+  // preview and its post-submission tax_snapshot display always agree.
+  //
+  // data: {available (or null if no ceiling info / N/A), claim, tax,
+  // remaining (or null), claimedAmount, nontaxable, taxable, taxRate,
+  // excess, reimbursable, showTax3 (bool -- Optical/Dental/Medical
+  // Allowance's Table 3 has its own Tax row; Medical/Hospital/HMO's
+  // doesn't, since their ceiling already charges tax separately -- see
+  // _tax_breakdown.html)}.
+  // ============================================================
+  function bdEl(prefix, field) { return document.getElementById(prefix + 'Bd' + field); }
+
+  function renderBreakdown(prefix, data) {
+    var el;
+    if ((el = bdEl(prefix, 'Available'))) el.textContent = (data.available === null || data.available === undefined) ? '—' : formatMoney(data.available);
+    // row2Value/row2Label (Breakdown of Claims' second row) and claim
+    // (Reimbursable Amount's "Claimed Amount") are deliberately different
+    // fields -- see _tax_breakdown.html's bd_row2_value/bd_row2_label for
+    // why: Medical/Hospital/HMO show the same raw/uncapped claim in both,
+    // labeled "Claim" -- but Optical/Dental/Medical Allowance show
+    // net_reimbursable itself here, labeled "Reimbursable Amount" (matching
+    // the user's own spreadsheet), and the raw/uncapped claim only in
+    // Reimbursable Amount's "Claimed Amount" row.
+    if ((el = bdEl(prefix, 'ClaimLabel'))) el.textContent = data.row2Label || 'Claim';
+    if ((el = bdEl(prefix, 'Claim'))) el.textContent = formatMoney(data.row2Value === undefined ? data.claim : data.row2Value);
+    if ((el = bdEl(prefix, 'Tax1'))) el.textContent = formatMoney(data.tax);
+    if ((el = bdEl(prefix, 'Remaining'))) el.textContent = (data.remaining === null || data.remaining === undefined) ? '—' : formatMoney(data.remaining);
+    if ((el = bdEl(prefix, 'ClaimedAmount2'))) el.textContent = formatMoney(data.claimedAmount);
+    if ((el = bdEl(prefix, 'Nontaxable'))) el.textContent = formatMoney(data.nontaxable);
+    if ((el = bdEl(prefix, 'Taxable'))) el.textContent = formatMoney(data.taxable);
+    if ((el = bdEl(prefix, 'TaxRate'))) el.textContent = (data.taxRate || 0).toFixed(2);
+    if ((el = bdEl(prefix, 'Tax2'))) el.textContent = formatMoney(data.tax);
+    if ((el = bdEl(prefix, 'ClaimedAmount3'))) el.textContent = formatMoney(data.claim);
+    if ((el = bdEl(prefix, 'Excess'))) el.textContent = formatMoney(data.excess);
+    var tax3Row = document.getElementById(prefix + 'BdTax3Row');
+    if (tax3Row) tax3Row.style.display = data.showTax3 ? '' : 'none';
+    if ((el = bdEl(prefix, 'Tax3'))) el.textContent = formatMoney(data.tax);
+    if ((el = bdEl(prefix, 'Reimbursable'))) el.textContent = formatMoney(data.reimbursable);
+  }
+
+  // Mirrors app/tax.py's _medical_hospital_split exactly: given the ceiling
+  // room A and pool room N available right now, the largest net claim
+  // (reimbursement + tax together) the ceiling can ever fully absorb is
+  // G_max = A if A <= N, else (A + rate*N) / (1 + rate). netClaimed here
+  // must already be a NET figure (Hospital's Table of Claims total as
+  // entered, or Medical's grossed-up total unwound back to net) -- there's
+  // no further unwind/regross round-trip inside this function.
+  function computeMedicalHospitalSplit(netClaimed, ceilingAvailable, poolAvailable, rate) {
+    var A = ceilingAvailable;
+    var N = Math.max(poolAvailable, 0);
+    var gMax = (A <= N) ? A : round2((A + rate * N) / (1 + rate));
+    var netReimbursable = Math.min(netClaimed, gMax);
+    var nontaxable = Math.min(netReimbursable, N);
+    var taxable = netReimbursable - nontaxable;
+    var tax = round2(taxable * rate);
+    return {
+      netReimbursable: netReimbursable,
+      nontaxable: nontaxable,
+      taxable: taxable,
+      tax: tax,
+      excessOverCeiling: netClaimed - netReimbursable,
+      ceilingConsumed: round2(netReimbursable + tax),
+    };
+  }
+
+  // ============================================================
   // Hospitalization claims -- Table of Claims (dynamic rows: Date, Invoice
-  // Number, Particulars, Amount of Claim), with a live Total Claim / Tax /
-  // Total Benefit preview -- same gross-up math as a Medical prescription
-  // item's Amount -> Gross Benefit. Informational only; the server always
-  // recomputes authoritatively on submit (see compute_gross_benefit /
-  // claims/routes.py new()).
+  // Number, Particulars, Amount of Claim), with a live spreadsheet-style
+  // breakdown -- same de-minimis/ceiling math as app/tax.py's MEDICAL/
+  // HOSPITAL branch. Informational only; the server always recomputes
+  // authoritatively on submit.
   // ============================================================
   var hospitalItemsTableBody = document.getElementById('hospitalItemsTableBody');
   var addHospitalItemRowBtn = document.getElementById('addHospitalItemRowBtn');
   var hospitalTotalClaimPreviewEl = document.getElementById('hospitalTotalClaimPreview');
-  var hospitalTaxPreviewEl = document.getElementById('hospitalTaxPreview');
-  var hospitalTotalBenefitPreviewEl = document.getElementById('hospitalTotalBenefitPreview');
-  var hospitalBreakdownAvailableEl = document.getElementById('hospitalBreakdownAvailable');
-  var hospitalBreakdownReimbursableEl = document.getElementById('hospitalBreakdownReimbursable');
   var hospitalChargeableToOffice = document.getElementById('hospitalChargeableToOffice');
   var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
 
@@ -1632,11 +1653,11 @@
 
   function round2(n) { return Math.round(n * 100) / 100; }
 
-  // Mirrors app/tax.py's MEDICAL/HOSPITAL branch exactly: the gross ceiling
-  // headroom is unwound to net, the claim is capped there (Reimbursable),
-  // then whatever's left in the de-minimis pool spares that slice its tax
-  // -- so this preview and the server's authoritative recompute on submit
-  // always agree, claim exceeding ceiling or not.
+  // Mirrors app/tax.py's MEDICAL/HOSPITAL branch (_medical_hospital_split)
+  // exactly -- the Table of Claims total IS the net claim (no gross-up at
+  // this stage), split jointly against ceiling and pool -- so this preview
+  // and the server's authoritative recompute on submit always agree,
+  // whether or not the claim exceeds the ceiling.
   function recomputeHospitalPreview() {
     if (!hospitalItemsTableBody) return;
     var totalClaim = 0;
@@ -1645,49 +1666,57 @@
     });
     if (hospitalTotalClaimPreviewEl) hospitalTotalClaimPreviewEl.textContent = formatMoney(totalClaim);
 
+    var rate = currentEmployeeTaxRate();
+
     if (hospitalChargeableToOffice && hospitalChargeableToOffice.checked) {
       // Fully tax-exempt, no ceiling -- mirrors app/tax.py's carve-out.
-      if (hospitalBreakdownAvailableEl) hospitalBreakdownAvailableEl.textContent = 'N/A (Chargeable to Office)';
-      if (hospitalBreakdownReimbursableEl) hospitalBreakdownReimbursableEl.textContent = formatMoney(totalClaim);
-      if (hospitalTaxPreviewEl) hospitalTaxPreviewEl.textContent = formatMoney(0);
-      if (hospitalTotalBenefitPreviewEl) hospitalTotalBenefitPreviewEl.textContent = formatMoney(totalClaim);
+      renderBreakdown('hospital', {
+        available: null, claim: totalClaim, tax: 0, remaining: null,
+        claimedAmount: totalClaim, nontaxable: totalClaim, taxable: 0, taxRate: rate,
+        excess: 0, reimbursable: totalClaim, showTax3: false,
+      });
       updateHospitalConfirmTally(totalClaim);
       return;
     }
 
-    var rate = currentEmployeeTaxRate();
     var availableGross = currentSharedGrossAvailable();
     var remainingPool = currentDeminimisPoolRemaining();
 
-    var reimbursable = 0;
-    if (availableGross !== null && availableGross !== undefined) {
-      var availableNet = round2(availableGross / (1 + rate));
-      if (hospitalBreakdownAvailableEl) hospitalBreakdownAvailableEl.textContent = formatMoney(availableNet);
-      if (availableGross > 0) reimbursable = Math.min(totalClaim, availableNet);
-    } else if (hospitalBreakdownAvailableEl) {
-      hospitalBreakdownAvailableEl.textContent = 'Not configured';
+    if (availableGross === null || availableGross === undefined) {
+      renderBreakdown('hospital', {
+        available: null, claim: totalClaim, tax: 0, remaining: null,
+        claimedAmount: 0, nontaxable: 0, taxable: 0, taxRate: rate,
+        excess: 0, reimbursable: 0, showTax3: false,
+      });
+      updateHospitalConfirmTally(0);
+      return;
     }
 
-    var nontaxable = Math.min(reimbursable, Math.max(remainingPool, 0));
-    var taxable = reimbursable - nontaxable;
-    var tax = round2(taxable * rate);
-    var totalBenefitClaimed = round2(reimbursable + tax);
+    var result = computeMedicalHospitalSplit(totalClaim, availableGross, remainingPool, rate);
+    renderBreakdown('hospital', {
+      // claim/remaining use the NET claim (totalClaim), not a grossed-up
+      // figure -- Tax is a separate, additive ceiling charge for
+      // Medical/Hospital/HMO, so it's subtracted here too (see
+      // _tax_breakdown.html's bd_remaining_after for why this differs for
+      // Optical/Dental). Goes negative, matching the excess, exactly when
+      // the claim exceeds the ceiling -- same as result.ceilingConsumed
+      // would give when it doesn't.
+      available: availableGross, claim: totalClaim, tax: result.tax,
+      remaining: round2(availableGross - totalClaim - result.tax),
+      claimedAmount: result.netReimbursable, nontaxable: result.nontaxable, taxable: result.taxable, taxRate: rate,
+      excess: result.excessOverCeiling, reimbursable: result.netReimbursable, showTax3: false,
+    });
 
-    if (hospitalBreakdownReimbursableEl) hospitalBreakdownReimbursableEl.textContent = formatMoney(reimbursable);
-    if (hospitalTaxPreviewEl) hospitalTaxPreviewEl.textContent = formatMoney(tax);
-    if (hospitalTotalBenefitPreviewEl) hospitalTotalBenefitPreviewEl.textContent = formatMoney(totalBenefitClaimed);
-
-    updateHospitalConfirmTally(reimbursable);
+    updateHospitalConfirmTally(result.netReimbursable);
   }
 
-  // Mirrors app/tax.py's Optical/Dental branch: unlike Hospital/Medical,
-  // the amount entered is already tax-inclusive (no unwind-to-net step) --
-  // it's simply capped at the ceiling, then whatever's left in the
-  // de-minimis pool spares that slice its tax.
+  // Mirrors app/tax.py's Optical/Dental branch: the amount entered is
+  // already tax-inclusive (no unwind-to-net step) -- it's simply capped at
+  // the ceiling, then whatever's left in the de-minimis pool spares that
+  // slice its tax (extracted from, not added on top of, the capped total).
   function recomputeOpticalDentalPreview() {
     if (!amountClaimedInput) return;
     var claimed = parseFloat((amountClaimedInput.value || '').replace(/,/g, '')) || 0;
-    if (opticalDentalAmountPreviewEl) opticalDentalAmountPreviewEl.textContent = formatMoney(claimed);
 
     var isDental = benefitSelect.value === 'dental';
     var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
@@ -1695,22 +1724,37 @@
     var remainingPool = currentDeminimisPoolRemaining();
     var rate = currentEmployeeTaxRate();
 
-    var cappedGross = claimed;
-    if (availableGross !== null && availableGross !== undefined) {
-      if (opticalDentalBreakdownAvailableEl) opticalDentalBreakdownAvailableEl.textContent = formatMoney(availableGross);
-      if (availableGross >= 0) cappedGross = Math.min(claimed, availableGross);
-    } else if (opticalDentalBreakdownAvailableEl) {
-      opticalDentalBreakdownAvailableEl.textContent = 'Not configured';
-    }
+    var availableKnown = availableGross !== null && availableGross !== undefined;
+    var cappedGross = availableKnown ? Math.min(claimed, Math.max(availableGross, 0)) : claimed;
 
     var nontaxable = Math.min(cappedGross, Math.max(remainingPool, 0));
     var taxable = cappedGross - nontaxable;
     var tax = round2(taxable * rate);
     var netReimbursable = round2(cappedGross - tax);
+    var excess = claimed - cappedGross;
 
-    if (opticalDentalBreakdownAllowableEl) opticalDentalBreakdownAllowableEl.textContent = formatMoney(cappedGross);
-    if (opticalDentalTaxPreviewEl) opticalDentalTaxPreviewEl.textContent = formatMoney(tax);
-    if (opticalDentalNetPreviewEl) opticalDentalNetPreviewEl.textContent = formatMoney(netReimbursable);
+    renderBreakdown('od', {
+      available: availableKnown ? availableGross : null,
+      // Breakdown of Claims' second row shows net_reimbursable itself here
+      // (labeled "Reimbursable Amount"), never the raw/uncapped claim --
+      // unlike Hospital/Medical, where that row is the raw/uncapped claim,
+      // labeled "Claim" (see _tax_breakdown.html's bd_row2_value for why
+      // these genuinely differ by type). Reimbursable Amount's own
+      // "Claimed Amount" row below still uses the raw/uncapped claim --
+      // that's what "claim" (not "row2Value") feeds.
+      row2Label: 'Reimbursable Amount',
+      row2Value: netReimbursable,
+      claim: claimed,
+      tax: tax,
+      remaining: availableKnown ? round2(availableGross - netReimbursable - tax) : null,
+      claimedAmount: cappedGross,
+      nontaxable: nontaxable,
+      taxable: taxable,
+      taxRate: rate,
+      excess: excess,
+      reimbursable: netReimbursable,
+      showTax3: true,
+    });
   }
   if (amountClaimedInput) amountClaimedInput.addEventListener('input', function () {
     if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
@@ -1801,19 +1845,15 @@
     });
     totalBenefit = Math.round(totalBenefit * 100) / 100;
     var totalClaims = totalAmount - discount;
-    var tax = totalBenefit - totalClaims;
 
     if (els.total) els.total.textContent = formatMoney(totalAmount);
     if (els.claims) els.claims.textContent = formatMoney(totalClaims);
-    if (els.tax) els.tax.textContent = formatMoney(tax);
-    if (els.benefit) els.benefit.textContent = formatMoney(totalBenefit);
     return totalBenefit;
   }
 
   function recomputeExistingItemsTotal() {
     return computeAggregateDiscountTotals(rxExistingItemsTableBody, rxExistingItemsDiscountTotalInput, {
       total: rxExistingItemsTotalAmountEl, claims: rxExistingItemsTotalClaimsEl,
-      tax: rxExistingItemsTaxEl, benefit: rxExistingItemsTotalBenefitEl,
     });
   }
 
@@ -1845,7 +1885,6 @@
     });
     totalBenefit = Math.round(totalBenefit * 100) / 100;
     var totalClaims = totalAmount - totalDiscount;
-    var tax = totalBenefit - totalClaims;
 
     // Don't drag the Less Discount box down to match the sum while the
     // user is mid-clearing a row's Discount cell (it reads blank -> 0
@@ -1863,8 +1902,6 @@
     }
     if (rxItemsTotalAmountEl) rxItemsTotalAmountEl.textContent = formatMoney(totalAmount);
     if (rxItemsTotalClaimsEl) rxItemsTotalClaimsEl.textContent = formatMoney(totalClaims);
-    if (rxItemsTaxEl) rxItemsTaxEl.textContent = formatMoney(tax);
-    if (rxItemsTotalBenefitEl) rxItemsTotalBenefitEl.textContent = formatMoney(totalBenefit);
     return totalBenefit;
   }
 
@@ -1960,10 +1997,10 @@
     recomputeRxTotal();
   }
 
-  var medicalBreakdownTotalEl = document.getElementById('medicalBreakdownTotal');
-  var medicalBreakdownAvailableEl = document.getElementById('medicalBreakdownAvailable');
-  var medicalBreakdownReimbursableEl = document.getElementById('medicalBreakdownReimbursable');
-
+  // Mirrors app/tax.py's MEDICAL/HOSPITAL branch (_medical_hospital_split)
+  // exactly, same as recomputeHospitalPreview above: the grossed-up total
+  // (what becomes Amount Claimed) is unwound back to its net figure once,
+  // then split jointly against ceiling and pool.
   function recomputeRxTotal() {
     if (!rxTotalDisplay || !medicalFields) return;
     var total = 0;
@@ -1973,13 +2010,34 @@
     if (rxNewItemsSection && rxNewItemsSection.style.display !== 'none') {
       total += recomputeNewItemsTotals();
     }
+    total = round2(total);
     rxTotalDisplay.textContent = formatMoney(total);
 
-    if (medicalBreakdownTotalEl) medicalBreakdownTotalEl.textContent = formatMoney(total);
-    var available = currentSharedGrossAvailable();
-    if (medicalBreakdownAvailableEl) medicalBreakdownAvailableEl.textContent = (available === null || available === undefined) ? 'Not configured' : formatMoney(available);
-    var reimbursable = (available !== null && available !== undefined && available > 0) ? Math.min(total, available) : 0;
-    if (medicalBreakdownReimbursableEl) medicalBreakdownReimbursableEl.textContent = formatMoney(reimbursable);
+    var rate = currentEmployeeTaxRate();
+    var netClaimed = round2(total / (1 + rate));
+    var availableGross = currentSharedGrossAvailable();
+    var remainingPool = currentDeminimisPoolRemaining();
+
+    if (availableGross === null || availableGross === undefined) {
+      renderBreakdown('medical', {
+        available: null, claim: netClaimed, tax: 0, remaining: null,
+        claimedAmount: 0, nontaxable: 0, taxable: 0, taxRate: rate,
+        excess: 0, reimbursable: 0, showTax3: false,
+      });
+      return;
+    }
+
+    var result = computeMedicalHospitalSplit(netClaimed, availableGross, remainingPool, rate);
+    renderBreakdown('medical', {
+      // claim/remaining use the NET claim (netClaimed, unwound from the
+      // grossed-up total), not the grossed-up total itself -- see
+      // recomputeHospitalPreview above for why, and _tax_breakdown.html's
+      // bd_net_claimed for the same fix on the post-submission side.
+      available: availableGross, claim: netClaimed, tax: result.tax,
+      remaining: round2(availableGross - netClaimed - result.tax),
+      claimedAmount: result.netReimbursable, nontaxable: result.nontaxable, taxable: result.taxable, taxRate: rate,
+      excess: result.excessOverCeiling, reimbursable: result.netReimbursable, showTax3: false,
+    });
   }
 
   function applyRxChargeMode() {

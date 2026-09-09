@@ -118,7 +118,6 @@
                 <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
                 <th style="width:11%">Invoice No.</th><th style="width:11%">Invoice Date</th><th style="width:9%">Brand</th>
                 <th style="width:9%" class="text-end">Amount</th><th style="width:9%" class="text-end">Discount</th>
-                <th class="text-end">Gross Benefit</th>
               </tr>
             </thead>
             <tbody>
@@ -143,7 +142,6 @@
               <td><input type="text" class="form-control form-control-sm" name="rx_charge_brand" value="{{ charge.brand or '' }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end resubmit-rx-amount-input" name="rx_charge_amount" value="{{ charge.amount }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end" name="rx_charge_discount" value="{{ charge.discount }}"></td>
-              <td class="text-end fw-bold">{{ charge.gross_benefit|money }}</td>
             </tr>
             {% endfor %}
             </tbody>

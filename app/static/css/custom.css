@@ -654,16 +654,36 @@ h3, h5.card-title {
   border: 1px solid #bfe3c6;
   color: #1e6b31;
 }
-/* Plain (non-!important) equivalent of Bootstrap's d-flex/justify-content-end
-   utilities -- this wrapper's own visibility is toggled by JS setting
-   .style.display directly (see applyFormMode/recomputeOpticalDentalPreview
-   in workspace.html), and Bootstrap's .d-flex is `display: flex !important`,
-   which always wins over both an inline style and a later JS-set inline
-   style. Using .d-flex here left the box visibly showing for every benefit
-   type regardless of the JS toggle. */
+/* Plain (non-!important) equivalent of Bootstrap's d-block -- this
+   wrapper's own visibility is toggled by JS setting .style.display
+   directly (see applyFormMode/recompute*Preview in workspace.html), and a
+   Bootstrap display utility class here would carry `!important`, which
+   always wins over both an inline style and a later JS-set inline style
+   and would leave the box visibly showing for every benefit type
+   regardless of the JS toggle. Holds the live spreadsheet-style breakdown
+   (claims/_tax_breakdown.html's three tables, reused via the
+   live_breakdown_tables() macro) -- full width, not the single narrow
+   right-aligned card this rule predates. */
 .claim-breakdown-wrap {
-  display: flex;
-  justify-content: flex-end;
+  display: block;
+}
+/* Spreadsheet-style tax breakdown -- three side-by-side tables (Breakdown
+   of Claims / Tax Computation / Reimbursable Amount), shared by
+   claims/_tax_breakdown.html (post-submission -- claim detail, checker/
+   audit review, printable forms) and the live_breakdown_tables() macro
+   above (pre-submission, New Claim). A fixed label-column width keeps
+   every row's value right-aligned at the same point within a table
+   instead of drifting with each label's own length, and nowrap on the
+   label keeps every row a single line -- the three tables can't line up
+   row-for-row with each other (they hold a different number of rows), but
+   this keeps each one internally consistent. */
+.tax-breakdown-tables th {
+  width: 62%;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.tax-breakdown-tables td {
+  font-variant-numeric: tabular-nums;
 }
 .claim-checkbox-pills {
   display: flex;

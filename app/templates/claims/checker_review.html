@@ -60,7 +60,6 @@
                 <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
                 <th style="width:11%">Invoice No.</th><th style="width:11%">Invoice Date</th><th style="width:9%">Brand</th>
                 <th style="width:9%" class="text-end">Amount</th><th style="width:9%" class="text-end">Discount</th>
-                <th class="text-end">Gross Benefit</th>
               </tr>
             </thead>
             <tbody>
@@ -85,7 +84,6 @@
               <td><input type="text" class="form-control form-control-sm" name="rx_charge_brand" value="{{ charge.brand or '' }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end" name="rx_charge_amount" value="{{ charge.amount }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end" name="rx_charge_discount" value="{{ charge.discount }}"></td>
-              <td class="text-end fw-bold">{{ charge.gross_benefit|money }}</td>
             </tr>
             {% endfor %}
             </tbody>
@@ -98,28 +96,6 @@
           {% endif %}
           {% else %}
           <p class="text-danger small mb-0"><i class="bi bi-exclamation-triangle-fill"></i> No prescription on file for this claim.</p>
-          {% endif %}
-          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-          <div class="d-flex flex-wrap gap-2 mt-2">
-            <div class="alert alert-secondary py-2 px-3 small mb-0 flex-fill" style="min-width:260px;">
-              <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Reference</strong>
-              <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
-              <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
-            </div>
-            <div class="alert alert-secondary py-2 px-3 small mb-0 flex-fill" style="min-width:260px;">
-              <strong>Reimbursement Amount</strong>
-              <div class="d-flex justify-content-between"><span>Gross Benefit Claimed</span><span>{{ c.tax_snapshot.allowable_claim|money }}</span></div>
-              <div class="d-flex justify-content-between"><span>Tax</span><span>{{ c.tax_snapshot.tax_amount|money }}</span></div>
-              <div class="d-flex justify-content-between fw-bold"><span>Total Benefit Claimed before tax</span><span>{{ c.tax_snapshot.net_reimbursable|money }}</span></div>
-              {% if c.tax_snapshot.deminimis_grossup_waived %}
-              <div class="mt-1 pt-1 border-top">
-                De minimis applied: {{ c.tax_snapshot.nontaxable_portion|money }} of this claim is non-taxable -- the
-                {{ c.tax_snapshot.deminimis_grossup_waived|money }} tax provision built into Amount Claimed
-                ({{ c.amount_claimed|money }}) for that portion isn't charged.
-              </div>
-              {% endif %}
-            </div>
-          </div>
           {% endif %}
         </div>
       </div>
@@ -210,21 +186,20 @@
           <div class="d-flex justify-content-end">
             <table class="table table-sm mb-0" style="width:280px;">
               <tr><th>Total Claim</th><td class="text-end" id="checkerHospitalTotalPreview">{{ c.invoice_amount|money if c.invoice_amount is not none else '0.00' }}</td></tr>
-              {% if c.tax_snapshot %}
-              <tr><th>Available</th><td class="text-end">{{ (c.tax_snapshot.ceiling_available_before / (1 + c.employee.tax_rate|float))|money if c.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
-              <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold">{{ c.tax_snapshot.net_reimbursable|money }}</td></tr>
-              <tr><th>Tax</th><td class="text-end">{{ c.tax_snapshot.tax_amount|money }}</td></tr>
-              <tr class="table-active"><th>Total Benefit Claimed</th><td class="text-end fw-bold">{{ c.tax_snapshot.allowable_claim|money }}</td></tr>
-              {% endif %}
             </table>
           </div>
-          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-          <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
-            <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Reference</strong>
-            <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
-            <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
-          </div>
-          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if c.tax_snapshot %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-calculator-fill me-1"></i>Computation</h6>
+          {% set bd_snap = c.tax_snapshot %}
+          {% set bd_benefit_type = c.benefit_type %}
+          {% set bd_tax_rate = c.employee.tax_rate %}
+          {% include "claims/_tax_breakdown.html" %}
         </div>
       </div>
       {% endif %}
@@ -266,12 +241,6 @@
             {{ f.other_documents_description(class="form-control form-control-sm", placeholder="Please specify") }}
           </div>
           <div class="form-text">Confirm these are attached (physically or on file) before checking. This reflects on the printed form.</div>
-          {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-          <table class="table table-sm mb-0 mt-2">
-            <tr><th style="width:60%">{{ c.benefit_type_enum.value.title() }} Ceiling Available Before This Claim</th><td class="text-end">{{ c.tax_snapshot.ceiling_available_before|money }}</td></tr>
-            <tr class="table-active"><th>{{ c.benefit_type_enum.value.title() }} Ceiling Available After This Claim</th><td class="text-end fw-bold">{{ c.tax_snapshot.ceiling_available_after|money }}</td></tr>
-          </table>
-          {% endif %}
         </div>
       </div>
       {% endif %}

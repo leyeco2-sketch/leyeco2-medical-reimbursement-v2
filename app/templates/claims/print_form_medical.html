@@ -75,8 +75,6 @@
       <th>Amount</th>
       <th>Discount</th>
       <th>Net</th>
-      <th>Tax</th>
-      <th>Gross Benefit</th>
     </tr>
     {% for charge in claim.prescription_charges %}
     {% set item = charge.prescription_item %}
@@ -99,8 +97,6 @@
       <td>{{ charge.amount|money }}</td>
       <td>{{ charge.discount|money }}</td>
       <td>{{ charge.net_amount|money }}</td>
-      <td>{{ charge.tax|money }}</td>
-      <td class="fw-bold">{{ charge.gross_benefit|money }}</td>
     </tr>
     {% endfor %}
     {% set total_amount = claim.prescription_charges|sum(attribute='amount') %}
@@ -111,59 +107,28 @@
       <td>{{ total_amount|money }}</td>
       <td>{{ total_discount|money }}</td>
       <td>{{ total_net|money }}</td>
-      {# Tax/Gross Benefit here are derived from claim.amount_claimed (the
-         claim's authoritative, total-based grossed-up figure -- see
-         compute_total_gross_benefit) rather than summed from each row's own
-         independently-rounded Tax/Gross Benefit, so this total always
-         matches Amount Claimed exactly. Summing each row's own gross_benefit
-         can drift up to a cent from grossing up the total once, since
-         independently-rounded numbers don't generally sum to the same thing
-         as rounding their sum once. #}
-      <td>{{ (claim.amount_claimed - total_net)|money }}</td>
-      <td>{{ claim.amount_claimed|money }}</td>
     </tr>
   </table>
+  <p class="text-muted small mb-0">Tax and Gross Benefit are computed on the claim as a whole (see COMPUTATION below), not per line item -- ceiling and de-minimis pool capping only apply once every item is combined.</p>
   {% else %}
   <p class="text-danger">No prescription items on file for this claim.</p>
   {% endif %}
   <hr>
 
-  <h6 class="fw-bold">REIMBURSEMENT AMOUNT</h6>
-  <p class="text-muted small mb-1">Amount Claimed is inclusive of tax. Tax and Net Reimbursable are computed automatically by the system.</p>
+  <h6 class="fw-bold">COMPUTATION</h6>
+  {% if claim.tax_snapshot %}
+    {% set bd_snap = claim.tax_snapshot %}
+    {% set bd_benefit_type = claim.benefit_type %}
+    {% set bd_tax_rate = claim.employee.tax_rate %}
+    {% include "claims/_tax_breakdown.html" %}
+  {% else %}
   <table class="table table-bordered table-sm print-table text-end">
-    <tr>
-      <th class="text-start" style="width:40%">Allowable Claim</th>
-      <th>Tax</th>
-      <th>Net Reimbursable</th>
-    </tr>
-    {% if claim.tax_snapshot %}
-    <tr class="fw-bold table-active">
-      <td class="text-start">{{ claim.tax_snapshot.allowable_claim|money }}</td>
-      <td>{{ claim.tax_snapshot.tax_amount|money }}</td>
-      <td>{{ claim.tax_snapshot.net_reimbursable|money }}</td>
-    </tr>
-    {% if claim.tax_snapshot.excess_over_ceiling and claim.tax_snapshot.excess_over_ceiling > 0 %}
-    <tr>
-      <td class="text-start text-muted" colspan="3">
-        Excess over the shared Medical/Hospital/HMO ceiling (not reimbursed): {{ claim.tax_snapshot.excess_over_ceiling|money }}
-      </td>
-    </tr>
-    {% endif %}
-    {% if claim.tax_snapshot.deminimis_grossup_waived %}
-    <tr>
-      <td class="text-start text-muted" colspan="3">
-        De minimis applied: {{ claim.tax_snapshot.nontaxable_portion|money }} of this claim is non-taxable, so no tax is
-        computed on it -- the {{ claim.tax_snapshot.deminimis_grossup_waived|money }} tax provision built into the Table of
-        Claims total above for that portion is not charged.
-      </td>
-    </tr>
-    {% endif %}
-    {% else %}
+    <tr><th class="text-start" style="width:40%">Allowable Claim</th><th>Tax</th><th>Net Reimbursable</th></tr>
     <tr><td class="text-start">&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
-    {% endif %}
   </table>
+  {% endif %}
 
-  <div class="row">
+  <div class="row mt-3">
     <div class="col-6">
       {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
       <p><strong>Corrected Amount per Audit, if applicable:</strong>

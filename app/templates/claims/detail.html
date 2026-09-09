@@ -34,18 +34,6 @@
       </div>
     </div>
 
-    {% if c.benefit_type in ['optical', 'dental'] and c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-    <div class="card">
-      <div class="card-body">
-        <h5 class="card-title">{{ c.benefit_type_enum.value.title() }} Ceiling &mdash; For Audit Reference</h5>
-        <table class="table table-sm mb-0">
-          <tr><th style="width:60%">Available Before This Claim</th><td class="text-end">{{ c.tax_snapshot.ceiling_available_before|money }}</td></tr>
-          <tr class="table-active"><th>Available After This Claim</th><td class="text-end fw-bold">{{ c.tax_snapshot.ceiling_available_after|money }}</td></tr>
-        </table>
-      </div>
-    </div>
-    {% endif %}
-
     {% if c.benefit_type == 'hospital' %}
     <div class="card">
       <div class="card-body">
@@ -100,24 +88,6 @@
         {% else %}
         <p class="text-muted small mb-2">No itemized charges on file for this claim.</p>
         {% endif %}
-        <div class="d-flex justify-content-end">
-          <table class="table table-sm mb-0" style="width:280px;">
-            <tr><th>Total Claim</th><td class="text-end">{{ c.invoice_amount|money if c.invoice_amount is not none else '—' }}</td></tr>
-            {% if c.tax_snapshot %}
-            <tr><th>Available</th><td class="text-end">{{ (c.tax_snapshot.ceiling_available_before / (1 + c.employee.tax_rate|float))|money if c.tax_snapshot.ceiling_available_before is not none else '—' }}</td></tr>
-            <tr class="table-active"><th>Reimbursable</th><td class="text-end fw-bold">{{ c.tax_snapshot.net_reimbursable|money }}</td></tr>
-            <tr><th>Tax</th><td class="text-end">{{ c.tax_snapshot.tax_amount|money }}</td></tr>
-            <tr class="table-active"><th>Total Benefit Claimed</th><td class="text-end fw-bold">{{ c.tax_snapshot.allowable_claim|money }}</td></tr>
-            {% endif %}
-          </table>
-        </div>
-        {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-        <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
-          <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
-          <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
-          <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
-        </div>
-        {% endif %}
       </div>
     </div>
     {% endif %}
@@ -167,14 +137,6 @@
           </tbody>
         </table>
         </div>
-        {% if c.tax_snapshot %}
-        <div class="alert alert-secondary py-2 px-3 small mb-0">
-          <strong>Reimbursement Amount</strong>
-          <div class="d-flex justify-content-between"><span>Gross Benefit Claimed</span><span>{{ c.tax_snapshot.allowable_claim|money }}</span></div>
-          <div class="d-flex justify-content-between"><span>Tax</span><span>{{ c.tax_snapshot.tax_amount|money }}</span></div>
-          <div class="d-flex justify-content-between fw-bold"><span>Total Benefit Claimed before tax</span><span>{{ c.tax_snapshot.net_reimbursable|money }}</span></div>
-        </div>
-        {% endif %}
         {% if rx.document_filename %}
         <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.download_prescription', prescription_id=rx.id) }}">
           <i class="bi bi-download"></i> Download Prescription ({{ rx.document_filename }})
@@ -185,13 +147,6 @@
         </a>
         {% else %}
         <p class="text-danger mb-0"><i class="bi bi-exclamation-triangle-fill"></i> No prescription on file for this claim.</p>
-        {% endif %}
-        {% if c.tax_snapshot and c.tax_snapshot.ceiling_available_before is not none %}
-        <div class="alert alert-secondary py-2 px-3 small mt-2 mb-0">
-          <strong>Shared Ceiling (Medical + Hospital + HMO) &mdash; For Audit Reference</strong>
-          <div class="d-flex justify-content-between"><span>Available Before This Claim</span><span>{{ c.tax_snapshot.ceiling_available_before|money }}</span></div>
-          <div class="d-flex justify-content-between fw-bold"><span>Available After This Claim</span><span>{{ c.tax_snapshot.ceiling_available_after|money }}</span></div>
-        </div>
         {% endif %}
       </div>
     </div>
@@ -219,55 +174,6 @@
   <div class="col-md-6">
     <div class="card">
       <div class="card-body">
-        <h5 class="card-title">Tax Computation</h5>
-        {% if c.tax_snapshot %}
-          {% set snap = c.tax_snapshot %}
-          {% if c.benefit_type == 'hospital' %}
-          <p class="text-muted small">See the breakdown in the Hospitalization Details card above.</p>
-          <div class="d-flex justify-content-between align-items-center">
-            <span>Amount Actually Reimbursed (confirmed)</span>
-            <strong>{{ c.confirmed_reimbursed_amount|money if c.confirmed_reimbursed_amount is not none else 'Not confirmed' }}</strong>
-          </div>
-          {% elif snap.display_mode == 'gross' %}
-          <table class="table table-sm">
-            <tr><th>Gross Claim</th><td>{{ snap.gross_claimed|money }}</td></tr>
-            <tr><th>Excess Over Ceiling (not reimbursed)</th><td>{{ snap.excess_over_ceiling|money }}</td></tr>
-            <tr><th>Non-Taxable Benefit (de-minimis)</th><td>{{ snap.nontaxable_portion|money }}</td></tr>
-            <tr><th>Tax Deducted</th><td>{{ snap.tax_amount|money }}</td></tr>
-            <tr class="table-active"><th>Net Reimbursable</th><td><strong>{{ snap.net_reimbursable|money }}</strong></td></tr>
-          </table>
-          {% else %}
-          <table class="table table-sm">
-            <tr class="table-active"><th>Net Reimbursable (tax already deducted)</th><td><strong>{{ snap.net_reimbursable|money }}</strong></td></tr>
-            <tr><th>Allowable Claim (after ceiling)</th><td>{{ snap.allowable_claim|money }}</td></tr>
-            <tr><th>Excess Over Ceiling (not reimbursed)</th><td>{{ snap.excess_over_ceiling|money }}</td></tr>
-            <tr><th>Non-Taxable Benefit (de-minimis)</th><td>{{ snap.nontaxable_portion|money }}</td></tr>
-            {% if snap.deminimis_grossup_waived|default(0) %}
-            <tr>
-              <th>De Minimis Applied (Gross-Up Not Charged)</th>
-              <td>
-                {{ snap.deminimis_grossup_waived|money }}
-                <div class="form-text mb-0">
-                  Gross Amount Claimed already includes a tax provision on the assumption the whole claim
-                  would be taxable -- this much of that provision wasn't needed for the de-minimis-covered
-                  portion above, so it's not charged: {{ snap.nontaxable_portion|money }} (Non-Taxable Benefit)
-                  + {{ snap.deminimis_grossup_waived|money }} (gross-up not charged) =
-                  {{ (snap.nontaxable_portion + snap.deminimis_grossup_waived)|money }} of the ceiling-capped gross claim.
-                </div>
-              </td>
-            </tr>
-            {% endif %}
-            <tr><th>Tax Portion</th><td>{{ snap.tax_amount|money }}</td></tr>
-          </table>
-          {% endif %}
-        {% else %}
-        <p class="text-muted mb-0">Not yet computed.</p>
-        {% endif %}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-body">
         <h5 class="card-title">Correction History</h5>
         {% if c.corrections %}
         <table class="table table-sm">
@@ -286,6 +192,30 @@
         </table>
         {% else %}
         <p class="text-muted mb-0">No corrections recorded.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row mb-3">
+  <div class="col-12">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title">Computation</h5>
+        {% if c.benefit_type == 'hospital' %}
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span>Amount Actually Reimbursed (confirmed)</span>
+          <strong>{{ c.confirmed_reimbursed_amount|money if c.confirmed_reimbursed_amount is not none else 'Not confirmed' }}</strong>
+        </div>
+        {% endif %}
+        {% if c.tax_snapshot %}
+          {% set bd_snap = c.tax_snapshot %}
+          {% set bd_benefit_type = c.benefit_type %}
+          {% set bd_tax_rate = c.employee.tax_rate %}
+          {% include "claims/_tax_breakdown.html" %}
+        {% else %}
+        <p class="text-muted mb-0">Not yet computed.</p>
         {% endif %}
       </div>
     </div>

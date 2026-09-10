@@ -438,6 +438,19 @@ h3, h5.card-title {
 .print-sheet.print-half-letter {
   max-width: 1100px;
 }
+/* Payroll Reimbursement Form -- prints on plain portrait Letter (the
+   default @page, no page-variant class here, unlike print-landscape/
+   print-half-letter above), but its 8-column table needs more on-screen
+   room than the 850px default to avoid wrapping at NORMAL (non-print)
+   font size: @media print's own tight font-size/padding rule for
+   .print-table only applies while actually printing, so the same column
+   percentages that fit cleanly on the printed page (verified against that
+   rule directly) can still wrap on screen at the larger default font.
+   Widens the on-screen preview only -- doesn't touch the @page size/
+   margins that govern the actual printed output. */
+.print-sheet.print-wide-preview {
+  max-width: 1100px;
+}
 .print-table th, .print-table td {
   vertical-align: top;
 }

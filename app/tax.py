@@ -439,8 +439,16 @@ def _apply_prior_year_pool_overrides(claims, config, tax_rate, locked_ids, activ
             # HOSPITAL branch) -- amount_claimed is a worst-case-taxable
             # figure baked in at entry, not the raw net claim.
             net_claimed = (gross / (Decimal("1") + rate)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            # Same apply_deminimis opt-out as the primary pass -- missed here
+            # originally, so a prior-year-charged claim with the exemption
+            # unchecked still silently drew on the pool (this branch is the
+            # only place a prior-year charge's pool-dependent figures are
+            # actually produced; the primary pass's own gate above never
+            # touches these claims' results, see the locked_ids filter this
+            # function is called with).
+            pool_for_this_claim = pool_available if getattr(claim, "apply_deminimis", True) else Decimal("0")
             net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, _capped = _medical_hospital_split(
-                net_claimed, ceiling_available, pool_available, rate
+                net_claimed, ceiling_available, pool_for_this_claim, rate
             )
             reportable_claim = net_reimbursable + tax_amount
         else:

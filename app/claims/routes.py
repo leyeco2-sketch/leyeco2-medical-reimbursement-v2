@@ -567,6 +567,24 @@ def _parse_claim_ids(raw_values):
     return ids
 
 
+def _sticky_rows(form, field_map):
+    """Rebuilds a dynamic-row table's (medicine/lab-test, existing-
+    prescription-charge, or hospital Table of Claims row) submitted values
+    as a list of per-row dicts, so a validation failure can re-populate
+    those JS-rendered rows in the template instead of silently wiping
+    whatever the preparer already typed. field_map: {row dict key ->
+    request.form field name}; rows are aligned positionally by list length
+    (the longest of the mapped fields), same order originally submitted.
+    Checkbox-only fields (only present in the form when checked, with no
+    positional correspondence to a row) don't belong in field_map -- they're
+    left for the preparer to re-check rather than risk misaligning every
+    other field in the row."""
+    lists = {key: form.getlist(name) for key, name in field_map.items()}
+    row_count = max((len(v) for v in lists.values()), default=0)
+    return [
+        {key: (lists[key][i] if i < len(lists[key]) else "") for key in field_map}
+        for i in range(row_count)
+    ]
 
 
 def _build_workspace_context(active_tab="all", claim_form_override=None):
@@ -701,6 +719,36 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
 
         if claim_form_override is not None:
             context["new_claim_form"] = claim_form_override
+            # claim_form_override is only ever passed from new()'s own
+            # validation-failure paths -- i.e. this is always a re-render of
+            # a real rejected submission, never a plain GET. new_claim_form
+            # above (a real WTForms form) already keeps its own fields'
+            # submitted values, but the medicine/lab-test, existing-
+            # prescription-charge, and hospital Table of Claims rows are
+            # plain JS-rendered markup fed from raw request.form lists, not
+            # WTForms fields -- without this they'd be silently wiped on
+            # re-render, forcing everything already typed to be retyped
+            # just to fix the one field that actually failed validation.
+            context["sticky_rx_is_new"] = request.form.get("rx_is_new_prescription", "yes")
+            context["sticky_rx_existing_control_number"] = request.form.get("rx_existing_control_number", "")
+            context["sticky_rx_items"] = _sticky_rows(request.form, {
+                "particulars": "rx_item_particulars", "dosage_per_day": "rx_item_dosage_per_day",
+                "dosage_unit": "rx_item_dosage_unit", "prescribed_period_days": "rx_item_prescribed_period_days",
+                "is_maintenance": "rx_item_is_maintenance", "invoice_number": "rx_item_invoice_number",
+                "invoice_date": "rx_item_invoice_date", "brand": "rx_item_brand",
+                "quantity_claimed": "rx_item_quantity_claimed", "amount": "rx_item_amount",
+                "discount": "rx_item_discount",
+            })
+            context["sticky_rx_existing_items"] = _sticky_rows(request.form, {
+                "item_id": "rx_existing_item_ids", "quantity": "rx_existing_quantities",
+                "invoice_number": "rx_existing_invoice_number", "invoice_date": "rx_existing_invoice_date",
+                "brand": "rx_existing_brand", "amount": "rx_existing_amount", "discount": "rx_existing_discount",
+            })
+            context["sticky_hospital_items"] = _sticky_rows(request.form, {
+                "date": "hospital_item_date", "invoice_number": "hospital_item_invoice_number",
+                "supplier_name": "hospital_item_supplier_name", "particulars": "hospital_item_particulars",
+                "amount": "hospital_item_amount",
+            })
         elif employee_choices:
             form = ClaimForm()
             form.employee_id.choices = employee_choices

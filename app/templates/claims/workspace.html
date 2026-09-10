@@ -359,6 +359,15 @@
             <script type="application/json" id="employeePrescriptionsData">{{ employee_prescriptions|default([])|tojson }}</script>
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
+            {# Only set on a validation-failure re-render (see _build_workspace_context) --
+               repopulates the dynamic medicine/lab-test, existing-prescription-charge, and
+               hospital Table of Claims rows from what was actually submitted, so a rejected
+               claim doesn't have to be retyped from scratch just to fix the one bad field. #}
+            <script type="application/json" id="stickyRxIsNewData">{{ sticky_rx_is_new|default('')|tojson }}</script>
+            <script type="application/json" id="stickyRxExistingControlNumberData">{{ sticky_rx_existing_control_number|default('')|tojson }}</script>
+            <script type="application/json" id="stickyRxItemsData">{{ sticky_rx_items|default([])|tojson }}</script>
+            <script type="application/json" id="stickyRxExistingItemsData">{{ sticky_rx_existing_items|default([])|tojson }}</script>
+            <script type="application/json" id="stickyHospitalItemsData">{{ sticky_hospital_items|default([])|tojson }}</script>
 
             <div id="opticalDentalFields" class="card mb-3" style="display:none;">
               <div class="card-body">
@@ -1794,7 +1803,9 @@
     }
   }
 
-  function addHospitalItemRow() {
+  // prefill (optional): a sticky_hospital_items row dict from a validation-
+  // failure re-render (see _build_workspace_context/_sticky_rows).
+  function addHospitalItemRow(prefill) {
     if (!hospitalItemsTableBody) return;
     var row = document.createElement('tr');
     row.innerHTML =
@@ -1807,10 +1818,28 @@
     hospitalItemsTableBody.appendChild(row);
     row.querySelector('.hospital-amount-input').addEventListener('input', recomputeHospitalPreview);
     row.querySelector('.hospital-remove-row').addEventListener('click', function () { row.remove(); recomputeHospitalPreview(); });
+    if (prefill) {
+      setValue(row.querySelector('[name="hospital_item_date"]'), prefill.date);
+      setValue(row.querySelector('[name="hospital_item_invoice_number"]'), prefill.invoice_number);
+      setValue(row.querySelector('[name="hospital_item_supplier_name"]'), prefill.supplier_name);
+      setValue(row.querySelector('[name="hospital_item_particulars"]'), prefill.particulars);
+      setValue(row.querySelector('[name="hospital_item_amount"]'), prefill.amount);
+    }
+    return row;
   }
   if (addHospitalItemRowBtn) {
-    addHospitalItemRowBtn.addEventListener('click', addHospitalItemRow);
-    addHospitalItemRow();  // start with one blank row
+    addHospitalItemRowBtn.addEventListener('click', function () { addHospitalItemRow(); });
+    var stickyHospitalItemsEl = document.getElementById('stickyHospitalItemsData');
+    var stickyHospitalItems = [];
+    if (stickyHospitalItemsEl) {
+      try { stickyHospitalItems = JSON.parse(stickyHospitalItemsEl.textContent) || []; } catch (e) { stickyHospitalItems = []; }
+    }
+    if (stickyHospitalItems.length) {
+      stickyHospitalItems.forEach(function (row) { addHospitalItemRow(row); });
+      recomputeHospitalPreview();
+    } else {
+      addHospitalItemRow();  // start with one blank row
+    }
   }
   if (employeeSelect) employeeSelect.addEventListener('change', recomputeHospitalPreview);
   var hospitalConfirmedReimbursedInput = document.getElementById('hospitalConfirmedReimbursedInput');
@@ -2037,6 +2066,14 @@
     });
   }
 
+  // Plain value assignment for prefilling a freshly-created row from sticky
+  // data (see _sticky_rows) -- no event dispatch needed since these fields
+  // have no listener side effects that matter before the row is even in
+  // the DOM long enough for the preparer to interact with it.
+  function setValue(el, val) {
+    if (el && val !== undefined && val !== null) el.value = val;
+  }
+
   function applyRxChargeMode() {
     var isNew = !rxIsNewNo || !rxIsNewNo.checked;
     if (rxChargeToGroup) rxChargeToGroup.style.display = isNew ? 'none' : '';
@@ -2073,7 +2110,10 @@
     recomputeRxTotal();
   });
 
-  function buildExistingItemRow(item) {
+  // prefill (optional): the matching sticky_rx_existing_items row dict from
+  // a validation-failure re-render (matched by item.id), same convention as
+  // addRxItemRow's own prefill.
+  function buildExistingItemRow(item, prefill) {
     var row = document.createElement('tr');
     var dosage = item.dosage_per_day ? item.dosage_per_day : '—';
     var unit = item.dosage_unit ? (item.dosage_unit + '(s)') : '—';
@@ -2104,23 +2144,45 @@
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_existing_supplier_vat_registered" value="yes" title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-scpwd" name="rx_existing_is_senior_pwd" value="yes" title="Applies the statutory 20% Senior Citizen / PWD discount (RA 9994 / RA 10754) to this item and auto-fills the Discount cell -- uncheck to enter a discount manually instead."></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"></td>';
+    if (prefill) {
+      setValue(row.querySelector('[name="rx_existing_invoice_number"]'), prefill.invoice_number);
+      setValue(row.querySelector('[name="rx_existing_invoice_date"]'), prefill.invoice_date);
+      setValue(row.querySelector('[name="rx_existing_brand"]'), prefill.brand);
+      setValue(row.querySelector('[name="rx_existing_quantities"]'), prefill.quantity);
+      setValue(row.querySelector('[name="rx_existing_amount"]'), prefill.amount);
+      setValue(row.querySelector('[name="rx_existing_discount"]'), prefill.discount || '0.00');
+    }
     return row;
   }
 
-  if (rxExistingControlNumberSelect) {
-    rxExistingControlNumberSelect.addEventListener('change', function () {
-      rxExistingItemsTableBody.innerHTML = '';
-      if (rxExistingItemsDiscountTotalInput) rxExistingItemsDiscountTotalInput.value = '0.00';
-      var opt = rxExistingControlNumberSelect.selectedOptions[0];
-      if (!opt || !opt.dataset.items) { recomputeRxTotal(); return; }
-      var items = [];
-      try { items = JSON.parse(opt.dataset.items) || []; } catch (e) { items = []; }
-      items.forEach(function (item) { rxExistingItemsTableBody.appendChild(buildExistingItemRow(item)); });
-      recomputeRxTotal();
+  // prefillById (optional): sticky_rx_existing_items rows keyed by their own
+  // item_id, matched against each item on the now-selected prescription --
+  // used on a validation-failure re-render so switching to the sticky
+  // control number restores what was actually submitted per item instead
+  // of blank rows (see the init block below).
+  function populateExistingItemsFromSelection(prefillById) {
+    rxExistingItemsTableBody.innerHTML = '';
+    if (rxExistingItemsDiscountTotalInput) rxExistingItemsDiscountTotalInput.value = '0.00';
+    var opt = rxExistingControlNumberSelect.selectedOptions[0];
+    if (!opt || !opt.dataset.items) { recomputeRxTotal(); return; }
+    var items = [];
+    try { items = JSON.parse(opt.dataset.items) || []; } catch (e) { items = []; }
+    items.forEach(function (item) {
+      var prefill = prefillById ? prefillById[String(item.id)] : null;
+      rxExistingItemsTableBody.appendChild(buildExistingItemRow(item, prefill));
     });
+    recomputeRxTotal();
   }
 
-  function addRxItemRow() {
+  if (rxExistingControlNumberSelect) {
+    rxExistingControlNumberSelect.addEventListener('change', function () { populateExistingItemsFromSelection(); });
+  }
+
+  // prefill (optional): a sticky_rx_items row dict from a validation-failure
+  // re-render (see _build_workspace_context/_sticky_rows) -- fills the row
+  // from what was actually submitted instead of leaving it blank, so a
+  // rejected claim doesn't have to be retyped from scratch.
+  function addRxItemRow(prefill) {
     if (!rxItemsTableBody) return;
     var row = document.createElement('tr');
     row.innerHTML =
@@ -2141,6 +2203,21 @@
       '<td><button type="button" class="btn btn-sm btn-outline-danger rx-remove-row"><i class="bi bi-x-lg"></i></button></td>';
     rxItemsTableBody.appendChild(row);
     row.querySelector('.rx-remove-row').addEventListener('click', function () { row.remove(); redistributeDiscount(); });
+    if (prefill) {
+      setValue(row.querySelector('[name="rx_item_particulars"]'), prefill.particulars);
+      setValue(row.querySelector('[name="rx_item_dosage_per_day"]'), prefill.dosage_per_day);
+      setValue(row.querySelector('[name="rx_item_dosage_unit"]'), prefill.dosage_unit);
+      setValue(row.querySelector('[name="rx_item_prescribed_period_days"]'), prefill.prescribed_period_days);
+      setValue(row.querySelector('[name="rx_item_is_maintenance"]'), prefill.is_maintenance === 'yes' ? 'yes' : 'no');
+      setValue(row.querySelector('[name="rx_item_invoice_number"]'), prefill.invoice_number);
+      setValue(row.querySelector('[name="rx_item_invoice_date"]'), prefill.invoice_date);
+      setValue(row.querySelector('[name="rx_item_brand"]'), prefill.brand);
+      setValue(row.querySelector('[name="rx_item_quantity_claimed"]'), prefill.quantity_claimed);
+      setValue(row.querySelector('[name="rx_item_amount"]'), prefill.amount);
+      setValue(row.querySelector('[name="rx_item_discount"]'), prefill.discount || '0.00');
+      updateRowMaxBenefit(row);
+    }
+    return row;
   }
   if (addRxItemRowBtn) addRxItemRowBtn.addEventListener('click', function () { addRxItemRow(); redistributeDiscount(); });
 
@@ -2246,9 +2323,46 @@
   }
 
   if (medicalFields) {
-    addRxItemRow();  // start with one blank medicine/test row so the table isn't empty
+    // Restores whatever the preparer already typed into the medicine/lab-
+    // test rows, the existing-prescription charge rows, and the Is
+    // Prescription New?/control number choice, when this page load is a
+    // re-render after a rejected submission (see
+    // _build_workspace_context/_sticky_rows) -- otherwise those rows are
+    // plain JS-rendered markup with nothing tying them back to a WTForms
+    // field, so they'd silently reset to one blank row and have to be
+    // retyped from scratch just to fix the one field that actually failed.
+    function readStickyJson(id, fallback) {
+      var el = document.getElementById(id);
+      if (!el) return fallback;
+      try { return JSON.parse(el.textContent); } catch (e) { return fallback; }
+    }
+    var stickyRxIsNew = readStickyJson('stickyRxIsNewData', '');
+    var stickyRxExistingControlNumber = readStickyJson('stickyRxExistingControlNumberData', '');
+    var stickyRxItems = readStickyJson('stickyRxItemsData', []) || [];
+    var stickyRxExistingItems = readStickyJson('stickyRxExistingItemsData', []) || [];
+    // A row only counts as "actually entered" if it has real content -- the
+    // one all-blank starter row a fresh page load always carries shouldn't
+    // count as something to restore.
+    var meaningfulRxItems = stickyRxItems.filter(function (r) { return ((r.particulars || '') + '').trim() !== ''; });
+
+    if (stickyRxIsNew === 'no' && rxIsNewNo) rxIsNewNo.checked = true;
     applyRxChargeMode();
     refreshControlNumberOptions();
+
+    if (meaningfulRxItems.length) {
+      meaningfulRxItems.forEach(function (row) { addRxItemRow(row); });
+      recomputeRxTotal();  // sync totals/Less Discount box FROM the restored rows -- redistributeDiscount() would instead overwrite them from a stale/blank aggregate
+    } else {
+      addRxItemRow();  // start with one blank medicine/test row so the table isn't empty
+    }
+
+    if (stickyRxExistingControlNumber && rxExistingControlNumberSelect) {
+      rxExistingControlNumberSelect.value = stickyRxExistingControlNumber;
+      var existingPrefillById = {};
+      stickyRxExistingItems.forEach(function (r) { if (r.item_id) existingPrefillById[String(r.item_id)] = r; });
+      populateExistingItemsFromSelection(existingPrefillById);
+    }
+
     medicalFields.addEventListener('input', function (e) {
       var target = e.target;
       var redistribute = rxRedistributeForTarget(target);

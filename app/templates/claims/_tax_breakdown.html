@@ -59,37 +59,44 @@
 {% set bd_row2_label = 'Reimbursable Amount' if bd_tax_extracted else 'Claim' %}
 {% set bd_row2_value = bd_snap.net_reimbursable|default(0) if bd_tax_extracted else bd_net_claimed %}
 {% set bd_remaining_after = bd_snap.ceiling_available_before - bd_row2_value - (bd_snap.tax_amount|default(0)) %}
+{# bd_prefix namespaces the id="" attributes below so a live JS preview (see
+   the apply_deminimis checkbox on checker_review/audit_review/admin_edit)
+   can target this exact table's cells -- defaults to a plain "bd" for the
+   many includes that never set it (detail.html, print forms, ...), where
+   the ids just go unused. Give it a claim-specific value (e.g. "bd42")
+   wherever this partial could render more than once on the same page. #}
+{% set bd_prefix = bd_prefix|default('bd') %}
 <div class="row g-3 tax-breakdown-tables">
   {% if bd_has_ceiling %}
   <div class="col-md-4">
     <table class="table table-bordered table-sm mb-0">
       <tr><th colspan="2" class="table-active">Breakdown of Claims</th></tr>
-      <tr><th>Remaining Ceiling</th><td class="text-end">{{ bd_snap.ceiling_available_before|money }}</td></tr>
-      <tr><th>{{ bd_row2_label }}</th><td class="text-end">{{ bd_row2_value|money }}</td></tr>
-      <tr><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
-      <tr class="table-active fw-bold"><th>Remaining After Claim</th><td class="text-end">{{ bd_remaining_after|money }}</td></tr>
+      <tr><th>Remaining Ceiling</th><td class="text-end" id="{{ bd_prefix }}CeilingBefore">{{ bd_snap.ceiling_available_before|money }}</td></tr>
+      <tr><th>{{ bd_row2_label }}</th><td class="text-end" id="{{ bd_prefix }}Row2Value">{{ bd_row2_value|money }}</td></tr>
+      <tr><th>Tax</th><td class="text-end" id="{{ bd_prefix }}Tax1">{{ bd_snap.tax_amount|money }}</td></tr>
+      <tr class="table-active fw-bold"><th>Remaining After Claim</th><td class="text-end" id="{{ bd_prefix }}RemainingAfter">{{ bd_remaining_after|money }}</td></tr>
     </table>
   </div>
   {% endif %}
   <div class="col-md-4">
     <table class="table table-bordered table-sm mb-0">
       <tr><th colspan="2" class="table-active">Tax Computation</th></tr>
-      <tr><th>Claimed Amount</th><td class="text-end">{{ bd_claimed_amount|money }}</td></tr>
-      <tr><th>Non-Taxable (De Minimis)</th><td class="text-end">{{ bd_snap.nontaxable_portion|money }}</td></tr>
-      <tr><th>Taxable Amount</th><td class="text-end">{{ bd_snap.taxable_portion|money }}</td></tr>
+      <tr><th>Claimed Amount</th><td class="text-end" id="{{ bd_prefix }}ClaimedAmount2">{{ bd_claimed_amount|money }}</td></tr>
+      <tr><th>Non-Taxable (De Minimis)</th><td class="text-end" id="{{ bd_prefix }}NonTaxable">{{ bd_snap.nontaxable_portion|money }}</td></tr>
+      <tr><th>Taxable Amount</th><td class="text-end" id="{{ bd_prefix }}Taxable">{{ bd_snap.taxable_portion|money }}</td></tr>
       <tr><th>Tax Rate</th><td class="text-end">{{ '%.2f'|format(bd_tax_rate|float) }}</td></tr>
-      <tr class="table-active fw-bold"><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
+      <tr class="table-active fw-bold"><th>Tax</th><td class="text-end" id="{{ bd_prefix }}Tax2">{{ bd_snap.tax_amount|money }}</td></tr>
     </table>
   </div>
   <div class="col-md-4">
     <table class="table table-bordered table-sm mb-0">
       <tr><th colspan="2" class="table-active">Reimbursable Amount</th></tr>
-      <tr><th>Claimed Amount</th><td class="text-end">{{ bd_net_claimed|money }}</td></tr>
-      <tr><th>Excess over Ceiling</th><td class="text-end">{{ bd_snap.excess_over_ceiling|money }}</td></tr>
+      <tr><th>Claimed Amount</th><td class="text-end" id="{{ bd_prefix }}ClaimedAmount3">{{ bd_net_claimed|money }}</td></tr>
+      <tr><th>Excess over Ceiling</th><td class="text-end" id="{{ bd_prefix }}Excess">{{ bd_snap.excess_over_ceiling|money }}</td></tr>
       {% if bd_tax_extracted %}
-      <tr><th>Tax</th><td class="text-end">{{ bd_snap.tax_amount|money }}</td></tr>
+      <tr><th>Tax</th><td class="text-end" id="{{ bd_prefix }}Tax3">{{ bd_snap.tax_amount|money }}</td></tr>
       {% endif %}
-      <tr class="table-active fw-bold"><th>Reimbursable Amount</th><td class="text-end">{{ bd_snap.net_reimbursable|money }}</td></tr>
+      <tr class="table-active fw-bold"><th>Reimbursable Amount</th><td class="text-end" id="{{ bd_prefix }}Reimbursable">{{ bd_snap.net_reimbursable|money }}</td></tr>
     </table>
   </div>
 </div>

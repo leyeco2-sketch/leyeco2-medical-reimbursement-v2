@@ -43,6 +43,51 @@ def _get_config(year):
     return BenefitConfig.query.filter_by(effective_year=year).first()
 
 
+@claims_bp.route("/<int:claim_id>/preview-apply-deminimis", methods=["POST"])
+@login_required
+@roles_required(
+    Role.PREPARER.value, Role.CHECKER.value, Role.AUDIT.value,
+    Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+)
+def preview_apply_deminimis(claim_id):
+    """Read-only preview for the Apply De Minimis Exemption checkbox on
+    Resubmit Claim, Checker/Audit Review, and Admin Edit: flips
+    apply_deminimis on this claim in memory, replays the real tax engine
+    (recalc_employee_year) to see what its tax_snapshot would become, then
+    rolls back -- nothing here is ever persisted. This lets the Computation
+    card update instantly as the checkbox is toggled instead of only after a
+    full Save/Resubmit, without reimplementing the engine's ceiling/pool math
+    a second time in JS (which is exactly the kind of drift this app's live
+    previews have already been bitten by once -- see workspace.html's own
+    preview)."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+    # Same ownership restriction as resubmit_claim() itself -- a Preparer
+    # previewing a claim is only ever legitimate for their own.
+    if current_user.role == Role.PREPARER.value and claim.prepared_by_id != current_user.id:
+        abort(403)
+    if claim.benefit_type not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+        abort(400)
+
+    config = _get_config(claim.effective_ceiling_year)
+    if not config:
+        return {"error": f"No Settings configured for {claim.effective_ceiling_year} -- can't preview."}, 400
+
+    payload = request.get_json(silent=True) or {}
+    try:
+        claim.apply_deminimis = bool(payload.get("apply_deminimis"))
+        recalc_employee_year(claim.employee, claim.effective_ceiling_year, config, force_claim_ids={claim.id})
+        snapshot = dict(claim.tax_snapshot or {})
+    finally:
+        # Never commits -- this route only ever reports what Save WOULD
+        # produce. Rollback discards the in-memory apply_deminimis flip and
+        # every snapshot recalc_employee_year just wrote (this claim's and
+        # any pool-sharing sibling's), so nothing leaks into the real data.
+        db.session.rollback()
+    return snapshot
+
+
 def _resolve_register_signatory(actual_names, fallback_name, fallback_position):
     """A consolidated register (e.g. the Medical Allowance/HMO Premium
     payroll register) shows the one actual person who did the work when
@@ -2747,11 +2792,12 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
             check("date_of_admission", form.date_of_admission.data)
             check("date_of_discharge", form.date_of_discharge.data)
 
-    # Medical/Hospital only -- same original-type gating as above (the
-    # checkbox is only ever rendered, and so only meaningfully submitted,
-    # for these two types). This is the one place apply_deminimis can be
-    # corrected after a claim's initial submission -- see AdminEditForm.
-    if include_original_fields and original_benefit_type in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value) \
+    # Medical/Hospital only -- the checkbox is only ever rendered (and so
+    # only meaningfully submitted) for these two types. Unlike the blocks
+    # above, this one isn't gated on include_original_fields -- it's on the
+    # base AuditForm, so Checker and Audit correct it here too, not just
+    # Admin Edit/Resubmit.
+    if original_benefit_type in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value) \
             and claim.benefit_type == original_benefit_type:
         check("apply_deminimis", form.apply_deminimis.data)
 

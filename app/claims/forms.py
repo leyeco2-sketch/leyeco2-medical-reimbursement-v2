@@ -141,6 +141,15 @@ class AuditForm(FlaskForm):
     new_documents = MultipleFileField("Attach Additional Documents", validators=[FileAllowed(ALLOWED)])
     correction_reason = TextAreaField("Reason for Correction (required if you change anything above)")
 
+    # Medical/Hospital only -- see Claim.apply_deminimis and app/tax.py's
+    # MEDICAL/HOSPITAL branch. On the base form (not just Admin Edit) so
+    # Checker and Audit can also correct a wrongly-set exemption during
+    # their own review, not just Admin/the Preparer's resubmit -- previously
+    # nothing after initial submission could ever touch this field again,
+    # leaving a claim returned for exactly that reason with no way to
+    # correct it.
+    apply_deminimis = BooleanField("Apply De Minimis Exemption", default=True)
+
 
 class AdminEditForm(AuditForm):
     """Admin Edit's own form -- everything AuditForm has (used by
@@ -169,12 +178,3 @@ class AdminEditForm(AuditForm):
     service_date = DateField("Date of Claim", validators=[Optional()])
     date_of_admission = DateField("Date of Admission", validators=[Optional()])
     date_of_discharge = DateField("Date of Discharge", validators=[Optional()])
-
-    # Medical/Hospital only -- see Claim.apply_deminimis and app/tax.py's
-    # MEDICAL/HOSPITAL branch. Exposed here (unlike on AuditForm/checker's
-    # and audit's simpler review forms) so a Preparer resubmitting a
-    # returned claim, or an Admin correcting one directly, can actually fix
-    # a wrongly-set exemption -- previously nothing after initial
-    # submission could ever touch this field again, leaving a claim
-    # returned for exactly that reason with no way to correct it.
-    apply_deminimis = BooleanField("Apply De Minimis Exemption", default=True)

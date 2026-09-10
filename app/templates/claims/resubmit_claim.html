@@ -39,12 +39,13 @@
       {% endif %}
       {% if claim.benefit_type in ['hospital', 'medical'] %}
       <div class="form-check mb-2">
-        {{ form.apply_deminimis(class="form-check-input") }}
+        {{ form.apply_deminimis(class="form-check-input claim-apply-deminimis-toggle", **{"data-claim-id": claim.id}) }}
         {{ form.apply_deminimis.label(class="form-check-label fw-bold") }}
         <div class="form-text">
           Leave checked (the normal case) to let this claim draw on the shared de-minimis pool like any
           other. Uncheck to file it as fully taxable and skip the pool entirely, leaving that room for
-          other claims. Correcting this recomputes the claim's tax figures once resubmitted.
+          other claims. The Computation card below updates immediately to preview the effect; Resubmit
+          still applies it for real.
         </div>
       </div>
       {% endif %}
@@ -255,6 +256,19 @@
       </div>
       {% endif %}
 
+      {% if claim.tax_snapshot %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="fw-bold mb-2"><i class="bi bi-calculator-fill me-1"></i>Computation</h6>
+          {% set bd_snap = claim.tax_snapshot %}
+          {% set bd_benefit_type = claim.benefit_type %}
+          {% set bd_tax_rate = claim.employee.tax_rate %}
+          {% set bd_prefix = 'bd' ~ claim.id %}
+          {% include "claims/_tax_breakdown.html" %}
+        </div>
+      </div>
+      {% endif %}
+
       {% if claim.benefit_type not in ['medical_allowance', 'hmo_premium'] and claim.documents %}
       <div class="card mb-3">
         <div class="card-body">
@@ -284,6 +298,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/deminimis_preview.js') }}"></script>
 <script>
 (function () {
   var tableBody = document.getElementById('resubmitHospitalItemsTableBody');

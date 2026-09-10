@@ -2118,9 +2118,19 @@
     var dosage = item.dosage_per_day ? item.dosage_per_day : '—';
     var unit = item.dosage_unit ? (item.dosage_unit + '(s)') : '—';
     var period = item.prescribed_period_days ? (item.prescribed_period_days + ' days') : '—';
+    // Locked when a real quantity limit exists AND nothing's left to
+    // charge -- max_quantity === null means no tracking at all (a plain
+    // lab test), which is never locked. available_quantity arrives as a
+    // string (see employee_prescriptions in routes.py); a missing/
+    // unparseable value is treated as "not fully utilized" rather than
+    // silently locking a row on bad data.
+    var availableQty = parseFloat(item.available_quantity);
+    var isFullyUtilized = item.max_quantity !== null && !isNaN(availableQty) && availableQty <= 0;
     var maxBenefit = item.max_quantity === null
       ? 'No limit'
-      : (item.max_quantity + ' ' + item.max_quantity_unit + '(s)<br><span class="small">Avail: ' + item.available_quantity + '</span>');
+      : (item.max_quantity + ' ' + item.max_quantity_unit + '(s)<br><span class="small">Avail: ' + item.available_quantity + '</span>'
+         + (isFullyUtilized ? '<br><span class="badge text-bg-secondary">Fully Utilized</span>' : ''));
+    if (isFullyUtilized) row.className = 'table-secondary';
     row.innerHTML =
       '<td>' + item.particulars + '<input type="hidden" name="rx_existing_item_ids" value="' + item.id + '"></td>' +
       '<td>' + dosage + '</td>' +
@@ -2128,23 +2138,24 @@
       '<td>' + period + '</td>' +
       '<td>' + (item.is_maintenance ? 'Yes' : 'No') + '</td>' +
       '<td class="rx-max-benefit-cell text-muted small">' + maxBenefit + '</td>' +
-      '<td><input type="text" class="form-control form-control-sm rx-invoice-input" name="rx_existing_invoice_number"></td>' +
-      '<td><input type="date" class="form-control form-control-sm" name="rx_existing_invoice_date"></td>' +
-      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_existing_brand"></td>' +
-      // readonly, not disabled, when there's no max_quantity to track --
-      // a disabled input is dropped from the form entirely, which would
-      // shift every OTHER row's rx_existing_quantities out of alignment
-      // with its own rx_existing_item_ids on submit (the two are zipped
-      // together server-side, positionally) the moment any row in the
-      // charged set lacks quantity tracking -- e.g. a plain consultation
-      // fee alongside metered medicines.
+      '<td><input type="text" class="form-control form-control-sm rx-invoice-input" name="rx_existing_invoice_number"' + (isFullyUtilized ? ' readonly' : '') + '></td>' +
+      '<td><input type="date" class="form-control form-control-sm" name="rx_existing_invoice_date"' + (isFullyUtilized ? ' readonly' : '') + '></td>' +
+      '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_existing_brand"' + (isFullyUtilized ? ' readonly' : '') + '></td>' +
+      // readonly, not disabled, when there's no max_quantity to track (or
+      // nothing's left of one that does) -- a disabled input is dropped
+      // from the form entirely, which would shift every OTHER row's
+      // rx_existing_quantities out of alignment with its own
+      // rx_existing_item_ids on submit (the two are zipped together
+      // server-side, positionally) the moment any row in the charged set
+      // is skipped this way -- e.g. a plain consultation fee, or an
+      // already-exhausted item, alongside metered medicines still available.
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-qty-input" name="rx_existing_quantities"' +
-      (item.max_quantity === null ? ' readonly' : ' max="' + item.available_quantity + '" title="Maximum: ' + item.available_quantity + '"') + '></td>' +
-      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_existing_amount"></td>' +
-      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_existing_supplier_vat_registered" value="yes" title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
-      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-scpwd" name="rx_existing_is_senior_pwd" value="yes" title="Applies the statutory 20% Senior Citizen / PWD discount (RA 9994 / RA 10754) to this item and auto-fills the Discount cell -- uncheck to enter a discount manually instead."></td>' +
-      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"></td>';
-    if (prefill) {
+      (item.max_quantity === null || isFullyUtilized ? ' readonly' : ' max="' + item.available_quantity + '" title="Maximum: ' + item.available_quantity + '"') + '></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_existing_amount"' + (isFullyUtilized ? ' readonly title="Fully utilized -- nothing left to charge on this item."' : '') + '></td>' +
+      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_existing_supplier_vat_registered" value="yes"' + (isFullyUtilized ? ' disabled' : '') + ' title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
+      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-scpwd" name="rx_existing_is_senior_pwd" value="yes"' + (isFullyUtilized ? ' disabled' : '') + ' title="Applies the statutory 20% Senior Citizen / PWD discount (RA 9994 / RA 10754) to this item and auto-fills the Discount cell -- uncheck to enter a discount manually instead."></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"' + (isFullyUtilized ? ' readonly' : '') + '></td>';
+    if (prefill && !isFullyUtilized) {
       setValue(row.querySelector('[name="rx_existing_invoice_number"]'), prefill.invoice_number);
       setValue(row.querySelector('[name="rx_existing_invoice_date"]'), prefill.invoice_date);
       setValue(row.querySelector('[name="rx_existing_brand"]'), prefill.brand);

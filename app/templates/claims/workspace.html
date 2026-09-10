@@ -1484,6 +1484,8 @@
   var rxExistingItemsDiscountTotalInput = document.getElementById('rxExistingItemsDiscountTotalInput');
   var rxExistingItemsTotalAmountEl = document.getElementById('rxExistingItemsTotalAmount');
   var rxExistingItemsTotalClaimsEl = document.getElementById('rxExistingItemsTotalClaims');
+  var medicalApplyDeminimisCheckbox = document.getElementById('medicalApplyDeminimis');
+  if (medicalApplyDeminimisCheckbox) medicalApplyDeminimisCheckbox.addEventListener('change', function () { recomputeRxTotal(); });
   var employeePrescriptionsDataEl = document.getElementById('employeePrescriptionsData');
   var employeeTaxRatesDataEl = document.getElementById('employeeTaxRatesData');
 
@@ -1630,7 +1632,9 @@
   var addHospitalItemRowBtn = document.getElementById('addHospitalItemRowBtn');
   var hospitalTotalClaimPreviewEl = document.getElementById('hospitalTotalClaimPreview');
   var hospitalChargeableToOffice = document.getElementById('hospitalChargeableToOffice');
+  var hospitalApplyDeminimis = document.getElementById('hospitalApplyDeminimis');
   var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
+  if (hospitalApplyDeminimis) hospitalApplyDeminimis.addEventListener('change', function () { recomputeHospitalPreview(); });
 
   function applyChargeableToOfficeToggle() {
     // Chargeable to Office only changes the TAX treatment (see
@@ -1680,7 +1684,11 @@
     }
 
     var availableGross = currentSharedGrossAvailable();
-    var remainingPool = currentDeminimisPoolRemaining();
+    // Unchecked (opted out): this claim draws nothing from the pool and is
+    // fully taxable, mirroring app/tax.py's own
+    // getattr(claim, "apply_deminimis", True) check -- the checkbox
+    // defaults to checked, same as the field itself.
+    var remainingPool = (hospitalApplyDeminimis && !hospitalApplyDeminimis.checked) ? 0 : currentDeminimisPoolRemaining();
 
     if (availableGross === null || availableGross === undefined) {
       renderBreakdown('hospital', {
@@ -2016,7 +2024,11 @@
     var rate = currentEmployeeTaxRate();
     var netClaimed = round2(total / (1 + rate));
     var availableGross = currentSharedGrossAvailable();
-    var remainingPool = currentDeminimisPoolRemaining();
+    // Unchecked (opted out): this claim draws nothing from the pool and is
+    // fully taxable, mirroring app/tax.py's own
+    // getattr(claim, "apply_deminimis", True) check -- the checkbox
+    // defaults to checked, same as the field itself.
+    var remainingPool = (medicalApplyDeminimisCheckbox && !medicalApplyDeminimisCheckbox.checked) ? 0 : currentDeminimisPoolRemaining();
 
     if (availableGross === null || availableGross === undefined) {
       renderBreakdown('medical', {

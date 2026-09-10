@@ -2747,6 +2747,14 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
             check("date_of_admission", form.date_of_admission.data)
             check("date_of_discharge", form.date_of_discharge.data)
 
+    # Medical/Hospital only -- same original-type gating as above (the
+    # checkbox is only ever rendered, and so only meaningfully submitted,
+    # for these two types). This is the one place apply_deminimis can be
+    # corrected after a claim's initial submission -- see AdminEditForm.
+    if include_original_fields and original_benefit_type in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value) \
+            and claim.benefit_type == original_benefit_type:
+        check("apply_deminimis", form.apply_deminimis.data)
+
     if changes:
         reason = (form.correction_reason.data or "").strip()
         if not reason:

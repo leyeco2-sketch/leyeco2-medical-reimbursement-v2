@@ -6,16 +6,22 @@
    GRAND TOTAL row's figures run several digits wider than any single
    employee's own amount, and were wrapping mid-number even in landscape
    at the narrower widths those columns started with (see .print-landscape
-   on .print-sheet below, added for the same "too narrow" reason). #}
+   on .print-sheet below, added for the same "too narrow" reason).
+   Less: Cash Advance is gone -- only a Hospital claim ever draws a cash
+   advance, and Hospital claims never reach Payroll at all (they settle
+   through their cash advance's own Liquidation Form instead), so this
+   column was always "--" here. Date (next to Employee Signature) takes
+   less room than a name/date-generated column would since it's a short,
+   blank fill-in field, not free text. #}
 <colgroup>
   <col style="width:20%">
   <col style="width:11%">
   <col style="width:11%">
   <col style="width:11%">
   <col style="width:11%">
-  <col style="width:12%">
   <col style="width:11%">
-  <col style="width:13%">
+  <col style="width:15%">
+  <col style="width:10%">
 </colgroup>
 {% endmacro %}
 
@@ -45,13 +51,6 @@
     <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
     <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
   </div>
-  {% if grand_total.cash_advance %}
-  <p class="text-muted small text-center mb-2">
-    "Less: Cash Advance" deducts what a Hospital claim already received via a cash advance at filing --
-    Net Pay is only what's still owed. An advance that exceeded the final entitlement is recovered
-    separately via that cash advance's own Liquidation Form, not shown here.
-  </p>
-  {% endif %}
   <hr>
 
   {% for section in sections %}
@@ -66,9 +65,9 @@
         <th class="text-end">Non-Taxable</th>
         <th class="text-end">Taxable</th>
         <th class="text-end">Tax</th>
-        <th class="text-end">Less: Cash Advance</th>
         <th class="text-end">Net Pay</th>
         <th>Employee Signature</th>
+        <th>Date</th>
       </tr>
     </thead>
     <tbody>
@@ -79,8 +78,8 @@
         <td class="text-end">{{ row.nontaxable|money }}</td>
         <td class="text-end">{{ row.taxable|money }}</td>
         <td class="text-end">{{ row.tax|money }}</td>
-        <td class="text-end">{{ row.cash_advance|money if row.cash_advance else '—' }}</td>
         <td class="text-end">{{ row.net|money }}</td>
+        <td>&nbsp;</td>
         <td>&nbsp;</td>
       </tr>
     {% endfor %}
@@ -92,8 +91,8 @@
         <td class="text-end">{{ section.subtotal.nontaxable|money }}</td>
         <td class="text-end">{{ section.subtotal.taxable|money }}</td>
         <td class="text-end">{{ section.subtotal.tax|money }}</td>
-        <td class="text-end">{{ section.subtotal.cash_advance|money if section.subtotal.cash_advance else '—' }}</td>
         <td class="text-end">{{ section.subtotal.net|money }}</td>
+        <td></td>
         <td></td>
       </tr>
     </tfoot>
@@ -112,8 +111,8 @@
       <td class="text-end">{{ grand_total.nontaxable|money }}</td>
       <td class="text-end">{{ grand_total.taxable|money }}</td>
       <td class="text-end">{{ grand_total.tax|money }}</td>
-      <td class="text-end">{{ grand_total.cash_advance|money if grand_total.cash_advance else '—' }}</td>
       <td class="text-end">{{ grand_total.net|money }}</td>
+      <td></td>
       <td></td>
     </tr>
   </table>

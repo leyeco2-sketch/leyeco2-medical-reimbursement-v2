@@ -1104,6 +1104,52 @@ def new():
                     context = _build_workspace_context("new", claim_form_override=form)
                     return render_template("claims/workspace.html", **context)
 
+                amt_raw = (amt_raw or "").replace(",", "").strip()
+                try:
+                    amount = Decimal(amt_raw) if amt_raw else None
+                except Exception:
+                    amount = None
+                if amount is not None and not amount.is_finite():
+                    amount = None
+                if amount is None:
+                    # Leave Amount blank to skip charging this item in THIS
+                    # claim -- same "leave blank to just register" convention
+                    # as the new-items table below. A prescription with
+                    # several medicines doesn't have to be charged in full
+                    # every time; whatever's left blank here just stays
+                    # available for a later claim. Guard against the likely-
+                    # accidental case first, though: someone who filled in
+                    # Qty/Invoice/Brand/Discount clearly meant to charge this
+                    # row and simply lost the Amount.
+                    stray_fields = []
+                    if (raw_qty or "").strip():
+                        stray_fields.append("Qty Claimed")
+                    if (inv_no or "").strip():
+                        stray_fields.append("Invoice No.")
+                    if (inv_date_raw or "").strip():
+                        stray_fields.append("Invoice Date")
+                    if (brand or "").strip():
+                        stray_fields.append("Brand")
+                    try:
+                        stray_discount = Decimal((disc_raw or "0").replace(",", "").strip() or "0")
+                    except Exception:
+                        stray_discount = Decimal("0")
+                    if stray_discount > 0:
+                        stray_fields.append("Discount")
+                    if stray_fields:
+                        flash(
+                            f"Row for '{item.particulars}' has {', '.join(stray_fields)} filled in but no Amount -- "
+                            "enter an Amount to charge this item now, or clear those field(s) to leave it unclaimed.",
+                            "danger",
+                        )
+                        context = _build_workspace_context("new", claim_form_override=form)
+                        return render_template("claims/workspace.html", **context)
+                    continue
+                if amount <= 0:
+                    flash(f"Enter a valid invoice amount for '{item.particulars}'.", "danger")
+                    context = _build_workspace_context("new", claim_form_override=form)
+                    return render_template("claims/workspace.html", **context)
+
                 qty = None
                 if item.max_quantity is not None:
                     raw_qty = (raw_qty or "").strip()
@@ -1121,18 +1167,6 @@ def new():
                         )
                         context = _build_workspace_context("new", claim_form_override=form)
                         return render_template("claims/workspace.html", **context)
-
-                amt_raw = (amt_raw or "").replace(",", "").strip()
-                try:
-                    amount = Decimal(amt_raw) if amt_raw else None
-                except Exception:
-                    amount = None
-                if amount is not None and not amount.is_finite():
-                    amount = None
-                if not amount or amount <= 0:
-                    flash(f"Enter a valid invoice amount for '{item.particulars}'.", "danger")
-                    context = _build_workspace_context("new", claim_form_override=form)
-                    return render_template("claims/workspace.html", **context)
 
                 inv_date = None
                 if (inv_date_raw or "").strip():

@@ -2,11 +2,15 @@
 {% block title %}Payroll Batch #{{ batch.id }} - Reimbursement Form{% endblock %}
 
 {% macro payroll_colgroup() %}
-{# Numeric columns widened at Name's expense (26%->20%) -- a SUBTOTAL or
-   GRAND TOTAL row's figures run several digits wider than any single
-   employee's own amount, and were wrapping mid-number even in landscape
-   at the narrower widths those columns started with (see .print-landscape
-   on .print-sheet below, added for the same "too narrow" reason).
+{# Prints portrait on plain Letter bond paper (the default @page -- no
+   print-landscape/etc. class on .print-sheet below), so these percentages
+   are tuned against that narrower ~7.7in usable width (8.5in - the shared
+   0.4in @page margin on each side), not landscape's ~10.2in. Verified
+   against the actual print font-size/padding/weight that neither a
+   SUBTOTAL/GRAND TOTAL row's own numbers NOR its "GRAND TOTAL — ALL
+   BENEFITS" label (the widest fixed string in the Name column, wider than
+   any realistic per-section subtotal label) wrap at these widths -- Name
+   needed >=25% to keep that label on one line, hence 26% here.
    Less: Cash Advance is gone -- only a Hospital claim ever draws a cash
    advance, and Hospital claims never reach Payroll at all (they settle
    through their cash advance's own Liquidation Form instead), so this
@@ -14,14 +18,14 @@
    less room than a name/date-generated column would since it's a short,
    blank fill-in field, not free text. #}
 <colgroup>
-  <col style="width:20%">
+  <col style="width:26%">
   <col style="width:11%">
   <col style="width:11%">
   <col style="width:11%">
-  <col style="width:11%">
-  <col style="width:11%">
-  <col style="width:15%">
   <col style="width:10%">
+  <col style="width:11%">
+  <col style="width:13%">
+  <col style="width:7%">
 </colgroup>
 {% endmacro %}
 
@@ -31,7 +35,7 @@
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet print-landscape position-relative">
+<div class="print-sheet position-relative">
 
   {% if batch.status != 'draft' %}
   <div class="audit-stamp audit-stamp-audited">

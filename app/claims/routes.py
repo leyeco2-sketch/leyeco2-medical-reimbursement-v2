@@ -516,7 +516,15 @@ def _consolidate_payroll_by_benefit(claims):
                 # a gross-up rather than deducted, so its "Benefit" column is
                 # the grossed-up total (net + tax), not the raw claimed amount,
                 # same convention as the Medical Allowance/HMO print register.
-                benefit = (net + tax) if is_hmo else Decimal(str(snap.get("gross_claimed", 0)))
+                # Every other type: nontaxable + taxable, NOT gross_claimed --
+                # gross_claimed is what the employee originally asked for,
+                # before any ceiling capped it down, so a claim that exceeded
+                # its ceiling showed an inflated "Benefit" here that didn't
+                # reconcile with its own Non-Taxable/Taxable columns (whose
+                # sum is the actually-allowed amount) or with Net Pay. The
+                # excess itself is never reimbursed, so it has no place on a
+                # form about what's actually being paid out.
+                benefit = (net + tax) if is_hmo else (nontaxable + taxable)
                 # A Hospital claim charged to a cash advance already had this
                 # much handed to the employee up front -- shown here so "Net
                 # Pay" (below) is legible as net minus this deduction, not

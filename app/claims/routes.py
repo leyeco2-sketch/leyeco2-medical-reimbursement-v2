@@ -2393,6 +2393,94 @@ def revert_claim(claim_id):
     return redirect(url_for("claims.detail", claim_id=claim.id))
 
 
+@claims_bp.route("/payroll/<int:batch_id>/revert", methods=["POST"])
+@login_required
+@roles_required(Role.AUDIT.value, Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def revert_payroll_batch(batch_id):
+    """Batch-level version of revert_claim's own PAYROLL_GENERATED branch --
+    every claim in a still-draft batch goes back to CHECKED (Audit's
+    approval undone, still Checker-confirmed) and out of the batch, in one
+    action, instead of clicking Revert on each row in turn. Since every
+    claim actually in the batch is removed, the batch itself always ends up
+    empty and is deleted -- unlike a single claim's revert, there's no
+    "recompute the remaining total" case here.
+
+    Same role gate as the single-claim revert's PAYROLL_GENERATED case
+    (Audit/Payroll/Admin/TCO) -- Payroll is the one actually working the
+    batch and may be first to spot something wrong with it as a whole (the
+    wrong claims got swept in, the wrong period), not just one claim in it."""
+    batch = db.session.get(PayrollBatch, batch_id)
+    if not batch:
+        abort(404)
+    if batch.status != "draft":
+        flash("Only a still-draft payroll batch (not yet marked Paid) can be reverted.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+    claims = list(batch.claims)
+    if not claims:
+        db.session.delete(batch)
+        db.session.commit()
+        flash(f"Payroll Batch #{batch.id} was already empty and has been removed.", "success")
+        return redirect(url_for("claims.index", tab="payroll"))
+
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to revert a payroll batch.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+    # Optical & Dental are filed together -- a sibling still sitting in
+    # PAYROLL_GENERATED (whether in THIS batch or, in principle, a
+    # different one generated separately) is reverted alongside its pair,
+    # same convention as revert_claim's own single-claim path. A sibling
+    # already past this stage, or never batched at all, is left untouched.
+    seen_ids = {c.id for c in claims}
+    for claim in list(claims):
+        sibling = _optical_dental_sibling(claim)
+        if sibling and sibling.status == ClaimStatus.PAYROLL_GENERATED.value and sibling.id not in seen_ids:
+            claims.append(sibling)
+            seen_ids.add(sibling.id)
+
+    # A sibling pulled in from another batch (see above) vacates THAT batch,
+    # not this one -- tracked separately so its own total gets recomputed
+    # (or the batch deleted if that was its last claim) same as
+    # revert_claim already does for exactly this situation.
+    other_vacated_batch_ids = set()
+    for claim in claims:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="status",
+            old_value=claim.status, new_value=ClaimStatus.CHECKED.value,
+            reason=reason, corrected_by_id=current_user.id,
+        ))
+        if claim.payroll_batch_id is not None and claim.payroll_batch_id != batch.id:
+            other_vacated_batch_ids.add(claim.payroll_batch_id)
+        claim.payroll_batch_id = None
+        _bank_and_reenter_stage(claim, claim.status, ClaimStatus.CHECKED.value)
+        claim.status = ClaimStatus.CHECKED.value
+        claim.audited_by_id = None
+        claim.audited_at = None
+
+    db.session.delete(batch)
+
+    if other_vacated_batch_ids:
+        db.session.flush()
+        for other_id in other_vacated_batch_ids:
+            other_batch = db.session.get(PayrollBatch, other_id)
+            if not other_batch:
+                continue
+            remaining = other_batch.claims
+            if remaining:
+                other_batch.total_amount = sum(
+                    (Decimal(str(c.payroll_due if c.payroll_due is not None else 0)) for c in remaining),
+                    Decimal("0"),
+                )
+            else:
+                db.session.delete(other_batch)
+
+    db.session.commit()
+    flash(f"Payroll Batch #{batch.id} reverted -- {len(claims)} claim(s) sent back to the Audit Queue.", "success")
+    return redirect(url_for("claims.index", tab="payroll"))
+
+
 @claims_bp.route("/<int:claim_id>/return", methods=["POST"])
 @login_required
 @roles_required(Role.CHECKER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)

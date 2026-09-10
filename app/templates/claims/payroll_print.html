@@ -5,31 +5,34 @@
 {# Prints portrait on plain Letter bond paper (the default @page -- no
    print-landscape/etc. class on .print-sheet below), so these percentages
    are tuned against that narrower ~7.7in usable width (8.5in - the shared
-   0.4in @page margin on each side), not landscape's ~10.2in. Verified
-   against the actual print font-size/padding/weight/letter-spacing (the
-   header row's ALL-CAPS transform comes from the shared .table > thead th
-   rule, not this file, and widens a header word more than a plain-case
-   canvas estimate would suggest) that neither a SUBTOTAL/GRAND TOTAL row's
-   own numbers NOR its "GRAND TOTAL — ALL BENEFITS" label (the widest fixed
-   string in the Name column) wrap at these widths -- Name needed >=25% for
-   that label, hence 26%; Employee Signature's own header needed >=12% to
-   wrap as a clean two-line "EMPLOYEE" / "SIGNATURE" instead of breaking
-   the second word itself across a third line, hence 12% here (taken from
-   Name, 26%->25%, leaving every other column's share untouched).
+   0.4in @page margin on each side), not landscape's ~10.2in.
+
+   Employee Name's real constraint was never actual employee names -- those
+   render in a smaller, non-wrapping font (see .employee-name-cell) that
+   just overflows gracefully on the rare extreme one instead of forcing the
+   column wider. It was the bold SUBTOTAL/GRAND TOTAL row labels: repeating
+   "-- {{ section.label }}" / "-- ALL BENEFITS" on those rows was pure
+   restatement of the section's own <h6> heading directly above the table,
+   but at the full row-label font it needed ~185px to not wrap. Trimmed to
+   just "SUBTOTAL"/"GRAND TOTAL" (verified against the actual print font/
+   padding/weight that neither wraps, nor does any real Name column
+   content, well under 20%) frees that width for Employee Signature, whose
+   own header needed >=12% just to wrap as a clean two-line "EMPLOYEE" /
+   "SIGNATURE" (the ALL-CAPS + letter-spacing transform on .table > thead
+   th, not this file, widens it more than a plain-case estimate suggests)
+   -- 17% here gives it real breathing room, not just the bare minimum.
    Less: Cash Advance is gone -- only a Hospital claim ever draws a cash
    advance, and Hospital claims never reach Payroll at all (they settle
    through their cash advance's own Liquidation Form instead), so this
-   column was always "--" here. Date is a short, blank fill-in field, not
-   free text, but still gets a bit more room than the bare minimum so it
-   doesn't read as an afterthought next to Employee Signature. #}
+   column was always "--" here. #}
 <colgroup>
-  <col style="width:25%">
+  <col style="width:20%">
   <col style="width:11%">
   <col style="width:11%">
   <col style="width:11%">
   <col style="width:10%">
   <col style="width:11%">
-  <col style="width:12%">
+  <col style="width:17%">
   <col style="width:9%">
 </colgroup>
 {% endmacro %}
@@ -95,7 +98,7 @@
     </tbody>
     <tfoot>
       <tr class="fw-bold table-active">
-        <td>SUBTOTAL &mdash; {{ section.label }}</td>
+        <td>SUBTOTAL</td>
         <td class="text-end">{{ section.subtotal.benefit|money }}</td>
         <td class="text-end">{{ section.subtotal.nontaxable|money }}</td>
         <td class="text-end">{{ section.subtotal.taxable|money }}</td>
@@ -115,7 +118,7 @@
   <table class="table table-bordered table-sm print-table payroll-fixed-table">
     {{ payroll_colgroup() }}
     <tr class="fw-bold table-active">
-      <td>GRAND TOTAL &mdash; ALL BENEFITS</td>
+      <td>GRAND TOTAL</td>
       <td class="text-end">{{ grand_total.benefit|money }}</td>
       <td class="text-end">{{ grand_total.nontaxable|money }}</td>
       <td class="text-end">{{ grand_total.taxable|money }}</td>

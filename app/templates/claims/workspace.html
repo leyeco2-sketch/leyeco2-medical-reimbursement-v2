@@ -233,6 +233,9 @@
                           <th>Brand</th>
                           <th>Qty Claimed</th>
                           <th>Amount</th>
+                          <th>Supplier VAT-Registered?</th>
+                          <th>Senior/PWD Discount</th>
+                          <th>Discount</th>
                         </tr>
                       </thead>
                       <tbody id="rxExistingItemsTableBody"></tbody>
@@ -1813,73 +1816,34 @@
   var hospitalConfirmedReimbursedInput = document.getElementById('hospitalConfirmedReimbursedInput');
   if (hospitalConfirmedReimbursedInput) hospitalConfirmedReimbursedInput.addEventListener('input', recomputeHospitalPreview);
 
-  // The "Items on This Prescription" (existing-items) table stays
-  // aggregate-only: a single discount entered once in a totals box below
-  // the table, netted against the sum of row Amounts, with no per-row
-  // Discount field of its own -- mirrors the server's proportional
-  // allocation for that table (last row absorbs the rounding remainder).
-  // The "Medicines / Lab Tests" (new-items) table works differently now --
-  // see recomputeNewItemsTotals() and redistributeDiscount() below, which
-  // have a real per-row Discount column the preparer can edit directly.
-  function computeAggregateDiscountTotals(tableBody, discountInput, els) {
-    var amounts = [];
-    var totalAmount = 0;
-    Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(function (row) {
-      var amountInput = row.querySelector('.rx-amount');
-      if (!amountInput) return;
-      var amt = parseFloat((amountInput.value || '').replace(/,/g, '')) || 0;
-      if (amt > 0) { amounts.push(amt); totalAmount += amt; }
-    });
-    var discount = discountInput
-      ? (parseFloat((discountInput.value || '').replace(/,/g, '')) || 0)
-      : 0;
-    if (discount > totalAmount) discount = totalAmount;
-    var rate = currentEmployeeTaxRate();
-
-    var totalBenefit = 0;
-    var allocatedSoFar = 0;
-    amounts.forEach(function (amt, idx) {
-      var rowDiscount;
-      if (idx === amounts.length - 1) {
-        rowDiscount = discount - allocatedSoFar;
-      } else if (totalAmount > 0) {
-        rowDiscount = Math.round((discount * amt / totalAmount) * 100) / 100;
-      } else {
-        rowDiscount = 0;
-      }
-      allocatedSoFar += rowDiscount;
-      var net = amt - rowDiscount;
-      totalBenefit += net * (1 + rate);
-    });
-    totalBenefit = Math.round(totalBenefit * 100) / 100;
-    var totalClaims = totalAmount - discount;
-
-    if (els.total) els.total.textContent = formatMoney(totalAmount);
-    if (els.claims) els.claims.textContent = formatMoney(totalClaims);
-    return totalBenefit;
-  }
-
-  function recomputeExistingItemsTotal() {
-    return computeAggregateDiscountTotals(rxExistingItemsTableBody, rxExistingItemsDiscountTotalInput, {
-      total: rxExistingItemsTotalAmountEl, claims: rxExistingItemsTotalClaimsEl,
-    });
-  }
-
-  // The "Medicines / Lab Tests" table has a real, editable Discount column
-  // per row (unlike the existing-items table above, which stays
-  // aggregate-only) -- redistributeDiscount() below auto-fills it from the
-  // Less Discount box, proportional to each row's Amount, but the preparer
-  // can then type over any row directly to rebalance it. Totals here are
-  // computed FROM whatever's actually sitting in the row Discount cells
-  // (not re-derived from the aggregate), so a manual per-row edit is always
-  // reflected -- and the Less Discount box is kept in sync as their sum.
-  function recomputeNewItemsTotals() {
+  // Both the "Items on This Prescription" (existing-items) and "Medicines /
+  // Lab Tests" (new-items) tables have a real, editable Discount column per
+  // row (Supplier VAT-Registered?/Senior-PWD Discount can auto-fill it, see
+  // applyScpwdDiscount) -- redistributeDiscountFor() below auto-fills it
+  // from the Less Discount box for whichever table changed, proportional to
+  // each row's Amount, but the preparer can then type over any row directly
+  // to rebalance it. Totals here are computed FROM whatever's actually
+  // sitting in the row Discount cells (not re-derived from the aggregate),
+  // so a manual per-row edit is always reflected -- and the Less Discount
+  // box is kept in sync as their sum. One shared implementation for both
+  // tables (parameterized on which tbody/inputs to read and write) rather
+  // than two near-identical copies that could quietly drift apart.
+  function recomputeItemsTotalsFor(tableBody, discountTotalInput, totalAmountEl, totalClaimsEl) {
+    if (!tableBody) return 0;
     var totalAmount = 0;
     var totalDiscount = 0;
+    // Tracked separately from totalDiscount -- a Senior/PWD row's Discount
+    // cell holds its own statutory 20% figure, not a share of the Less
+    // Discount box (see redistributeDiscountFor's own exclusion of these
+    // rows). Syncing the box to totalDiscount instead of this would leak
+    // the statutory amount into the box, and the next redistribute() would
+    // then treat that inflated figure as the target to split across the
+    // OTHER rows too -- silently over-discounting them.
+    var nonScpwdDiscount = 0;
     var totalBenefit = 0;
     var rate = currentEmployeeTaxRate();
 
-    Array.prototype.slice.call(rxItemsTableBody.querySelectorAll('tr')).forEach(function (row) {
+    Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(function (row) {
       var amountInput = row.querySelector('.rx-amount');
       if (!amountInput) return;
       var amt = parseFloat((amountInput.value || '').replace(/,/g, '')) || 0;
@@ -1888,6 +1852,10 @@
       if (rowDiscount > amt) rowDiscount = amt;
       totalAmount += amt;
       totalDiscount += rowDiscount;
+      var scpwdCheckbox = row.querySelector('.rx-row-scpwd');
+      if (!(scpwdCheckbox && scpwdCheckbox.checked)) {
+        nonScpwdDiscount += rowDiscount;
+      }
       var net = amt - rowDiscount;
       totalBenefit += net * (1 + rate);
     });
@@ -1898,19 +1866,33 @@
     // user is mid-clearing a row's Discount cell (it reads blank -> 0
     // here, same as any other row, so the sum momentarily looks smaller
     // than the target). Otherwise the box itself would already show the
-    // shrunk total by the time focusout's redistributeDiscount() runs,
+    // shrunk total by the time focusout's redistributeDiscountFor() runs,
     // and it would redistribute that wrong, already-reduced number
     // instead of the target the preparer actually entered.
     var activeIsBlankRowDiscount = document.activeElement
       && document.activeElement.classList
       && document.activeElement.classList.contains('rx-row-discount')
       && (document.activeElement.value || '').trim() === '';
-    if (rxItemsDiscountTotalInput && document.activeElement !== rxItemsDiscountTotalInput && !activeIsBlankRowDiscount) {
-      rxItemsDiscountTotalInput.value = formatMoney(totalDiscount);
+    if (discountTotalInput && document.activeElement !== discountTotalInput && !activeIsBlankRowDiscount) {
+      discountTotalInput.value = formatMoney(nonScpwdDiscount);
     }
-    if (rxItemsTotalAmountEl) rxItemsTotalAmountEl.textContent = formatMoney(totalAmount);
-    if (rxItemsTotalClaimsEl) rxItemsTotalClaimsEl.textContent = formatMoney(totalClaims);
+    if (totalAmountEl) totalAmountEl.textContent = formatMoney(totalAmount);
+    if (totalClaimsEl) totalClaimsEl.textContent = formatMoney(totalClaims);
     return totalBenefit;
+  }
+
+  function recomputeExistingItemsTotal() {
+    return recomputeItemsTotalsFor(
+      rxExistingItemsTableBody, rxExistingItemsDiscountTotalInput,
+      rxExistingItemsTotalAmountEl, rxExistingItemsTotalClaimsEl
+    );
+  }
+
+  function recomputeNewItemsTotals() {
+    return recomputeItemsTotalsFor(
+      rxItemsTableBody, rxItemsDiscountTotalInput,
+      rxItemsTotalAmountEl, rxItemsTotalClaimsEl
+    );
   }
 
   // Splits the Less Discount box's current value across every row,
@@ -1967,9 +1949,9 @@
   // not a share of this separate invoice-level discount, so it's left alone
   // here and its Amount doesn't count toward the other rows' proportional
   // split either.
-  function redistributeDiscount() {
-    if (!rxItemsTableBody) return;
-    var rows = Array.prototype.slice.call(rxItemsTableBody.querySelectorAll('tr'));
+  function redistributeDiscountFor(tableBody, discountTotalInput) {
+    if (!tableBody) return;
+    var rows = Array.prototype.slice.call(tableBody.querySelectorAll('tr'));
 
     var included = [];
     rows.forEach(function (row) {
@@ -1984,8 +1966,8 @@
     });
 
     var includedTotal = included.reduce(function (sum, r) { return sum + r.amount; }, 0);
-    var target = rxItemsDiscountTotalInput
-      ? (parseFloat((rxItemsDiscountTotalInput.value || '').replace(/,/g, '')) || 0)
+    var target = discountTotalInput
+      ? (parseFloat((discountTotalInput.value || '').replace(/,/g, '')) || 0)
       : 0;
     if (target > includedTotal) target = includedTotal;
 
@@ -2004,6 +1986,9 @@
     });
     recomputeRxTotal();
   }
+
+  function redistributeDiscount() { redistributeDiscountFor(rxItemsTableBody, rxItemsDiscountTotalInput); }
+  function redistributeExistingDiscount() { redistributeDiscountFor(rxExistingItemsTableBody, rxExistingItemsDiscountTotalInput); }
 
   // Mirrors app/tax.py's MEDICAL/HOSPITAL branch (_medical_hospital_split)
   // exactly, same as recomputeHospitalPreview above: the grossed-up total
@@ -2106,9 +2091,19 @@
       '<td><input type="text" class="form-control form-control-sm rx-invoice-input" name="rx_existing_invoice_number"></td>' +
       '<td><input type="date" class="form-control form-control-sm" name="rx_existing_invoice_date"></td>' +
       '<td><input type="text" class="form-control form-control-sm rx-brand-input" name="rx_existing_brand"></td>' +
+      // readonly, not disabled, when there's no max_quantity to track --
+      // a disabled input is dropped from the form entirely, which would
+      // shift every OTHER row's rx_existing_quantities out of alignment
+      // with its own rx_existing_item_ids on submit (the two are zipped
+      // together server-side, positionally) the moment any row in the
+      // charged set lacks quantity tracking -- e.g. a plain consultation
+      // fee alongside metered medicines.
       '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm rx-qty-input" name="rx_existing_quantities"' +
-      (item.max_quantity === null ? ' disabled' : ' max="' + item.available_quantity + '" title="Maximum: ' + item.available_quantity + '"') + '></td>' +
-      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_existing_amount"></td>';
+      (item.max_quantity === null ? ' readonly' : ' max="' + item.available_quantity + '" title="Maximum: ' + item.available_quantity + '"') + '></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_existing_amount"></td>' +
+      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_existing_supplier_vat_registered" value="yes" title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
+      '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-scpwd" name="rx_existing_is_senior_pwd" value="yes" title="Applies the statutory 20% Senior Citizen / PWD discount (RA 9994 / RA 10754) to this item and auto-fills the Discount cell -- uncheck to enter a discount manually instead."></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"></td>';
     return row;
   }
 
@@ -2236,38 +2231,52 @@
     el.value = formatMoney(num);
   }
 
+  // Resolves which of the two prescription-item tables (or its own Less
+  // Discount box) an event target belongs to, so the input/change/focusout
+  // handlers below can run one shared body against whichever table actually
+  // changed instead of two parallel copies.
+  function rxRedistributeForTarget(target) {
+    if (target.id === 'rxItemsDiscountTotalInput' || (target.closest && target.closest('#rxItemsTableBody'))) {
+      return redistributeDiscount;
+    }
+    if (target.id === 'rxExistingItemsDiscountTotalInput' || (target.closest && target.closest('#rxExistingItemsTableBody'))) {
+      return redistributeExistingDiscount;
+    }
+    return null;
+  }
+
   if (medicalFields) {
     addRxItemRow();  // start with one blank medicine/test row so the table isn't empty
     applyRxChargeMode();
     refreshControlNumberOptions();
     medicalFields.addEventListener('input', function (e) {
       var target = e.target;
-      var inNewItemsTable = target.closest && target.closest('#rxItemsTableBody');
-      if (target.classList.contains('rx-amount') || target.id === 'rxItemsDiscountTotalInput') {
-        // New-items Amount changes or an edit to the Less Discount box both
-        // re-split the discount across rows from scratch (see
-        // redistributeDiscount's own comment on why this overwrites manual
-        // per-row edits rather than trying to preserve them).
-        if (inNewItemsTable || target.id === 'rxItemsDiscountTotalInput') {
-          if (inNewItemsTable && target.classList.contains('rx-amount')) {
+      var redistribute = rxRedistributeForTarget(target);
+      if (target.classList.contains('rx-amount') || target.classList.contains('rx-discount-total-input')) {
+        // An Amount change or an edit to that table's Less Discount box
+        // both re-split the discount across that table's own rows from
+        // scratch (see redistributeDiscountFor's own comment on why this
+        // overwrites manual per-row edits rather than trying to preserve
+        // them).
+        if (redistribute) {
+          if (target.classList.contains('rx-amount')) {
             // Keep a Senior/PWD-checked row's own Discount cell (excluded
             // from the split below) in sync with its just-edited Amount.
             var amountRow = target.closest('tr');
             var amountRowScpwd = amountRow ? amountRow.querySelector('.rx-row-scpwd') : null;
             if (amountRowScpwd && amountRowScpwd.checked) applyScpwdDiscount(amountRow);
           }
-          redistributeDiscount();
+          redistribute();
         } else {
           recomputeRxTotal();
         }
-      } else if (target.classList.contains('rx-row-discount') || target.classList.contains('rx-discount-total-input')) {
-        // A row's own Discount cell edited directly, or the existing-items
-        // aggregate box -- just keep totals live while typing. Whether a
-        // cleared-to-blank row should reallocate its share to the other
-        // rows is decided on blur (see focusout below), not on every
-        // keystroke -- otherwise clearing a cell to retype a new number
-        // would trigger a reallocation to other rows before the new digits
-        // even landed.
+      } else if (target.classList.contains('rx-row-discount')) {
+        // A row's own Discount cell edited directly -- just keep totals
+        // live while typing. Whether a cleared-to-blank row should
+        // reallocate its share to the other rows is decided on blur (see
+        // focusout below), not on every keystroke -- otherwise clearing a
+        // cell to retype a new number would trigger a reallocation to
+        // other rows before the new digits even landed.
         recomputeRxTotal();
       }
       if (target.classList.contains('rx-qty-input')) {
@@ -2284,6 +2293,7 @@
       if (e.target.classList.contains('rx-row-scpwd')) {
         var scpwdRow = e.target.closest('tr');
         var scpwdDiscountInput = scpwdRow ? scpwdRow.querySelector('.rx-row-discount') : null;
+        var scpwdRedistribute = rxRedistributeForTarget(e.target);
         if (scpwdDiscountInput) {
           if (e.target.checked) {
             applyScpwdDiscount(scpwdRow);
@@ -2293,7 +2303,7 @@
           } else {
             scpwdDiscountInput.readOnly = false;
             scpwdDiscountInput.classList.remove('bg-light');
-            redistributeDiscount();  // rejoin the normal proportional Less-Discount split
+            if (scpwdRedistribute) scpwdRedistribute();  // rejoin the normal proportional Less-Discount split
           }
         }
       }
@@ -2318,12 +2328,13 @@
     });
     medicalFields.addEventListener('focusout', function (e) {
       if (e.target.classList.contains('rx-money-input')) formatMoneyOnBlur(e.target);
-      // Leaving a new-items row's Discount cell still blank (the user
-      // cleared it and moved on, rather than clearing it to type something
-      // else) is the actual "delete this row's discount" signal --
-      // reallocate its share to the other rows now, once the edit is done.
+      // Leaving a row's Discount cell still blank (the user cleared it and
+      // moved on, rather than clearing it to type something else) is the
+      // actual "delete this row's discount" signal -- reallocate its share
+      // to the other rows in the SAME table now, once the edit is done.
       if (e.target.classList.contains('rx-row-discount') && (e.target.value || '').trim() === '') {
-        redistributeDiscount();
+        var focusoutRedistribute = rxRedistributeForTarget(e.target);
+        if (focusoutRedistribute) focusoutRedistribute();
       }
     });
   }

@@ -1080,10 +1080,16 @@ def new():
             existing_invoice_dates = request.form.getlist("rx_existing_invoice_date")
             existing_brands = request.form.getlist("rx_existing_brand")
             existing_amounts = request.form.getlist("rx_existing_amount")
+            # Real per-row Discount, like rx_item_discount below -- the
+            # Supplier VAT-Registered?/Senior-PWD Discount checkboxes that
+            # can auto-fill it are JS-only (see workspace.html's
+            # applyScpwdDiscount): whatever value lands here is trusted as
+            # the actual discount, the same way it already is for new items.
+            existing_discounts = request.form.getlist("rx_existing_discount")
 
-            for raw_id, raw_qty, inv_no, inv_date_raw, brand, amt_raw in zip(
+            for raw_id, raw_qty, inv_no, inv_date_raw, brand, amt_raw, disc_raw in zip(
                 existing_item_ids, existing_quantities, existing_invoice_numbers,
-                existing_invoice_dates, existing_brands, existing_amounts
+                existing_invoice_dates, existing_brands, existing_amounts, existing_discounts
             ):
                 raw_id = (raw_id or "").strip()
                 if not raw_id or not raw_id.isdigit():
@@ -1135,53 +1141,27 @@ def new():
                     except ValueError:
                         inv_date = None
 
-                rx_charges.append({
-                    "item": item, "quantity_claimed": qty, "invoice_number": (inv_no or "").strip() or None,
-                    "invoice_date": inv_date, "brand": (brand or "").strip() or None,
-                    "amount": amount,
-                })
-
-            if rx_charges:
-                # This table stays aggregate-only: one discount entered once for
-                # the whole "Items on This Prescription" table, allocated across
-                # rows here proportional to each row's Amount (last row absorbs
-                # the rounding remainder) purely so each ClaimPrescriptionCharge
-                # still carries its own discount/gross_benefit for the itemized
-                # audit trail. The "Medicines / Lab Tests" (new-items) table
-                # below has moved to a real per-row Discount field instead --
-                # see the rx_item_discount handling further down.
-                existing_discount_raw = (request.form.get("rx_existing_items_discount_total") or "").replace(",", "").strip()
+                disc_raw = (disc_raw or "").replace(",", "").strip()
                 try:
-                    existing_discount_total = Decimal(existing_discount_raw) if existing_discount_raw else Decimal("0")
+                    discount = Decimal(disc_raw) if disc_raw else Decimal("0")
                 except Exception:
-                    existing_discount_total = Decimal("0")
-                if existing_discount_total < 0:
-                    existing_discount_total = Decimal("0")
-
-                existing_amount_total = sum((row["amount"] for row in rx_charges), Decimal("0"))
-                if existing_discount_total > existing_amount_total:
-                    flash(
-                        f"Less Discount ({existing_discount_total}) cannot exceed the total Amount of the "
-                        f"items charged ({existing_amount_total}).",
-                        "danger",
-                    )
+                    discount = Decimal("0")
+                if not discount.is_finite():
+                    discount = Decimal("0")
+                if discount < 0:
+                    discount = Decimal("0")
+                if discount > amount:
+                    flash(f"Discount for '{item.particulars}' ({discount}) cannot exceed its Amount ({amount}).", "danger")
                     context = _build_workspace_context("new", claim_form_override=form)
                     return render_template("claims/workspace.html", **context)
 
-                allocated_so_far = Decimal("0")
-                for idx, row in enumerate(rx_charges):
-                    if idx == len(rx_charges) - 1:
-                        row_discount = existing_discount_total - allocated_so_far
-                    elif existing_amount_total > 0:
-                        row_discount = (existing_discount_total * row["amount"] / existing_amount_total).quantize(
-                            Decimal("0.01"), rounding=ROUND_HALF_UP
-                        )
-                    else:
-                        row_discount = Decimal("0")
-                    allocated_so_far += row_discount
-                    row["discount"] = row_discount
-                    row["gross_benefit"] = compute_gross_benefit(row["amount"], row_discount, employee_tax_rate)
-                    rx_net_pairs.append((row["amount"], row_discount))
+                rx_charges.append({
+                    "item": item, "quantity_claimed": qty, "invoice_number": (inv_no or "").strip() or None,
+                    "invoice_date": inv_date, "brand": (brand or "").strip() or None,
+                    "amount": amount, "discount": discount,
+                    "gross_benefit": compute_gross_benefit(amount, discount, employee_tax_rate),
+                })
+                rx_net_pairs.append((amount, discount))
 
             particulars_list = request.form.getlist("rx_item_particulars")
             dosage_list = request.form.getlist("rx_item_dosage_per_day")

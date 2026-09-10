@@ -2,14 +2,19 @@
 {% block title %}Payroll Batch #{{ batch.id }} - Reimbursement Form{% endblock %}
 
 {% macro payroll_colgroup() %}
+{# Numeric columns widened at Name's expense (26%->20%) -- a SUBTOTAL or
+   GRAND TOTAL row's figures run several digits wider than any single
+   employee's own amount, and were wrapping mid-number even in landscape
+   at the narrower widths those columns started with (see .print-landscape
+   on .print-sheet below, added for the same "too narrow" reason). #}
 <colgroup>
-  <col style="width:26%">
-  <col style="width:10%">
-  <col style="width:10%">
-  <col style="width:10%">
-  <col style="width:10%">
+  <col style="width:20%">
   <col style="width:11%">
-  <col style="width:10%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:11%">
+  <col style="width:12%">
+  <col style="width:11%">
   <col style="width:13%">
 </colgroup>
 {% endmacro %}
@@ -20,7 +25,7 @@
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet position-relative">
+<div class="print-sheet print-landscape position-relative">
 
   {% if batch.status != 'draft' %}
   <div class="audit-stamp audit-stamp-audited">

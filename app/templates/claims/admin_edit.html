@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Admin Edit Claim #{{ claim.id }}{% endblock %}
 {% block content %}
-<h3 class="fw-bold"><i class="bi bi-shield-lock-fill me-2"></i>Admin Edit &mdash; Claim #{{ claim.id }} ({{ claim.employee.full_name }})</h3>
+<h3 class="fw-bold"><i class="bi bi-shield-lock-fill me-2"></i>Admin Edit &mdash; Claim #{{ claim.id }} ({{ claim.patient_name if claim.is_chargeable_to_office and claim.patient_name else claim.employee.full_name }})</h3>
 <p class="text-muted">Full override access. A reason is required for any change.</p>
 
 <div class="card">
@@ -192,6 +192,15 @@
         <div class="card-body">
           <h6 class="fw-bold mb-2"><i class="bi bi-hospital me-1"></i>Hospitalization Details</h6>
           <p class="text-muted small">Exactly what the Preparer entered on the Hospitalization Reimbursement Form.</p>
+          <p class="mb-2">
+            <strong>Chargeable to Office:</strong>
+            {% if claim.is_chargeable_to_office %}
+            <span class="badge bg-info text-dark">Yes -- fully tax-exempt, does not reduce ceiling</span>
+            {% else %}
+            No -- charged to {{ claim.employee.full_name }}'s own benefit
+            {% endif %}
+            <span class="text-muted small">(set at filing, not editable here)</span>
+          </p>
           <div class="mb-2">
             <label class="form-label">Name of Patient</label>
             {{ form.patient_name(class="form-control") }}

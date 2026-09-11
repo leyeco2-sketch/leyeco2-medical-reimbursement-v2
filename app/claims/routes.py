@@ -931,8 +931,24 @@ def new():
         return redirect(url_for("employees.new"))
 
     if form.validate_on_submit():
-        employee = db.session.get(Employee, form.employee_id.data)
         bt = form.benefit_type.data
+        # Read directly from raw form data, ahead of the Hospital-specific
+        # block further down, so it can decide how `employee` itself gets
+        # resolved -- employee_id's own DataRequired was relaxed to Optional
+        # specifically for this case (see ClaimForm).
+        is_chargeable_to_office = bt == BenefitType.HOSPITAL.value and bool(request.form.get("chargeable_to_office"))
+        if is_chargeable_to_office:
+            employee = Employee.get_office_placeholder(created_by_id=current_user.id)
+        else:
+            if not form.employee_id.data:
+                flash("Select an employee.", "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
+            employee = db.session.get(Employee, form.employee_id.data)
+            if not employee:
+                flash("Select a valid employee.", "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
 
         description_items = []
         if bt == BenefitType.OPTICAL.value:
@@ -961,7 +977,6 @@ def new():
         hospital_gross_benefit = None
         hospital_charge_rows = []  # dicts: date, invoice_number, supplier_name, particulars, amount
         hospital_total_claim = Decimal("0")
-        is_chargeable_to_office = False
         if bt == BenefitType.HOSPITAL.value:
             if not (form.patient_name.data and form.patient_name.data.strip()):
                 flash("Name of Patient is required for a Hospitalization claim.", "danger")
@@ -1021,7 +1036,8 @@ def new():
             # needs a Cash Advance like every other Hospital claim: every
             # Hospital claim must be tied to a specific CV before it can be
             # posted at all, whether or not it's also Chargeable to Office.
-            is_chargeable_to_office = bool(request.form.get("chargeable_to_office"))
+            # (is_chargeable_to_office itself is already resolved above --
+            # employee resolution needed to know it first.)
             # Preparer's choice of whether this claim may draw on the shared
             # de-minimis pool at all -- unchecked forces the whole claim
             # taxable and leaves the pool untouched for other claims (see

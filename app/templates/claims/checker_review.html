@@ -286,7 +286,7 @@
 {% block content %}
 <h3 class="fw-bold"><i class="bi bi-clipboard-check-fill me-2"></i>
   {% if linked_claim %}Check Optical &amp; Dental Claim{% else %}Check Claim #{{ claim.id }}{% endif %}
-  &mdash; {{ claim.employee.full_name }}
+  &mdash; {{ claim.patient_name if claim.is_chargeable_to_office and claim.patient_name else claim.employee.full_name }}
 </h3>
 <p class="text-muted">Confirm computation accuracy, ceiling/limit compliance, and supporting documents. Correct any field directly if needed. A reason is required for any change; leave everything as-is and submit to simply confirm and send to the Audit Queue.</p>
 

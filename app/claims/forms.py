@@ -18,7 +18,13 @@ class MultiCheckboxField(SelectMultipleField):
 
 
 class ClaimForm(FlaskForm):
-    employee_id = SelectField("Employee", coerce=int, validators=[DataRequired()])
+    # Optional at the WTForms level, not DataRequired -- a Hospital claim
+    # marked Chargeable to Office skips employee selection entirely (see
+    # claims.new), posting under the reserved non-employee placeholder
+    # instead. Every other benefit type (and a non-office Hospital claim)
+    # still requires a real one, enforced in claims.new's own route body,
+    # same pattern amount_claimed already uses below.
+    employee_id = SelectField("Employee", coerce=int, validators=[Optional()])
     benefit_type = SelectField("Benefit Type", choices=BenefitType.choices(), validators=[DataRequired()])
     claim_year = IntegerField(
         "Claim Year", validators=[DataRequired(), NumberRange(min=2000, max=2100)],

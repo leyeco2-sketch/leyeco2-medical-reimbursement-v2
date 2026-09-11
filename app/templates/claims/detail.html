@@ -265,7 +265,7 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="fw-bold"><i class="bi bi-file-earmark-text-fill me-2"></i>
     {% if linked_claim %}Optical &amp; Dental Claim{% else %}Claim #{{ claim.id }}{% endif %}
-    &mdash; {{ claim.employee.full_name }}
+    &mdash; {{ claim.patient_name if claim.is_chargeable_to_office and claim.patient_name else claim.employee.full_name }}
   </h3>
   <div class="d-flex align-items-center gap-2">
     {% if current_user.role in ['admin', 'tax_compliance'] and claim.status in ['payroll_generated', 'paid', 'closed'] %}

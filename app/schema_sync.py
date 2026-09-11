@@ -57,6 +57,7 @@ ADDITIVE_COLUMNS = [
     ("claims", "apply_deminimis", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("prescription_corrections", "old_prescribed_period_days", "INTEGER"),
     ("prescription_corrections", "new_prescribed_period_days", "INTEGER"),
+    ("employees", "is_non_employee_placeholder", "BOOLEAN NOT NULL DEFAULT FALSE"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

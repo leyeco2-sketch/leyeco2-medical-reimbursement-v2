@@ -18,8 +18,29 @@ employees_bp = Blueprint("employees", __name__, url_prefix="/employees")
 @employees_bp.route("/")
 @login_required
 def index():
-    employees = Employee.query.order_by(Employee.surname, Employee.first_name).all()
+    # Deliberately plain Employee.query, not active_query() -- this roster
+    # still needs to include retired employees (shown with a Retired
+    # status badge), just never the reserved Charge to Office placeholder,
+    # which isn't a person at all. Reached instead through its own link --
+    # see charge_to_office below.
+    employees = Employee.query.filter_by(is_non_employee_placeholder=False) \
+        .order_by(Employee.surname, Employee.first_name).all()
     return render_template("employees/list.html", employees=employees)
+
+
+@employees_bp.route("/charge-to-office")
+@login_required
+def charge_to_office():
+    """Entry point for the reserved non-employee record every Chargeable to
+    Office Hospital claim posts under (see Employee.get_office_placeholder)
+    -- deliberately not reachable through the roster above, since it isn't
+    a real employee. Redirects into the same detail() view every other
+    employee's ledger uses; get_office_placeholder creates the record on
+    first use, so this works even before any office-charged claim has ever
+    been filed."""
+    placeholder = Employee.get_office_placeholder(created_by_id=current_user.id)
+    db.session.commit()
+    return redirect(url_for("employees.detail", employee_id=placeholder.id))
 
 
 def _find_possible_duplicates(form, exclude_id=None):
@@ -75,6 +96,9 @@ def edit(employee_id):
     if not employee:
         flash("Employee not found.", "danger")
         return redirect(url_for("employees.index"))
+    if employee.is_non_employee_placeholder:
+        flash("The Charge to Office record is system-managed and can't be edited.", "danger")
+        return redirect(url_for("employees.detail", employee_id=employee.id))
 
     form = EmployeeForm(obj=employee)
     duplicates = []
@@ -106,6 +130,12 @@ def retire(employee_id):
     if not employee:
         flash("Employee not found.", "danger")
         return redirect(url_for("employees.index"))
+    if employee.is_non_employee_placeholder:
+        # Retiring wouldn't actually stop anything -- get_office_placeholder
+        # looks this record up directly by its own flag, bypassing the
+        # retired/active check active_query() applies to everyone else.
+        flash("The Charge to Office record can't be retired -- it's excluded from every employee picker already.", "danger")
+        return redirect(url_for("employees.detail", employee_id=employee.id))
     employee.retired_at = datetime.utcnow()
     employee.retired_by_id = current_user.id
     db.session.commit()
@@ -153,6 +183,12 @@ def delete(employee_id):
     if not employee:
         flash("Employee not found.", "danger")
         return redirect(url_for("employees.index"))
+    if employee.is_non_employee_placeholder:
+        # Deleting it while empty wouldn't corrupt anything (get_office_placeholder
+        # just creates a fresh one on the next Chargeable to Office claim), but
+        # there's no legitimate reason to delete a system-managed reserved record.
+        flash("The Charge to Office record is system-managed and can't be deleted.", "danger")
+        return redirect(url_for("employees.detail", employee_id=employee.id))
 
     claim_count, rx_count, adjustment_count = _employee_history_counts(employee)
     if claim_count or rx_count or adjustment_count:

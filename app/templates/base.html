@@ -16,7 +16,6 @@
 {% if current_user.is_authenticated %}
 {% set top_nav_items = [
   ('dashboard.index', url_for('dashboard.index'), 'bi-speedometer2', 'Dashboard', true),
-  ('employees.', url_for('employees.index'), 'bi-people-fill', 'Employee Ledger', true),
 ] %}
 {% set bottom_nav_items = [
   ('reports.employee_benefit_summary', url_for('reports.employee_benefit_summary'), 'bi-bar-chart-fill', 'Benefit Summary Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
@@ -28,6 +27,15 @@
 {% set on_registered_claims = active_tab is defined and active_tab == 'all' %}
 {% set on_process_claims = active_tab is defined and active_tab in ('checker', 'audit', 'payroll', 'returned') %}
 {% set nav_visibility = claims_nav_visibility|default({}) %}
+{# employee (when defined) is whichever record the current page is showing --
+   detail/edit all pass it in, list/new don't. Charge to Office and a real
+   employee's ledger share the exact same employees.detail endpoint, so
+   telling the two submenu items apart needs the record itself, not just
+   the endpoint name. #}
+{% set on_employee_pages = request.endpoint and request.endpoint.startswith('employees.') %}
+{% set viewing_office_placeholder = employee is defined and employee and employee.is_non_employee_placeholder %}
+{% set on_charge_to_office = on_employee_pages and (request.endpoint == 'employees.charge_to_office' or viewing_office_placeholder) %}
+{% set on_regular_employees = on_employee_pages and not on_charge_to_office %}
 
 <nav class="navbar navbar-dark app-mobile-topbar d-lg-none">
   <div class="container-fluid">
@@ -71,6 +79,27 @@
         </li>
         {% endif %}
         {% endfor %}
+
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center {{ 'active' if on_employee_pages }}" href="#employeeLedgerSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_employee_pages else 'false' }}" aria-controls="employeeLedgerSubmenu">
+            <i class="bi bi-people-fill me-2"></i>Employee Ledger
+            <i class="bi bi-chevron-down ms-auto app-nav-chevron"></i>
+          </a>
+          <div class="collapse {{ 'show' if on_employee_pages }}" id="employeeLedgerSubmenu">
+            <ul class="nav flex-column app-sidebar-submenu">
+              <li class="nav-item">
+                <a class="nav-link {{ 'active' if on_regular_employees }}" href="{{ url_for('employees.index') }}">
+                  <i class="bi bi-person-fill me-1"></i>Regular Employee
+                </a>
+              </li>
+              <li class="nav-item">
+                <a class="nav-link {{ 'active' if on_charge_to_office }}" href="{{ url_for('employees.charge_to_office') }}">
+                  <i class="bi bi-building me-1"></i>Charge to Office
+                </a>
+              </li>
+            </ul>
+          </div>
+        </li>
 
         <li class="nav-item">
           <a class="nav-link d-flex align-items-center {{ 'active' if on_claims_page }}" href="#claimsSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_claims_page else 'false' }}" aria-controls="claimsSubmenu">

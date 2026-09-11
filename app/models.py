@@ -247,6 +247,15 @@ class Employee(db.Model):
     retired_at = db.Column(db.DateTime, nullable=True)
     retired_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
 
+    # The one reserved, non-person Employee row a Hospital claim marked
+    # Chargeable to Office posts under when there's no real employee to
+    # charge it to (an irregular/non-employee patient -- a board member, a
+    # dependent with no employee link, etc). See get_office_placeholder.
+    # Never a real person, so it's excluded from active_query() (every
+    # employee-picker) and from employees.index()'s roster, and reached
+    # only through its own "Charge to Office" ledger link.
+    is_non_employee_placeholder = db.Column(db.Boolean, nullable=False, default=False)
+
     created_by = db.relationship("User", foreign_keys=[created_by_id])
     retired_by = db.relationship("User", foreign_keys=[retired_by_id])
     claims = db.relationship("Claim", back_populates="employee", order_by="Claim.prepared_at")
@@ -267,8 +276,34 @@ class Employee(db.Model):
         detection, ...) needs to exclude retired employees the same way --
         route through this instead of repeating `Employee.retired_at.is_(None)`
         by hand, which is easy to forget on a new call site (it was missed
-        once already on the recurring-benefit batch route)."""
-        return cls.query.filter(cls.retired_at.is_(None))
+        once already on the recurring-benefit batch route). Also excludes
+        the reserved Charge to Office placeholder (see
+        is_non_employee_placeholder) -- it's never a real employee to pick
+        for anything, including a normal (non-office) Hospital claim."""
+        return cls.query.filter(cls.retired_at.is_(None), cls.is_non_employee_placeholder.is_(False))
+
+    @classmethod
+    def get_office_placeholder(cls, created_by_id=None):
+        """Fetches the single reserved non-employee record a Chargeable to
+        Office Hospital claim posts under instead of a real employee (see
+        claims.new's Hospital branch) -- created on first use rather than
+        seeded up front, so a fresh database never carries it until it's
+        actually needed. Position/department/tax_rate are all placeholders
+        themselves: this record is never charged anything tax- or
+        ceiling-relevant (see app/tax.py's is_chargeable_to_office
+        carve-out), so none of those fields do any real work."""
+        placeholder = cls.query.filter_by(is_non_employee_placeholder=True).first()
+        if placeholder:
+            return placeholder
+        placeholder = cls(
+            surname="NON-EMPLOYEE", first_name="CHARGED TO OFFICE", middle_initial="",
+            position="N/A", department="N/A", tax_rate=Decimal("0"),
+            date_of_enrollment=date.today(), is_non_employee_placeholder=True,
+            created_by_id=created_by_id,
+        )
+        db.session.add(placeholder)
+        db.session.flush()
+        return placeholder
 
     def __repr__(self):
         return f"<Employee {self.full_name}>"

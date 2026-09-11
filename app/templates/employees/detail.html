@@ -26,7 +26,13 @@
     {% endif %}
   </div>
   <div class="d-flex align-items-center gap-2">
-    {% if current_user.role in ['admin', 'tax_compliance'] %}
+    {# Edit/Retire/Reactivate/Delete are all no-ops or actively misleading
+       for the Charge to Office placeholder: Retire wouldn't stop new
+       office-charged claims from still posting to it (get_office_placeholder
+       looks it up directly, bypassing the retired/active check entirely),
+       and there's no legitimate reason to rename or delete a system-managed
+       reserved record. This page is purely informational for it. #}
+    {% if current_user.role in ['admin', 'tax_compliance'] and not employee.is_non_employee_placeholder %}
       <a class="btn btn-outline-secondary btn-sm fw-bold" href="{{ url_for('employees.edit', employee_id=employee.id) }}">
         <i class="bi bi-pencil-square"></i> Edit
       </a>
@@ -67,6 +73,13 @@
 
 {% if not config %}
 <div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
+{% elif employee.is_non_employee_placeholder %}
+{# The Charge to Office placeholder never accrues ceiling/pool usage at
+   all (see app/tax.py's is_chargeable_to_office carve-out) -- the
+   de-minimis pool, Benefit Totals, and per-type breakdown below would
+   only ever show zeroes for it, so they're skipped entirely; only the
+   Chargeable to Office table and Claim History (both further down)
+   actually mean anything on this page. #}
 {% else %}
 <div class="card mb-3">
   <div class="card-body">
@@ -203,6 +216,10 @@
   </tbody>
 </table>
 
+{% if not employee.is_non_employee_placeholder %}
+{# Chargeable to Office is Hospital-only -- the placeholder never has a
+   Medical claim (or any prescription) charged against it, so this whole
+   registry would only ever read "No prescriptions on file". #}
 <h5 class="fw-bold mt-4"><i class="bi bi-capsule me-2"></i>Prescription Registry</h5>
 <p class="text-muted small">
   Every Medical claim is charged against a prescription item here. Max Limit is computed from dosage
@@ -318,4 +335,5 @@
   </tbody>
 </table>
 </div>
+{% endif %}
 {% endblock %}

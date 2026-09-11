@@ -125,7 +125,7 @@
             <div class="card claim-header-card mb-3">
               <div class="card-body">
                 <div class="row g-2">
-                  <div class="col-md-7 position-relative">
+                  <div class="col-md-7 position-relative" id="employeeFieldCol">
                     <label class="form-label claim-field-label" for="employeeSearchInput">Employee</label>
                     <div class="input-group claim-icon-field">
                       <span class="input-group-text"><i class="bi bi-person"></i></span>
@@ -133,6 +133,10 @@
                     </div>
                     {{ new_claim_form.employee_id(class="form-select d-none") }}
                     <div id="employeeSearchSuggestions" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; max-height:240px; overflow-y:auto; display:none;"></div>
+                    <div id="employeeFieldOfficeNote" class="form-text d-none">
+                      <i class="bi bi-building"></i> Not required -- this claim is Chargeable to Office, so it's
+                      posted under a shared "Charge to Office" record instead of any specific employee.
+                    </div>
                   </div>
                   <div class="col-md-5">
                     <label class="form-label claim-field-label">Claim Year</label>
@@ -1084,7 +1088,7 @@
                 {% set c = charge.claim %}
                 <tr class="{{ 'text-muted' if c.is_cancelled else '' }}">
                   <td>{{ c.form_number or '—' }}</td>
-                  <td>{{ c.employee.full_name }}</td>
+                  <td>{{ 'Charge to Office' if c.is_chargeable_to_office else c.employee.full_name }}</td>
                   <td>{{ c.patient_name or '—' }}</td>
                   <td class="text-end">{{ charge.amount|money }}</td>
                   <td><span class="badge {{ 'bg-danger' if c.is_cancelled else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td>
@@ -1710,12 +1714,50 @@
   var hospitalCashAdvanceGroup = document.getElementById('hospitalCashAdvanceGroup');
   if (hospitalApplyDeminimis) hospitalApplyDeminimis.addEventListener('change', function () { recomputeHospitalPreview(); });
 
+  var employeeInputGroup = document.querySelector('#employeeFieldCol .input-group');
+  var employeeSearchSuggestionsEl = document.getElementById('employeeSearchSuggestions');
+  var employeeFieldOfficeNote = document.getElementById('employeeFieldOfficeNote');
+  var hospitalAvailableBalanceBox = document.getElementById('hospitalAvailableBalanceBox');
+
   function applyChargeableToOfficeToggle() {
     // Chargeable to Office only changes the TAX treatment (see
     // recomputeHospitalPreview below) -- a Cash Advance is still required
     // either way, so the CV checklist stays visible/enabled regardless of
     // this checkbox.
     recomputeHospitalPreview();
+
+    // A Chargeable to Office claim isn't tied to any specific employee's
+    // benefit at all (see app/tax.py's carve-out) -- it posts under one
+    // shared, reserved "Charge to Office" record instead (see
+    // Employee.get_office_placeholder), so picking one here is skipped
+    // entirely rather than left pointing at whoever happened to be typed
+    // in before the checkbox was checked.
+    var isOffice = hospitalChargeableToOffice && hospitalChargeableToOffice.checked;
+    if (employeeInputGroup) employeeInputGroup.classList.toggle('d-none', isOffice);
+    if (employeeFieldOfficeNote) employeeFieldOfficeNote.classList.toggle('d-none', !isOffice);
+    if (isOffice) {
+      var employeeSearchInputEl = document.getElementById('employeeSearchInput');
+      if (employeeSearchInputEl) employeeSearchInputEl.value = '';
+      if (employeeSelect) employeeSelect.value = '';
+      if (employeeSearchSuggestionsEl) employeeSearchSuggestionsEl.style.display = 'none';
+    }
+
+    // De Minimis has no effect once Chargeable to Office is checked (it's
+    // already fully tax-exempt through the separate office carve-out) --
+    // uncheck and disable it instead of leaving it sitting there checked
+    // but moot, which read as if it were still doing something. Restored
+    // to its normal checked-by-default state when Chargeable to Office is
+    // unchecked again.
+    if (hospitalApplyDeminimis) {
+      hospitalApplyDeminimis.checked = !isOffice;
+      hospitalApplyDeminimis.disabled = isOffice;
+    }
+
+    // The shared ceiling balance reference is meaningless for an office
+    // charge -- it never touches that ceiling at all (see the carve-out),
+    // so showing "Available: X" here reads as a limit that doesn't
+    // actually apply.
+    if (hospitalAvailableBalanceBox) hospitalAvailableBalanceBox.classList.toggle('d-none', isOffice);
   }
   if (hospitalChargeableToOffice) hospitalChargeableToOffice.addEventListener('change', applyChargeableToOfficeToggle);
 

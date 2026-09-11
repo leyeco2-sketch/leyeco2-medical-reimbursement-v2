@@ -22,7 +22,7 @@ from app.models import (
 )
 from app.claims.forms import (
     ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm,
-    CashAdvanceForm,
+    CashAdvanceForm, AddPrescriptionItemForm,
 )
 from app.utils import roles_required, current_year
 from app.tax import (
@@ -2765,6 +2765,94 @@ def update_prescription_dosage(item_id):
         delete_form=delete_form, latest_update_at=latest_update_at,
         correction_breakdowns=correction_breakdowns,
     )
+
+
+@claims_bp.route("/prescriptions/<int:prescription_id>/add-item", methods=["POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.AUDIT.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def add_prescription_item(prescription_id):
+    """Registers a new medicine/lab test item directly onto an EXISTING
+    prescription, from the Employee Ledger's Prescription Registry. The
+    only other way to add an item to a prescription is filing a whole new
+    Medical claim against it -- New Claim's own "Charge to Prescription
+    Control Number" flow only lets a Preparer charge items ALREADY on
+    file, never add a new one, so a medicine the doctor listed but that
+    hasn't been bought yet had nowhere to go except a brand new (and
+    wrong) prescription entry.
+
+    No charge/invoice/claim involved here -- pure registry management,
+    the same "register only" concept new()'s own new-item rows already
+    support (see _create_prescription_and_items in new()), just without a
+    claim wrapped around it. Dosage/Unit/Period are optional but must all
+    be given together (or all left blank for a plain lab test with no
+    dosage tracking) -- same rule new()'s own rows enforce."""
+    prescription = db.session.get(Prescription, prescription_id)
+    if not prescription:
+        abort(404)
+
+    form = AddPrescriptionItemForm()
+    if not form.validate_on_submit():
+        flash("Could not add the item -- please try again.", "danger")
+        return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
+
+    particulars = (request.form.get("particulars") or "").strip()
+    if not particulars:
+        flash("Particulars is required to add a new item.", "danger")
+        return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
+
+    dosage_raw = (request.form.get("dosage_per_day") or "").strip()
+    unit = (request.form.get("dosage_unit") or "").strip()
+    period_raw = (request.form.get("prescribed_period_days") or "").strip()
+    is_maintenance_row = bool(request.form.get("is_maintenance"))
+
+    try:
+        dosage_dec = Decimal(dosage_raw) if dosage_raw else None
+    except Exception:
+        dosage_dec = None
+    if dosage_dec is not None and not dosage_dec.is_finite():
+        dosage_dec = None
+    try:
+        period_int = int(period_raw) if period_raw else None
+    except Exception:
+        period_int = None
+
+    has_dosage_info = bool(dosage_dec or unit or period_int)
+    if has_dosage_info and not (dosage_dec and unit and period_int and dosage_dec > 0 and period_int > 0):
+        flash(
+            f"'{particulars}' is incomplete -- Dosage/Day, Unit, and Medication Period are all required "
+            "together (leave all three blank for a plain lab test with no dosage tracking).",
+            "danger",
+        )
+        return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
+
+    if is_maintenance_row and has_dosage_info:
+        overlap = find_overlapping_item(prescription.employee_id, particulars, prescription.date_issued, period_int, True)
+        if overlap:
+            overlap_end = overlap.period_end
+            flash(
+                f"'{particulars}' overlaps a maintenance prescription already on file for "
+                f"{prescription.employee.full_name} ({overlap.prescription.control_number}, covers "
+                f"{overlap.prescription.date_issued.strftime('%Y-%m-%d')} to "
+                f"{overlap_end.strftime('%Y-%m-%d') if overlap_end else 'unknown'}). Charge to "
+                "that prescription's item instead, or wait until its period ends.",
+                "danger",
+            )
+            return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
+
+    max_quantity, max_quantity_unit = (None, None)
+    if has_dosage_info:
+        max_quantity, max_quantity_unit = compute_item_max(dosage_dec, unit, period_int, is_maintenance_row)
+
+    item = PrescriptionItem(
+        prescription_id=prescription.id, particulars=particulars,
+        dosage_per_day=dosage_dec, dosage_unit=unit or None,
+        prescribed_period_days=period_int, is_maintenance=is_maintenance_row,
+        max_quantity=max_quantity, max_quantity_unit=max_quantity_unit,
+    )
+    db.session.add(item)
+    db.session.commit()
+    flash(f"'{particulars}' added to prescription {prescription.control_number or ''}.", "success")
+    return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
 
 
 @claims_bp.route("/prescription-corrections/<int:correction_id>/delete", methods=["POST"])

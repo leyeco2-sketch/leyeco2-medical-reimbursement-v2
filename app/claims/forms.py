@@ -116,6 +116,17 @@ class DeletePrescriptionCorrectionForm(FlaskForm):
     delete_reason = TextAreaField("Reason for Deleting This Entry", validators=[DataRequired()])
 
 
+class AddPrescriptionItemForm(FlaskForm):
+    """No fields of its own -- exists purely to give the Employee Ledger's
+    "Add New Item" mini-form (adding a medicine/lab test directly onto an
+    existing prescription) the same CSRF-token coverage every other
+    form-backed route already gets via validate_on_submit(). Its actual
+    fields (particulars, dosage, unit, period, maintenance) are read
+    straight from request.form in claims.add_prescription_item, the same
+    dynamic-row convention new()'s own prescription item rows use, rather
+    than being declared here."""
+
+
 class CashAdvanceForm(FlaskForm):
     """Registers a cash advance against a Check Voucher (CV) -- not tied to
     any one employee yet, see CashAdvance. The CV Number is the reference/

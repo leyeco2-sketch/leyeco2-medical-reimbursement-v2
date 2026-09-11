@@ -8,6 +8,7 @@ from sqlalchemy import or_
 from app.extensions import db
 from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment, BenefitType, ClaimStatus
 from app.employees.forms import EmployeeForm
+from app.claims.forms import AddPrescriptionItemForm
 from app.utils import roles_required, current_year
 from app.tax import ledger_summary_for_employee
 
@@ -236,4 +237,5 @@ def detail(employee_id):
         prescription_groups=prescription_groups,
         can_delete=can_delete,
         office_charged_claims=office_charged_claims,
+        add_item_form=AddPrescriptionItemForm(),
     )

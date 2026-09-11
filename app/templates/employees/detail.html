@@ -235,6 +235,38 @@
           {% endfor %}
           </tbody>
         </table>
+        <form method="post" action="{{ url_for('claims.add_prescription_item', prescription_id=rx.id) }}"
+              class="p-2 border-top bg-light">
+          {{ add_item_form.hidden_tag() }}
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label small mb-0">Particulars</label>
+              <input type="text" class="form-control form-control-sm" name="particulars" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-0">Dosage/Day</label>
+              <input type="number" step="0.01" min="0" class="form-control form-control-sm" name="dosage_per_day">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-0">Unit</label>
+              <input type="text" class="form-control form-control-sm" name="dosage_unit" placeholder="tablet">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-0">Period (days)</label>
+              <input type="number" min="1" class="form-control form-control-sm" name="prescribed_period_days">
+            </div>
+            <div class="col-md-2">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="is_maintenance" value="yes" id="rxAddMaintenance{{ rx.id }}">
+                <label class="form-check-label small" for="rxAddMaintenance{{ rx.id }}">Maintenance?</label>
+              </div>
+            </div>
+            <div class="col-md-1">
+              <button type="submit" class="btn btn-sm btn-outline-primary w-100"><i class="bi bi-plus-lg"></i> Add</button>
+            </div>
+          </div>
+          <div class="form-text">Leave Dosage/Unit/Period all blank for a plain lab test with no dosage tracking -- no claim or charge involved, this only registers the item for a future Medical claim to charge.</div>
+        </form>
       </td>
     </tr>
   {% else %}

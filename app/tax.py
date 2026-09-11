@@ -526,6 +526,17 @@ def ledger_summary_for_employee(employee, claim_year, config):
       filing year, not the charged year, so this is a different group from
       "effective" whenever a prior-year charge is in play. Drives the pool
       ceiling/remaining figures.
+
+    Each by_type row's combined Gross/Tax/Net (and shared_group_totals')
+    still comes from the full "reported" set above -- unchanged, so every
+    other caller of this function keeps seeing the same figures. Each row
+    additionally carries "prior_year" and "current_year" dicts with the
+    same fields, splitting the reported claims by Claim.is_prior_year_charge
+    -- the two always sum back to the row's own combined total. Only
+    prior_year claims consumed some OTHER year's ceiling (see "effective"
+    above); the Employee Ledger uses this split to show the two as separate
+    line items instead of one blended total that doesn't reconcile against
+    Ceiling/Available.
     """
     # Chargeable-to-Office Hospital claims never touch the ceiling/pool (see
     # _office_charged_snapshot) -- they get their own table on the Employee
@@ -536,6 +547,16 @@ def ledger_summary_for_employee(employee, claim_year, config):
     reported_claims = [c for c in active_claims if c.reporting_year == claim_year]
     effective_claims = [c for c in active_claims if c.effective_ceiling_year == claim_year]
     reporting_claims = reported_claims  # same filter, see docstring -- kept as a separate name for clarity below
+
+    # Within reported_claims (filed in claim_year), is_prior_year_charge
+    # splits out the ones actually charged to an EARLIER year's ceiling/pool
+    # (claim.claim_year < claim_year, since reporting_year == claim_year
+    # here by construction) -- surfaced as each row's "prior_year" figures
+    # below so the Employee Ledger can show that a filed-this-year total
+    # includes amounts that don't touch this year's own ceiling, rather than
+    # silently blending the two the way the combined total alone would.
+    prior_year_reported_claims = [c for c in reported_claims if c.is_prior_year_charge]
+    current_year_reported_claims = [c for c in reported_claims if not c.is_prior_year_charge]
 
     # Read-only: never force-recomputes anything, so every claim that already
     # has a stored snapshot is simply replayed (see the freeze policy in the
@@ -586,6 +607,30 @@ def ledger_summary_for_employee(employee, claim_year, config):
         row["net"] += snap.get("net_reimbursable", 0.0)
         row["count"] += 1
 
+    # Same fields as each by_type row's own combined totals above, split into
+    # "prior_year" (claims charged to an earlier year's ceiling) and
+    # "current_year" (everything else reported this year) -- together they
+    # always sum back to the row's own combined gross/tax/net/count, so the
+    # Employee Ledger can show either the two as separate line items or the
+    # single blended total, without the two ever needing to be reconciled
+    # against each other.
+    def _accumulate(claims):
+        totals = {bt.value: {"ceiling_consumed": 0.0, "tax": 0.0, "net": 0.0, "count": 0} for bt in BenefitType}
+        for claim in claims:
+            snap = claim.tax_snapshot or {}
+            row = totals[claim.benefit_type]
+            row["ceiling_consumed"] += snap.get("ceiling_consumed", snap.get("allowable_claim", 0.0))
+            row["tax"] += snap.get("tax_amount", 0.0)
+            row["net"] += snap.get("net_reimbursable", 0.0)
+            row["count"] += 1
+        return totals
+
+    prior_year_totals = _accumulate(prior_year_reported_claims)
+    current_year_totals = _accumulate(current_year_reported_claims)
+    for bt in BenefitType:
+        by_type[bt.value]["prior_year"] = prior_year_totals[bt.value]
+        by_type[bt.value]["current_year"] = current_year_totals[bt.value]
+
     ceilings = {
         BenefitType.OPTICAL.value: summary["optical_ceiling"],
         BenefitType.DENTAL.value: summary["dental_ceiling"],
@@ -624,6 +669,18 @@ def ledger_summary_for_employee(employee, claim_year, config):
         "count": sum(by_type[bt]["count"] for bt in SHARED_GROUP),
         "ceiling": summary["shared_ceiling"],
         "available": max(summary["shared_ceiling"] - summary["shared_used"], 0.0),
+        "prior_year": {
+            "ceiling_consumed": sum(by_type[bt]["prior_year"]["ceiling_consumed"] for bt in SHARED_GROUP),
+            "tax": sum(by_type[bt]["prior_year"]["tax"] for bt in SHARED_GROUP),
+            "net": sum(by_type[bt]["prior_year"]["net"] for bt in SHARED_GROUP),
+            "count": sum(by_type[bt]["prior_year"]["count"] for bt in SHARED_GROUP),
+        },
+        "current_year": {
+            "ceiling_consumed": sum(by_type[bt]["current_year"]["ceiling_consumed"] for bt in SHARED_GROUP),
+            "tax": sum(by_type[bt]["current_year"]["tax"] for bt in SHARED_GROUP),
+            "net": sum(by_type[bt]["current_year"]["net"] for bt in SHARED_GROUP),
+            "count": sum(by_type[bt]["current_year"]["count"] for bt in SHARED_GROUP),
+        },
     }
 
     return {"by_type": by_type, "summary": summary, "shared_group_totals": shared_group_totals}

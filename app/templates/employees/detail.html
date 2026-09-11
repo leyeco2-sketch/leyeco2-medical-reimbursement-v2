@@ -1,6 +1,19 @@
 {% extends "base.html" %}
 {% block title %}{{ employee.full_name }} - Ledger{% endblock %}
 {% block content %}
+{% macro prior_year_row(label, prior_year) %}
+  {%- if prior_year and prior_year.count -%}
+  <tr class="fw-bold">
+    <td>{{ label }} <span class="badge bg-warning text-dark">Prior Year</span></td>
+    <td>{{ prior_year.count }}</td>
+    <td>{{ prior_year.ceiling_consumed|money }}</td>
+    <td>{{ prior_year.tax|money }}</td>
+    <td>{{ prior_year.net|money }}</td>
+    <td class="text-muted small">Charged to that year's own benefit</td>
+    <td class="text-muted small">See that year's ledger</td>
+  </tr>
+  {%- endif -%}
+{% endmacro %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
     <h3 class="fw-bold">
@@ -64,52 +77,82 @@
 </div>
 
 <h5 class="fw-bold"><i class="bi bi-table me-2"></i>Benefit Totals &amp; Available Balance</h5>
+<p class="text-muted small mb-1">
+  Every row here is scoped to what's actually charged to {{ year }}'s own benefit (per Claim Year) -- Claims/Gross/
+  Tax/Net line up with Ceiling/Available directly. A claim <em>filed</em> in {{ year }} but charged back to an
+  earlier year's benefit is broken out on its own "Prior Year" line instead, since it draws on that other year's
+  ceiling, not this one's.
+</p>
+<div class="table-responsive">
 <table class="table table-bordered bg-white">
   <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Ceiling</th><th>Available</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
     <tr>
-      <td>{{ row.get('label', value) }}</td>
-      <td>{{ row.count }}</td>
-      <td>{{ row.ceiling_consumed|money }}</td>
-      <td>{{ row.tax|money }}</td>
-      <td>{{ row.net|money }}</td>
+      <td>{{ row.get('label', value) }}{% if row.prior_year.count %} <span class="badge bg-success">Current Year</span>{% endif %}</td>
+      <td>{{ row.current_year.count }}</td>
+      <td>{{ row.current_year.ceiling_consumed|money }}</td>
+      <td>{{ row.current_year.tax|money }}</td>
+      <td>{{ row.current_year.net|money }}</td>
       <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
       <td>{{ row.available|money if row.available is not none else '—' }}</td>
     </tr>
+    {{ prior_year_row(row.get('label', value), row.prior_year) }}
     {% endif %}
   {% endfor %}
   {% set sg = ledger.shared_group_totals %}
   <tr class="fw-bold">
-    <td>{{ sg.label }}</td>
-    <td>{{ sg.count }}</td>
-    <td>{{ sg.gross|money }}</td>
-    <td>{{ sg.tax|money }}</td>
-    <td>{{ sg.net|money }}</td>
+    <td>{{ sg.label }}{% if sg.prior_year.count %} <span class="badge bg-success">Current Year</span>{% endif %}</td>
+    <td>{{ sg.current_year.count }}</td>
+    <td>{{ sg.current_year.ceiling_consumed|money }}</td>
+    <td>{{ sg.current_year.tax|money }}</td>
+    <td>{{ sg.current_year.net|money }}</td>
     <td>{{ sg.ceiling|money }}</td>
     <td>{{ sg.available|money }}</td>
   </tr>
+  {{ prior_year_row(sg.label, sg.prior_year) }}
   </tbody>
 </table>
+</div>
 
 <p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Medical &amp; Healthcare Benefits</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] %}
     <tr>
       <td>{{ row.get('label', value) }}</td>
-      <td>{{ row.count }}</td>
-      <td>{{ row.ceiling_consumed|money }}</td>
-      <td>{{ row.tax|money }}</td>
-      <td>{{ row.net|money }}</td>
+      <td>{{ row.current_year.count }}</td>
+      <td>{{ row.current_year.ceiling_consumed|money }}</td>
+      <td>{{ row.current_year.tax|money }}</td>
+      <td>{{ row.current_year.net|money }}</td>
     </tr>
     {% endif %}
   {% endfor %}
   </tbody>
 </table>
+
+{% if ledger.shared_group_totals.prior_year.count %}
+<p class="text-muted small mb-1 mt-3">Medical &amp; Healthcare Benefits &mdash; Charged to Prior Year: filed in {{ year }}, but drawing against an earlier year's own ceiling instead of {{ year }}'s (see the note above).</p>
+<table class="table table-bordered table-sm bg-white">
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <tbody>
+  {% for value, row in ledger.by_type.items() %}
+    {% if value in ['medical', 'hospital', 'hmo_premium'] and row.prior_year.count %}
+    <tr>
+      <td>{{ row.get('label', value) }}</td>
+      <td>{{ row.prior_year.count }}</td>
+      <td>{{ row.prior_year.ceiling_consumed|money }}</td>
+      <td>{{ row.prior_year.tax|money }}</td>
+      <td>{{ row.prior_year.net|money }}</td>
+    </tr>
+    {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endif %}
 
 {% if office_charged_claims %}

@@ -85,6 +85,7 @@
 
   <div class="row mt-3">
     <div class="col-6">
+      <h6 class="fw-bold">CASH ADVANCE DETAILS:</h6>
       <table class="table table-bordered table-sm print-table">
         <tr>
           <th style="width:30%">CV Number</th>
@@ -105,6 +106,7 @@
       </table>
     </div>
     <div class="col-6">
+      <h6 class="fw-bold">LIQUIDATION DETAILS:</h6>
       <table class="table table-bordered table-sm print-table text-end">
         <tr><th class="text-start">Total Hospitalization Expenses</th><td class="fw-bold">{{ advance.charged_total|money }}</td></tr>
         <tr><th class="text-start">Total Returnable/(Reimbursable)</th><td>{{ advance.remaining_balance|money }}</td></tr>

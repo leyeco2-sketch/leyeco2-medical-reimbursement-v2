@@ -178,26 +178,26 @@ def find_overlapping_item(employee_id, particulars, date_issued, prescribed_peri
     return None
 
 
-def elapsed_and_remaining_days(period_start, total_days, effective_date, remaining_total_days=None):
-    """Splits a period into days-elapsed (under the OLD dosage/period, up to
-    effective_date) and days-remaining (under the NEW one, from
-    effective_date to ITS OWN period end), both clamped to their own
-    period's length. Shared by recompute_max_after_dosage_change and the
-    Dosage Change History computation breakdown shown in the UI, so the two
-    never drift apart.
+def elapsed_and_remaining_days(period_start, period_days, effective_date):
+    """Splits a period into days-elapsed and days-remaining as of
+    effective_date, both clamped to [0, period_days]. Shared by
+    recompute_max_after_dosage_change and the Dosage Change History
+    computation breakdown shown in the UI, so the two never drift apart.
 
-    remaining_total_days: the period length to measure days-remaining
-    against, when the Medication Period is changing as part of the same
-    update (not just the dosage) -- defaults to total_days (the ordinary
-    single-period case, every pre-existing caller's exact original
-    behavior: days_remaining = total_days - days_elapsed)."""
-    if not period_start or not total_days:
+    period_days is always the CORRECTED/current period length -- if the
+    Medication Period itself is being corrected alongside the dosage, pass
+    the NEW one, not the one being superseded. The old length has no
+    bearing on this split: a corrected period was never actually that
+    length to begin with, so it shouldn't bound how much of the (corrected)
+    period counts as already elapsed either. E.g. fixing a mistyped 53-day
+    period to the doctor's actual 90 days, dosage otherwise unchanged,
+    should credit the full 90 days at that one dosage (180 = 2/day x 90),
+    not just the 53 days the typo happened to allow (106) -- capping
+    elapsed at the OLD length would silently lose the corrected days."""
+    if not period_start or not period_days:
         return 0, 0
-    days_elapsed = max(min((effective_date - period_start).days, total_days), 0)
-    remaining_total_days = total_days if remaining_total_days is None else remaining_total_days
-    new_period_end = period_start + timedelta(days=remaining_total_days)
-    days_remaining = max(min((new_period_end - effective_date).days, remaining_total_days), 0)
-    return days_elapsed, days_remaining
+    days_elapsed = max(min((effective_date - period_start).days, period_days), 0)
+    return days_elapsed, period_days - days_elapsed
 
 
 def recompute_max_after_dosage_change(item, new_dosage_per_day, new_dosage_unit,
@@ -215,19 +215,17 @@ def recompute_max_after_dosage_change(item, new_dosage_per_day, new_dosage_unit,
     new_prescribed_period_days: the Medication Period can be corrected in
     the same update as the dosage (e.g. a typo, or the doctor revised it) --
     defaults to the item's own current prescribed_period_days (period
-    unchanged), every pre-existing caller's exact original behavior. When
-    it does differ, "days still remaining" is measured against the NEW
-    period's own end date, not the old one -- see elapsed_and_remaining_days."""
+    unchanged), every pre-existing caller's exact original behavior. Both
+    "elapsed" and "remaining" are measured against this (corrected) period,
+    not the one being superseded -- see elapsed_and_remaining_days for why
+    the old length must NOT bound the split."""
     effective_date = effective_date or datetime.utcnow().date()
     period_start = item.prescription.date_issued
-    total_days = item.effective_period_days or 0
     new_total_days = effective_period_days(
         new_prescribed_period_days if new_prescribed_period_days is not None else item.prescribed_period_days,
         item.is_maintenance,
     ) or 0
-    days_elapsed, days_remaining = elapsed_and_remaining_days(
-        period_start, total_days, effective_date, remaining_total_days=new_total_days,
-    )
+    days_elapsed, days_remaining = elapsed_and_remaining_days(period_start, new_total_days, effective_date)
 
     _, old_daily = normalize_unit(item.dosage_unit, item.dosage_per_day or Decimal("0"))
     display_unit, new_daily = normalize_unit(new_dosage_unit, new_dosage_per_day)
@@ -250,22 +248,18 @@ def correction_computation_breakdown(correction):
     that mismatch so the caller can note it instead of presenting a
     breakdown that looks like it doesn't add up.
 
-    old/new_prescribed_period_days on the correction itself (not the item's
-    current, possibly-since-changed-again one) drive the elapsed/remaining
-    split when this entry recorded a period change too -- falls back to the
-    item's own prescribed_period_days for whichever side is missing (both,
-    for an entry logged before Medication Period became editable here)."""
+    new_prescribed_period_days on the correction itself (not the item's
+    current, possibly-since-changed-again one) drives the split when this
+    entry recorded a period change too -- falls back to the item's own
+    prescribed_period_days for an entry logged before Medication Period
+    became editable here."""
     if not correction.effective_date:
         return None
     item = correction.prescription_item
     period_start = item.prescription.date_issued
-    old_period = correction.old_prescribed_period_days if correction.old_prescribed_period_days is not None else item.prescribed_period_days
     new_period = correction.new_prescribed_period_days if correction.new_prescribed_period_days is not None else item.prescribed_period_days
-    total_days = effective_period_days(old_period, item.is_maintenance) or 0
     new_total_days = effective_period_days(new_period, item.is_maintenance) or 0
-    days_elapsed, days_remaining = elapsed_and_remaining_days(
-        period_start, total_days, correction.effective_date, remaining_total_days=new_total_days,
-    )
+    days_elapsed, days_remaining = elapsed_and_remaining_days(period_start, new_total_days, correction.effective_date)
 
     _, old_daily = normalize_unit(correction.old_dosage_unit, correction.old_dosage_per_day)
     _, new_daily = normalize_unit(correction.new_dosage_unit, correction.new_dosage_per_day)

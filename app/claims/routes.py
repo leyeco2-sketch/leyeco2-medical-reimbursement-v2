@@ -873,9 +873,16 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             {
                 "requested_by": a.requested_by or "",
                 "control_number": a.control_number or "",
-                "remaining_balance": float(a.remaining_balance),
+                # What's STILL actually outstanding, not raw remaining_balance
+                # -- an advance whose unused balance was already recorded as
+                # returned (see update_cash_advance_return_info) has nothing
+                # left owing even though remaining_balance itself stays
+                # positive forever (it's Advance - Charged, not touched by a
+                # return), which was making this warning fire on advances
+                # already fully reconciled and liquidated.
+                "remaining_balance": float(a.total_recoverable - (a.return_amount or 0)),
             }
-            for a in all_advances if a.remaining_balance > 0
+            for a in all_advances if (a.total_recoverable - (a.return_amount or 0)) > 0
         ]
 
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):

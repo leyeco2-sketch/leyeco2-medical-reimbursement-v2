@@ -39,7 +39,16 @@
       <div class="card-body">
         <h5 class="card-title">Hospitalization Details</h5>
         <table class="table table-sm mb-2">
-          <tr><th style="width:40%">Name of Patient</th><td>{{ c.patient_name or '—' }}</td></tr>
+          <tr><th style="width:40%">Chargeable to Office</th>
+            <td>
+              {% if c.is_chargeable_to_office %}
+              <span class="badge bg-info text-dark">Yes -- fully tax-exempt, does not reduce ceiling</span>
+              {% else %}
+              No -- charged to {{ c.employee.full_name }}'s own benefit
+              {% endif %}
+            </td>
+          </tr>
+          <tr><th>Name of Patient</th><td>{{ c.patient_name or '—' }}</td></tr>
           <tr><th>Date of Claim</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
           <tr><th>Name of Hospital</th><td>{{ c.provider_name or '—' }}</td></tr>
           <tr><th>Date of Admission</th><td>{{ c.date_of_admission.strftime('%Y-%m-%d') if c.date_of_admission else '—' }}</td></tr>

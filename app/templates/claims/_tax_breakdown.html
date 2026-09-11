@@ -58,7 +58,13 @@
        goes negative for these types). #}
 {% set bd_row2_label = 'Reimbursable Amount' if bd_tax_extracted else 'Claim' %}
 {% set bd_row2_value = bd_snap.net_reimbursable|default(0) if bd_tax_extracted else bd_net_claimed %}
-{% set bd_remaining_after = bd_snap.ceiling_available_before - bd_row2_value - (bd_snap.tax_amount|default(0)) %}
+{# Only meaningful (and only rendered, see bd_has_ceiling below) when the
+   claim actually has a ceiling to begin with -- a Chargeable to Office
+   claim's ceiling_available_before is None by design (see
+   _office_charged_snapshot), which crashed this unconditional subtraction
+   every time such a claim reached this partial (detail, print forms, or
+   any review screen). #}
+{% set bd_remaining_after = (bd_snap.ceiling_available_before - bd_row2_value - (bd_snap.tax_amount|default(0))) if bd_has_ceiling else none %}
 {# bd_prefix namespaces the id="" attributes below so a live JS preview (see
    the apply_deminimis checkbox on checker_review/audit_review/admin_edit)
    can target this exact table's cells -- defaults to a plain "bd" for the

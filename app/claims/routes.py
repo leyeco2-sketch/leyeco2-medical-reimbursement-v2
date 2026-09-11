@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
 from flask import (
     Blueprint, render_template, redirect, url_for, flash, request,
-    current_app, abort, Response
+    current_app, abort, Response, jsonify
 )
 from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
@@ -121,43 +121,75 @@ def _net_of_tax_available(gross_available, remaining_pool, tax_rate):
     return float(g_max.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _available_balance_for_employee_year(employee, year, config):
+    """One employee's balance dict for one specific year -- the shared body
+    behind both _employee_available_balances' bulk current-year precompute
+    and the on-demand available_balance() endpoint a prior-year claim's live
+    preview calls. Optical and Dental each have their own ceiling and are
+    shown as their whole tax-inclusive (gross) remaining amount, matching
+    how their claims are themselves displayed (gross/tax/net). Medical,
+    Hospital (and HMO Premium, sharing the same ceiling) are shown net of
+    tax instead."""
+    result = ledger_summary_for_employee(employee, year, config)
+    by_type = result["by_type"]
+    remaining_pool = result["summary"]["deminimis_pool_remaining"]
+    return {
+        "optical": by_type[BenefitType.OPTICAL.value]["available"],
+        "dental": by_type[BenefitType.DENTAL.value]["available"],
+        "shared": _net_of_tax_available(by_type[BenefitType.MEDICAL.value]["available"], remaining_pool, employee.tax_rate),
+        # Gross (tax-inclusive) shared ceiling remaining -- same units as
+        # a Medical/Hospital claim's own grossed-up Total Benefit, used
+        # by the Total vs Available vs Reimbursable breakdown on those
+        # forms (the net-of-tax "shared" figure above is only for the
+        # separate reference box, not comparable to a gross claim total).
+        "shared_gross": by_type[BenefitType.MEDICAL.value]["available"],
+        # The employee's remaining de-minimis pool -- needed alongside
+        # shared_gross by the Hospital breakdown box to replicate the
+        # server's own ceiling-then-pool split client-side (see
+        # recomputeHospitalPreview in workspace.html).
+        "deminimis_pool_remaining": remaining_pool,
+    }
+
+
 def _employee_available_balances(employees):
-    """Available (remaining) balance per employee for the CURRENT year --
-    Optical and Dental each have their own ceiling and are shown as their
-    whole tax-inclusive (gross) remaining amount, matching how their claims
-    are themselves displayed (gross/tax/net). Medical, Hospital (and HMO
-    Premium, sharing the same ceiling) are shown net of tax instead. Shown
-    on the New Claim form as a reference for the maximum claimable benefit
-    -- informational only, same disclaimer as the live Gross Benefit/Total
-    Benefit previews: the server always recomputes authoritatively at
-    submission time. Empty if the current year's Benefit Amounts haven't
-    been configured yet."""
+    """Available (remaining) balance per employee for the CURRENT year only
+    -- precomputed once for every employee at New Claim page load, so the
+    live preview has an instant, no-fetch answer for the common case (Claim
+    Year left at the current year). A claim charged to a PRIOR year needs
+    that year's own ceiling/pool instead (see the module docstring on
+    claim_year vs reporting_year) -- precomputing every past year for every
+    employee up front would be unbounded, so that case is looked up lazily,
+    one employee/year at a time, via the available_balance() endpoint below
+    (see workspace.html's activeBalancesForEmployee). Shown on the New Claim
+    form as a reference for the maximum claimable benefit -- informational
+    only, same disclaimer as the live Gross Benefit/Total Benefit previews:
+    the server always recomputes authoritatively at submission time. Empty
+    if the current year's Benefit Amounts haven't been configured yet."""
     year = current_year()
     config = _get_config(year)
     if not config:
         return {}
-    balances = {}
-    for employee in employees:
-        result = ledger_summary_for_employee(employee, year, config)
-        by_type = result["by_type"]
-        remaining_pool = result["summary"]["deminimis_pool_remaining"]
-        balances[employee.id] = {
-            "optical": by_type[BenefitType.OPTICAL.value]["available"],
-            "dental": by_type[BenefitType.DENTAL.value]["available"],
-            "shared": _net_of_tax_available(by_type[BenefitType.MEDICAL.value]["available"], remaining_pool, employee.tax_rate),
-            # Gross (tax-inclusive) shared ceiling remaining -- same units as
-            # a Medical/Hospital claim's own grossed-up Total Benefit, used
-            # by the Total vs Available vs Reimbursable breakdown on those
-            # forms (the net-of-tax "shared" figure above is only for the
-            # separate reference box, not comparable to a gross claim total).
-            "shared_gross": by_type[BenefitType.MEDICAL.value]["available"],
-            # The employee's remaining de-minimis pool -- needed alongside
-            # shared_gross by the Hospital breakdown box to replicate the
-            # server's own ceiling-then-pool split client-side (see
-            # recomputeHospitalPreview in workspace.html).
-            "deminimis_pool_remaining": remaining_pool,
-        }
-    return balances
+    return {employee.id: _available_balance_for_employee_year(employee, year, config) for employee in employees}
+
+
+@claims_bp.route("/available-balance")
+@login_required
+def available_balance():
+    """On-demand JSON balance lookup for one employee/year -- backs the New
+    Claim form's live Breakdown of Claims preview when Claim Year is set to
+    something other than the current year (a prior-year charge), since
+    _employee_available_balances only precomputes the current year in bulk.
+    Same access level as the bulk precompute already sends to the page
+    (every employee's current-year balance, to any logged-in user who can
+    see the New Claim form) -- login_required only, no extra role gate."""
+    employee = db.session.get(Employee, request.args.get("employee_id", type=int) or 0)
+    year = request.args.get("year", type=int)
+    if not employee or not year:
+        return jsonify(None), 400
+    config = _get_config(year)
+    if not config:
+        return jsonify(None)
+    return jsonify(_available_balance_for_employee_year(employee, year, config))
 
 
 def _available_benefit_before(employee, claim_year, config, benefit_type_key):

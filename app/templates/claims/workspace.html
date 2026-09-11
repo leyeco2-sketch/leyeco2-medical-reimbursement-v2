@@ -1544,6 +1544,68 @@
     });
   }
 
+  // ============================================================
+  // Ceiling/pool balances for the live Breakdown of Claims preview
+  // (recomputeHospitalPreview / recomputeRxTotal / recomputeOpticalDentalPreview
+  // below) -- unlike the reference boxes above (always current-year,
+  // clearly labeled "as of <year>"), this preview claims to mirror the
+  // server's actual computation, which runs a prior-year claim's ceiling
+  // against THAT year's config (see app/tax.py's claim_year vs
+  // reporting_year split). employeeAvailableBalances only has the current
+  // year preloaded, so a Claim Year other than that has to be fetched
+  // on demand from /claims/available-balance and cached here.
+  // ============================================================
+  var THIS_BALANCE_YEAR = {{ balance_reference_year if balance_reference_year else 'null' }};
+  var yearBalancesCache = {};
+  var yearBalancesInFlight = {};
+
+  function selectedClaimYear() {
+    var el = document.getElementById('claim_year');
+    var v = el ? parseInt(el.value, 10) : NaN;
+    if (isNaN(v) || v < 2000 || (THIS_BALANCE_YEAR && v > THIS_BALANCE_YEAR)) return THIS_BALANCE_YEAR;
+    return v;
+  }
+
+  function refreshActivePreview() {
+    if (benefitSelect.value === 'hospital') recomputeHospitalPreview();
+    else if (benefitSelect.value === 'medical') recomputeRxTotal();
+    else if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
+  }
+
+  function fetchYearBalances(employeeId, year) {
+    var key = employeeId + ':' + year;
+    if (yearBalancesInFlight[key]) return;
+    yearBalancesInFlight[key] = true;
+    fetch('{{ url_for("claims.available_balance") }}?employee_id=' + encodeURIComponent(employeeId) + '&year=' + encodeURIComponent(year))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (data) {
+        yearBalancesCache[key] = data;
+        delete yearBalancesInFlight[key];
+        refreshActivePreview();
+      });
+  }
+
+  // Returns the balances to drive the live preview for whatever employee/
+  // Claim Year are currently selected -- the current year's are already
+  // loaded (no fetch); anything else is looked up lazily and cached, and
+  // returns null (preview shows "--") until that fetch resolves.
+  function activeBalancesForEmployee() {
+    var empId = employeeSelect && employeeSelect.value;
+    if (!empId) return null;
+    var year = selectedClaimYear();
+    if (!THIS_BALANCE_YEAR || year === THIS_BALANCE_YEAR) {
+      return employeeAvailableBalances[empId] || null;
+    }
+    var key = empId + ':' + year;
+    if (Object.prototype.hasOwnProperty.call(yearBalancesCache, key)) return yearBalancesCache[key];
+    fetchYearBalances(empId, year);
+    return null;
+  }
+
+  var claimYearInput = document.getElementById('claim_year');
+  if (claimYearInput) claimYearInput.addEventListener('change', refreshActivePreview);
+
   // Available Optical (or Dental, whichever is selected) benefit balance --
   // same informational reference pattern as Medical/Hospital above, just
   // keyed off whichever of the two the benefit_type dropdown currently
@@ -1658,12 +1720,12 @@
   if (hospitalChargeableToOffice) hospitalChargeableToOffice.addEventListener('change', applyChargeableToOfficeToggle);
 
   function currentSharedGrossAvailable() {
-    var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
+    var balances = activeBalancesForEmployee();
     return balances ? balances.shared_gross : null;
   }
 
   function currentDeminimisPoolRemaining() {
-    var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
+    var balances = activeBalancesForEmployee();
     return (balances && balances.deminimis_pool_remaining !== undefined) ? balances.deminimis_pool_remaining : 0;
   }
 
@@ -1739,7 +1801,7 @@
     var claimed = parseFloat((amountClaimedInput.value || '').replace(/,/g, '')) || 0;
 
     var isDental = benefitSelect.value === 'dental';
-    var balances = employeeSelect && employeeSelect.value ? employeeAvailableBalances[employeeSelect.value] : null;
+    var balances = activeBalancesForEmployee();
     var availableGross = balances ? balances[isDental ? 'dental' : 'optical'] : null;
     var remainingPool = currentDeminimisPoolRemaining();
     var rate = currentEmployeeTaxRate();

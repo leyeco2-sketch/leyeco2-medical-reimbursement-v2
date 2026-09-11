@@ -276,7 +276,7 @@
         <i class="bi bi-list-ul"></i> Action
       </button>
       <ul class="dropdown-menu dropdown-menu-end">
-        {% if claim.benefit_type in ['optical', 'dental', 'medical'] %}
+        {% if claim.benefit_type in ['optical', 'dental', 'medical', 'hospital'] %}
         <li><a class="dropdown-item" href="{{ url_for('claims.print_form', claim_id=claim.id) }}" target="_blank"><i class="bi bi-printer-fill me-2"></i>Print Form</a></li>
         {% endif %}
         {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and claim.status == 'submitted' %}

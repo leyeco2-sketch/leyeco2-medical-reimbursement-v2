@@ -2720,7 +2720,9 @@ def print_form(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
         abort(404)
-    printable_types = (BenefitType.OPTICAL.value, BenefitType.DENTAL.value, BenefitType.MEDICAL.value)
+    printable_types = (
+        BenefitType.OPTICAL.value, BenefitType.DENTAL.value, BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value,
+    )
     if claim.benefit_type not in printable_types:
         flash("There's no printable form for this benefit type yet.", "warning")
         return redirect(url_for("claims.detail", claim_id=claim.id))
@@ -2732,6 +2734,8 @@ def print_form(claim_id):
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
     if claim.benefit_type == BenefitType.MEDICAL.value:
         return render_template("claims/print_form_medical.html", claim=claim, signatories=signatories)
+    if claim.benefit_type == BenefitType.HOSPITAL.value:
+        return render_template("claims/print_form_hospital.html", claim=claim, signatories=signatories)
     if claim.benefit_type == BenefitType.OPTICAL.value:
         return render_template("claims/print_form_optical.html", claim=claim, signatories=signatories)
     return render_template("claims/print_form_dental.html", claim=claim, signatories=signatories)

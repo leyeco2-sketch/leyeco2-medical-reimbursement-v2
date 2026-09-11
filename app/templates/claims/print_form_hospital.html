@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Hospitalization Reimbursement Form - {{ claim.form_number }}{% endblock %}
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.detail', claim_id=claim.id) }}"><i class="bi bi-arrow-left"></i> Back to Claim</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet print-landscape position-relative">
+
+  {% if claim.is_cancelled %}
+  <div class="audit-stamp audit-stamp-pending">
+    DELETED / VOID
+  </div>
+  {% elif claim.is_audited %}
+  <div class="audit-stamp audit-stamp-audited">
+    AUDITED
+    <div class="audit-stamp-detail">
+      {{ claim.audited_by.full_name if claim.audited_by else '' }}<br>
+      {{ claim.audited_at.strftime('%Y-%m-%d') if claim.audited_at else '' }}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">HOSPITALIZATION REIMBURSEMENT FORM</h4>
+  <div class="text-center mb-3">
+    <strong>Form No.:</strong> {{ claim.form_number }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Prepared:</strong> {{ claim.prepared_at.strftime('%Y-%m-%d') if claim.prepared_at else '' }} &nbsp;&nbsp;&nbsp;
+    <strong>Chargeable to Prior Year:</strong>
+    {% if claim.is_prior_year_charge %}
+      YES ({{ claim.claim_year }})
+    {% else %}
+      NO
+    {% endif %}
+    &nbsp;&nbsp;&nbsp;
+    <strong>CBA Year:</strong> {{ claim.cba_year or '&nbsp;'|safe }}
+  </div>
+  <hr>
+
+  <div class="row">
+    <div class="col-6">
+      <h6 class="fw-bold">PATIENT / EMPLOYEE INFORMATION</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:40%">Name of Patient</th><td>{{ claim.patient_name or '—' }}</td></tr>
+        {% if claim.is_chargeable_to_office %}
+        <tr><th>Charged To</th><td><strong>Office</strong> (direct company expense, not drawn against any employee's own benefit)</td></tr>
+        {% else %}
+        <tr><th>Employee</th><td>{{ claim.employee.full_name }}</td></tr>
+        <tr><th>Department</th><td>{{ claim.employee.department }}</td></tr>
+        <tr><th>Position</th><td>{{ claim.employee.position }}</td></tr>
+        {% endif %}
+      </table>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">HOSPITALIZATION DETAILS</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:40%">Name of Hospital</th><td>{{ claim.provider_name or '—' }}</td></tr>
+        <tr><th>Date of Admission</th><td>{{ claim.date_of_admission.strftime('%Y-%m-%d') if claim.date_of_admission else '—' }}</td></tr>
+        <tr><th>Date of Discharge</th><td>{{ claim.date_of_discharge.strftime('%Y-%m-%d') if claim.date_of_discharge else '—' }}</td></tr>
+      </table>
+    </div>
+  </div>
+  <hr>
+
+  <h6 class="fw-bold">TABLE OF CLAIMS</h6>
+  {% if claim.hospital_charges %}
+  <table class="table table-bordered table-sm print-table text-end">
+    <tr>
+      <th class="text-start">Date</th>
+      <th class="text-start">Invoice No.</th>
+      <th class="text-start">Supplier's Name</th>
+      <th class="text-start">Particulars</th>
+      <th>Amount</th>
+    </tr>
+    {% for item in claim.hospital_charges %}
+    <tr>
+      <td class="text-start">{{ item.date.strftime('%Y-%m-%d') if item.date else '—' }}</td>
+      <td class="text-start">{{ item.invoice_number or '—' }}</td>
+      <td class="text-start">{{ item.supplier_name or '—' }}</td>
+      <td class="text-start">{{ item.particulars or '—' }}</td>
+      <td>{{ item.amount|money }}</td>
+    </tr>
+    {% endfor %}
+    <tr class="fw-bold table-active">
+      <td class="text-start" colspan="4">TOTAL</td>
+      <td>{{ claim.invoice_amount|money if claim.invoice_amount is not none else (claim.hospital_charges|sum(attribute='amount'))|money }}</td>
+    </tr>
+  </table>
+  {% else %}
+  <p class="text-danger">No itemized charges on file for this claim.</p>
+  {% endif %}
+
+  <p class="text-muted small mb-0">
+    {% if claim.cash_advance_charges %}
+    <strong>Cash Advance(s) Used:</strong>
+    {% for charge in claim.cash_advance_charges %}CV {{ charge.cash_advance.control_number }} ({{ charge.amount|money }}){% if not loop.last %}, {% endif %}{% endfor %}
+    {% if claim.cash_adjustment is not none %}
+      &mdash; Adjustment (Final Net &minus; Cash Advanced): {{ claim.cash_adjustment|money }}
+      {{ '(recover from employee)' if claim.cash_adjustment < 0 else '(additional payment due)' if claim.cash_adjustment > 0 else '(none -- fully reconciled)' }}
+    {% endif %}
+    &mdash; see the CV's own Liquidation Form for the full cash reconciliation.
+    {% else %}
+    No Cash Advance on file for this claim.
+    {% endif %}
+  </p>
+  <hr>
+
+  <h6 class="fw-bold">COMPUTATION</h6>
+  {% if claim.tax_snapshot %}
+    {% set bd_snap = claim.tax_snapshot %}
+    {% set bd_benefit_type = claim.benefit_type %}
+    {% set bd_tax_rate = claim.employee.tax_rate %}
+    {% include "claims/_tax_breakdown.html" %}
+  {% else %}
+  <table class="table table-bordered table-sm print-table text-end">
+    <tr><th class="text-start" style="width:40%">Allowable Claim</th><th>Tax</th><th>Net Reimbursable</th></tr>
+    <tr><td class="text-start">&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+  </table>
+  {% endif %}
+
+  <div class="row mt-3">
+    <div class="col-6">
+      {% set amount_correction = claim.corrections|selectattr('field_changed', 'equalto', 'amount_claimed')|list %}
+      <p><strong>Corrected Amount per Audit, if applicable:</strong>
+        {% if amount_correction and claim.tax_snapshot %}
+          {{ claim.tax_snapshot.net_reimbursable|money }}
+        {% else %}
+          &nbsp;
+        {% endif %}
+      </p>
+
+      <p class="fw-bold mb-1">Remarks:</p>
+      <div class="print-line">{{ claim.remarks_summary }}</div>
+      <div class="print-line">&nbsp;</div>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
+      <p class="mb-1">
+        <input type="checkbox" disabled {{ 'checked' if claim.has_requisition_voucher }}> Requisition Voucher<br>
+        <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Supporting Invoice<br>
+        <input type="checkbox" disabled {{ 'checked' if claim.has_other_documents }}> Others: <span class="print-line-inline">{{ (claim.other_documents_description or '') if claim.has_other_documents else '' }}</span>
+      </p>
+      {% if claim.documents %}
+      <p class="small text-muted mb-0">Attached: {{ claim.documents|map(attribute='filename')|join(', ') }}</p>
+      {% endif %}
+    </div>
+  </div>
+  <hr>
+
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table sign-off-table">
+    <tr>
+      <th style="width:25%">Prepared By:</th>
+      <th style="width:25%">Checked By:</th>
+      <th style="width:25%">Audited By:</th>
+      <th style="width:25%">Noted By:</th>
+    </tr>
+    <tr>
+      <td>
+        <br><br><br>
+        <span class="signatory-name">{{ claim.prepared_by.full_name }}</span><br>
+        <div class="d-flex justify-content-between">
+          <span>{{ claim.prepared_by.position }}</span>
+          <span>Date: {% if claim.prepared_at %}{{ claim.prepared_at.strftime('%Y-%m-%d') }}{% else %}<span class="print-line-inline print-line-date"></span>{% endif %}</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <div class="d-flex justify-content-between">
+          <span>{{ signatories.checked_by_position or '' }}</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        {% if claim.audited_by %}<span class="signatory-name">{{ claim.audited_by.full_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <div class="d-flex justify-content-between">
+          <span>{{ claim.audited_by.position if claim.audited_by else '' }}</span>
+          <span>Date: {% if claim.audited_at %}{{ claim.audited_at.strftime('%Y-%m-%d') }}{% else %}<span class="print-line-inline print-line-date"></span>{% endif %}</span>
+        </div>
+      </td>
+      <td>
+        <br><br><br>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <div class="d-flex justify-content-between">
+          <span>{{ signatories.noted_by_position or '' }}</span>
+          <span>Date: <span class="print-line-inline print-line-date"></span></span>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

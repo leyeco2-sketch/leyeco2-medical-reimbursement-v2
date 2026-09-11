@@ -536,6 +536,13 @@ class PrescriptionCorrection(db.Model):
     new_dosage_per_day = db.Column(db.Numeric(10, 2), nullable=False)
     new_dosage_unit = db.Column(db.String(30), nullable=False)
 
+    # Nullable: entries logged before the Medication Period became editable
+    # here have neither -- correction_computation_breakdown falls back to
+    # the item's own (unchanged-since) prescribed_period_days for both when
+    # this is None, same as it already does for a missing effective_date.
+    old_prescribed_period_days = db.Column(db.Integer, nullable=True)
+    new_prescribed_period_days = db.Column(db.Integer, nullable=True)
+
     old_max_quantity = db.Column(db.Numeric(12, 2), nullable=False)
     new_max_quantity = db.Column(db.Numeric(12, 2), nullable=False)
 

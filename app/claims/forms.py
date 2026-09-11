@@ -92,10 +92,19 @@ class ClaimForm(FlaskForm):
 class PrescriptionDosageForm(FlaskForm):
     dosage_per_day = DecimalField("Dosage per Day", validators=[DataRequired(), NumberRange(min=0.01)], places=2)
     dosage_unit = StringField("Unit (tablet, ml, capsule, ...)", validators=[DataRequired(), Length(max=30)])
+    # As written on the prescription -- same field new claim filing sets at
+    # registration time (see ClaimForm), exposed here too so a typo or a
+    # doctor's own revision to the period doesn't have to live with the
+    # wrong Max Limit forever. Maintenance items still get the 90-day cap
+    # applied on top of whatever's entered here (see effective_period_days).
+    prescribed_period_days = IntegerField(
+        "Medication Period (days)", validators=[DataRequired(), NumberRange(min=1)],
+    )
     effective_date = DateField(
         "Effective Date", validators=[DataRequired()],
-        description="The date the new dosage actually applies -- splits the period into old dosage before "
-                    "this date and new dosage after it for the new Max Limit calculation.",
+        description="The date the new dosage/period actually applies -- splits the period into the old "
+                    "dosage before this date and the new dosage after it (up to the new period's own end "
+                    "date, if the period changed too) for the new Max Limit calculation.",
     )
     reason = TextAreaField("Reason for Dosage Change", validators=[DataRequired()])
 

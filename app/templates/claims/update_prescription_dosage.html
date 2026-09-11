@@ -6,7 +6,9 @@
   A dosage change is a change in estimate for the item's whole period, not a top-up on what's already
   been claimed: the new Max Limit = old dosage &times; days already elapsed up to the effective date,
   plus new dosage &times; days still remaining in the period ({{ item.period_end.strftime('%Y-%m-%d') if item.period_end else 'no end date set' }}).
-  What's actually been claimed ({{ '%.2f'|format(item.availed_quantity) }} {{ item.max_quantity_unit or item.dosage_unit }}(s)) doesn't factor into this
+  The Medication Period itself can be corrected here too (a typo, or the doctor revised it) -- if it
+  changes, "days still remaining" is measured against the <em>new</em> period's own end date, not the old
+  one. What's actually been claimed ({{ '%.2f'|format(item.availed_quantity) }} {{ item.max_quantity_unit or item.dosage_unit }}(s)) doesn't factor into this
   calculation. A reason is required.
 </p>
 
@@ -49,8 +51,8 @@
             <tr>
               <td>{{ corr.corrected_at.strftime('%Y-%m-%d') if corr.corrected_at else '' }}</td>
               <td>{{ corr.effective_date.strftime('%Y-%m-%d') if corr.effective_date else '—' }}</td>
-              <td>{{ corr.old_dosage_per_day }} {{ corr.old_dosage_unit }}(s)/day</td>
-              <td>{{ corr.new_dosage_per_day }} {{ corr.new_dosage_unit }}(s)/day</td>
+              <td>{{ corr.old_dosage_per_day }} {{ corr.old_dosage_unit }}(s)/day{% if corr.old_prescribed_period_days %}, {{ corr.old_prescribed_period_days }}d{% endif %}</td>
+              <td>{{ corr.new_dosage_per_day }} {{ corr.new_dosage_unit }}(s)/day{% if corr.new_prescribed_period_days %}, {{ corr.new_prescribed_period_days }}d{% endif %}</td>
               <td>{{ '%.2f'|format(corr.old_max_quantity) }}</td>
               <td>{{ '%.2f'|format(corr.new_max_quantity) }}</td>
               <td class="text-nowrap">
@@ -104,6 +106,14 @@
             {{ form.dosage_unit.label(class="form-label") }}
             {{ form.dosage_unit(class="form-control") }}
             {% for e in form.dosage_unit.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2">
+            {{ form.prescribed_period_days.label(class="form-label") }}
+            {{ form.prescribed_period_days(class="form-control") }}
+            {% if item.is_maintenance %}
+            <div class="form-text">Maintenance item -- still capped at 90 days regardless of what's entered here.</div>
+            {% endif %}
+            {% for e in form.prescribed_period_days.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
           </div>
           <div class="mb-2">
             {{ form.effective_date.label(class="form-label") }}

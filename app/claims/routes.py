@@ -2706,10 +2706,12 @@ def download_prescription(prescription_id):
 def update_prescription_dosage(item_id):
     """A dosage change is a change in estimate for the item's whole period --
     the new Max Limit is old dosage x days elapsed up to the effective date
-    plus new dosage x days remaining, independent of what's actually been
-    claimed (see app/prescriptions.py:recompute_max_after_dosage_change).
-    Always logged with a reason, old and new dosage, and old and new Max
-    Limit."""
+    plus new dosage x days remaining (in the new Medication Period, if that's
+    being corrected too -- not just the dosage), independent of what's
+    actually been claimed (see
+    app/prescriptions.py:recompute_max_after_dosage_change). Always logged
+    with a reason, old and new dosage, old and new period, and old and new
+    Max Limit."""
     item = db.session.get(PrescriptionItem, item_id)
     if not item:
         abort(404)
@@ -2727,8 +2729,10 @@ def update_prescription_dosage(item_id):
 
     if form.validate_on_submit():
         old_max = item.max_quantity
+        old_period = item.prescribed_period_days
         new_max, new_max_unit = recompute_max_after_dosage_change(
             item, form.dosage_per_day.data, form.dosage_unit.data.strip(),
+            new_prescribed_period_days=form.prescribed_period_days.data,
             effective_date=form.effective_date.data,
         )
 
@@ -2736,12 +2740,14 @@ def update_prescription_dosage(item_id):
             prescription_item_id=item.id,
             old_dosage_per_day=item.dosage_per_day, old_dosage_unit=item.dosage_unit,
             new_dosage_per_day=form.dosage_per_day.data, new_dosage_unit=form.dosage_unit.data.strip(),
+            old_prescribed_period_days=old_period, new_prescribed_period_days=form.prescribed_period_days.data,
             old_max_quantity=old_max or 0, new_max_quantity=new_max,
             effective_date=form.effective_date.data,
             reason=form.reason.data.strip(), corrected_by_id=current_user.id,
         ))
         item.dosage_per_day = form.dosage_per_day.data
         item.dosage_unit = form.dosage_unit.data.strip()
+        item.prescribed_period_days = form.prescribed_period_days.data
         item.max_quantity = new_max
         item.max_quantity_unit = new_max_unit
 
@@ -2771,10 +2777,11 @@ def delete_prescription_correction(correction_id):
 
     If this was the item's most recent (still-active) correction -- i.e. its
     "new" values are what's currently live on the item -- deleting it reverts
-    the item's dosage/Max Limit back to this entry's "old" values, undoing
-    its effect. If a later correction has since superseded it, the live item
-    is left alone; unwinding a change buried in the middle of the chain would
-    require replaying every correction after it, which isn't attempted here."""
+    the item's dosage/period/Max Limit back to this entry's "old" values,
+    undoing its effect. If a later correction has since superseded it, the
+    live item is left alone; unwinding a change buried in the middle of the
+    chain would require replaying every correction after it, which isn't
+    attempted here."""
     correction = db.session.get(PrescriptionCorrection, correction_id)
     if not correction:
         abort(404)
@@ -2795,11 +2802,18 @@ def delete_prescription_correction(correction_id):
         if is_latest:
             item.dosage_per_day = correction.old_dosage_per_day
             item.dosage_unit = correction.old_dosage_unit
+            # None means this entry predates Medication Period being
+            # editable here -- it never touched the period, so undoing it
+            # shouldn't either.
+            if correction.old_prescribed_period_days is not None:
+                item.prescribed_period_days = correction.old_prescribed_period_days
             item.max_quantity = correction.old_max_quantity
             item.max_quantity_unit = normalize_unit(correction.old_dosage_unit, correction.old_max_quantity)[0]
             revert_note = (
                 f" Dosage and Max Limit reverted to {correction.old_dosage_per_day} "
-                f"{correction.old_dosage_unit}(s)/day / {correction.old_max_quantity} {item.max_quantity_unit}(s)."
+                f"{correction.old_dosage_unit}(s)/day"
+                f"{f', {correction.old_prescribed_period_days} days' if correction.old_prescribed_period_days is not None else ''}"
+                f" / {correction.old_max_quantity} {item.max_quantity_unit}(s)."
             )
         else:
             revert_note = " This wasn't the most recent dosage change, so the item's current dosage/Max Limit were left as-is."

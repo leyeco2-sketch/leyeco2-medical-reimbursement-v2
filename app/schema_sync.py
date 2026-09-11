@@ -55,6 +55,8 @@ ADDITIVE_COLUMNS = [
     ("claims", "checked_stage_days_banked", "INTEGER NOT NULL DEFAULT 0"),
     ("claims", "checked_stage_reentered_at", "TIMESTAMP"),
     ("claims", "apply_deminimis", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("prescription_corrections", "old_prescribed_period_days", "INTEGER"),
+    ("prescription_corrections", "new_prescribed_period_days", "INTEGER"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

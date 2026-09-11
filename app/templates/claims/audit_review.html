@@ -58,9 +58,10 @@
             <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
           </table>
           <p class="text-muted small">
-            Invoice, Brand, Amount, and Discount are exactly what the Preparer entered and can be corrected below --
-            editing them recomputes Amount Claimed and the claim's tax figures automatically on submit.
-            Particulars/Dosage/Period/Maintenance/Quantity belong to the medicine's shared Prescription Registry
+            Invoice, Brand, Amount, Discount, and Qty Claimed are exactly what the Preparer entered and can be
+            corrected below -- editing Amount/Discount recomputes Amount Claimed and the claim's tax figures
+            automatically on submit; editing Qty Claimed recomputes Max/Availed/Available for the item.
+            Particulars/Dosage/Period/Maintenance belong to the medicine's shared Prescription Registry
             entry (other claims may charge the same item) -- correct those from the employee's Prescription
             Registry (<a href="{{ url_for('employees.detail', employee_id=c.employee_id) }}" target="_blank">Employee Ledger &rarr; Edit Dosage</a>) instead of here.
           </p>
@@ -82,7 +83,14 @@
               <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
               <td class="small">{{ item.prescribed_period_days ~ ' days' if item.prescribed_period_days else '—' }}</td>
               <td>{{ 'Yes' if item.is_maintenance else 'No' }}</td>
-              <td class="text-end">{{ charge.quantity_claimed if charge.quantity_claimed is not none else '—' }}</td>
+              <td class="text-end">
+                {% if item.max_quantity is not none %}
+                <input type="text" inputmode="decimal" class="form-control form-control-sm text-end" style="min-width:5rem"
+                       name="rx_charge_quantity_claimed" value="{{ charge.quantity_claimed if charge.quantity_claimed is not none else '' }}">
+                {% else %}
+                <input type="hidden" name="rx_charge_quantity_claimed" value="">—
+                {% endif %}
+              </td>
               <td class="text-end">
                 {% if item.max_quantity is not none %}
                 {{ '%.2f'|format(item.max_quantity) }} / {{ '%.2f'|format(item.availed_quantity) }} / {{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)

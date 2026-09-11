@@ -140,7 +140,10 @@
               <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
               <td class="small">{{ item.prescribed_period_days ~ ' days' if item.prescribed_period_days else '—' }}</td>
               <td>{{ 'Yes' if item.is_maintenance else 'No' }}</td>
-              <td class="text-end">{{ charge.quantity_claimed if charge.quantity_claimed is not none else '—' }}</td>
+              <td class="text-end">
+                {{ charge.quantity_claimed if charge.quantity_claimed is not none else '—' }}
+                <input type="hidden" name="rx_charge_quantity_claimed" value="{{ charge.quantity_claimed if charge.quantity_claimed is not none else '' }}">
+              </td>
               <td class="text-end">
                 {% if item.max_quantity is not none %}
                 {{ '%.2f'|format(item.max_quantity) }} / {{ '%.2f'|format(item.availed_quantity) }} / {{ '%.2f'|format(item.available_quantity) }} {{ item.max_quantity_unit }}(s)

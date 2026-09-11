@@ -3750,23 +3750,29 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
 
 
 def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
-    """Corrects the Invoice No./Date, Brand, Amount, and Discount on each of
-    claim's EXISTING ClaimPrescriptionCharge rows, matched by charge id, from
-    Admin Edit's Doctor's Prescription table. Never adds or removes a charge
-    row, and never touches Quantity Claimed or the underlying
-    PrescriptionItem's own particulars/dosage/period/maintenance flag --
-    those are shared across every claim that has ever charged (or will ever
-    charge) this same item, so correcting them here would silently ripple
-    into other claims' figures. A dosage/period correction goes through
-    claims.update_prescription_dosage instead (Employee Ledger's
-    Prescription Registry), which is built specifically to handle that
-    shared-item correction safely with its own audit trail.
+    """Corrects the Invoice No./Date, Brand, Amount, Discount, and Quantity
+    Claimed on each of claim's EXISTING ClaimPrescriptionCharge rows,
+    matched by charge id, from Admin Edit/Checker/Audit's Doctor's
+    Prescription table. Never adds or removes a charge row, and never
+    touches the underlying PrescriptionItem's own
+    particulars/dosage/period/maintenance flag -- those are shared across
+    every claim that has ever charged (or will ever charge) this same item,
+    so correcting them here would silently ripple into other claims'
+    figures. Quantity Claimed itself lives on the charge, not the item, so
+    it's safe to correct per-claim here -- Max/Availed/Available (all
+    PrescriptionItem properties computed live from every active charge's
+    quantity_claimed) simply reflect the new figure the next time they're
+    read, no separate recompute step needed. A dosage/period correction
+    still goes through claims.update_prescription_dosage instead (Employee
+    Ledger's Prescription Registry), which is built specifically to handle
+    that shared-item correction safely with its own audit trail.
 
     Recomputes claim.amount_claimed as the sum of the corrected charges'
     gross_benefit -- same reasoning as the Hospital equivalent: Admin Edit's
     top-level Amount Claimed field is a hidden input for Medical claims
     specifically so this is always what actually decides the claim's
-    amount.
+    amount. Quantity Claimed doesn't factor into that peso figure at all --
+    it only gates how much of the item's Max Limit this claim may draw on.
 
     Returns (changes, error_message) -- on error, nothing is mutated."""
     charge_ids = request.form.getlist("rx_charge_id")
@@ -3775,13 +3781,14 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     brands = request.form.getlist("rx_charge_brand")
     amounts = request.form.getlist("rx_charge_amount")
     discounts = request.form.getlist("rx_charge_discount")
+    quantities = request.form.getlist("rx_charge_quantity_claimed")
 
     charges_by_id = {c.id: c for c in claim.prescription_charges}
     updates = []
     any_change = False
 
-    for charge_id_raw, inv_no, inv_date_raw, brand, amt_raw, disc_raw in zip(
-        charge_ids, invoice_numbers, invoice_dates, brands, amounts, discounts
+    for charge_id_raw, inv_no, inv_date_raw, brand, amt_raw, disc_raw, qty_raw in zip(
+        charge_ids, invoice_numbers, invoice_dates, brands, amounts, discounts, quantities
     ):
         charge_id_raw = (charge_id_raw or "").strip()
         if not charge_id_raw.isdigit() or int(charge_id_raw) not in charges_by_id:
@@ -3791,6 +3798,7 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
             # than silently dropping that row's edits.
             return None, "Could not match one of the prescription charge rows to this claim -- reload the page and try again."
         charge = charges_by_id[int(charge_id_raw)]
+        item = charge.prescription_item
 
         amt_raw = (amt_raw or "").replace(",", "").strip()
         try:
@@ -3817,6 +3825,30 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         if discount > amount:
             return None, f"Discount for '{charge.prescription_item.particulars}' ({discount}) cannot exceed its Amount ({amount})."
 
+        # Quantity Claimed only gates the shared item's Max Limit -- items
+        # with no dosage tracking (max_quantity is None) never carry a
+        # quantity at all, so whatever was submitted for that row (a
+        # read-only echo of the prior, always-None value) is ignored.
+        if item.max_quantity is None:
+            quantity_claimed = None
+        else:
+            qty_raw = (qty_raw or "").replace(",", "").strip()
+            try:
+                quantity_claimed = Decimal(qty_raw) if qty_raw else None
+            except Exception:
+                quantity_claimed = None
+            if quantity_claimed is not None and not quantity_claimed.is_finite():
+                quantity_claimed = None
+            # This charge's own current quantity is already counted inside
+            # available_quantity's subtraction, so it has to be added back
+            # to get the true ceiling for what THIS charge alone may hold.
+            max_allowed = item.available_quantity + (charge.quantity_claimed or Decimal("0"))
+            if not quantity_claimed or quantity_claimed <= 0 or quantity_claimed > max_allowed:
+                return None, (
+                    f"Enter a valid Quantity Claimed for '{item.particulars}' -- only {max_allowed} "
+                    f"{item.max_quantity_unit}(s) can be charged to this claim."
+                )
+
         inv_date = None
         if (inv_date_raw or "").strip():
             try:
@@ -3828,11 +3860,11 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         new_brand = (brand or "").strip() or None
         new_gross = compute_gross_benefit(amount, discount, claim.employee.tax_rate)
 
-        if (charge.invoice_number, charge.invoice_date, charge.brand, charge.amount, charge.discount) != \
-           (new_invoice_number, inv_date, new_brand, amount, discount):
+        if (charge.invoice_number, charge.invoice_date, charge.brand, charge.amount, charge.discount, charge.quantity_claimed) != \
+           (new_invoice_number, inv_date, new_brand, amount, discount, quantity_claimed):
             any_change = True
 
-        updates.append((charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross))
+        updates.append((charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross, quantity_claimed))
 
     if not updates:
         return None, "No prescription charges found to correct."
@@ -3844,13 +3876,14 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         return None, "A reason is required to change the prescription charge details."
 
     old_amount_claimed = claim.amount_claimed
-    for charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross in updates:
+    for charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross, quantity_claimed in updates:
         charge.invoice_number = new_invoice_number
         charge.invoice_date = inv_date
         charge.brand = new_brand
         charge.amount = amount
         charge.discount = discount
         charge.gross_benefit = new_gross
+        charge.quantity_claimed = quantity_claimed
 
     # Grossed up from the SUM of every charge's (amount - discount) once --
     # see compute_total_gross_benefit -- not from summing each charge's own
@@ -3858,7 +3891,7 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     # registration-time preview's total (workspace.html's
     # recomputeNewItemsTotals does the same sum-then-gross-once math).
     new_amount_claimed = compute_total_gross_benefit(
-        ((amount, discount) for _, _, _, _, amount, discount, _ in updates), claim.employee.tax_rate
+        ((amount, discount) for _, _, _, _, amount, discount, _, _ in updates), claim.employee.tax_rate
     )
     claim.amount_claimed = new_amount_claimed
 

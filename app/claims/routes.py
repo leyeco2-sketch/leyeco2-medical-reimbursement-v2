@@ -2153,18 +2153,24 @@ def new_recurring_benefit_batch():
 @login_required
 def recurring_benefit_batch_result():
     """Printable Medical Allowance / HMO Premium payroll register. Reachable
-    two ways:
+    three ways:
     - ids=1,2,3 -- right after a batch is submitted (the usual path).
     - date=YYYY-MM-DD -- reprint the register for any past batch later, by the
-      calendar date it was prepared on, without needing to remember claim ids."""
+      calendar date it was prepared on, without needing to remember claim ids.
+    - form_number=XXXX -- the batch's own shared control number; used after
+      add_to_recurring_benefit_batch so a newly-added claim shows up without
+      needing an updated ids list."""
     ids_param = request.args.get("ids", "")
     date_param = request.args.get("date", "")
+    form_number_param = request.args.get("form_number", "")
     register_date = None
 
     if ids_param:
         self_url = url_for("claims.recurring_benefit_batch_result", ids=ids_param)
     elif date_param:
         self_url = url_for("claims.recurring_benefit_batch_result", date=date_param)
+    elif form_number_param:
+        self_url = url_for("claims.recurring_benefit_batch_result", form_number=form_number_param)
     else:
         self_url = url_for("claims.recurring_benefit_batch_result")
 
@@ -2174,6 +2180,8 @@ def recurring_benefit_batch_result():
             Claim.query.filter(Claim.id.in_(ids)).order_by(Claim.employee_id).all()
             if ids else []
         )
+    elif form_number_param:
+        claims = Claim.query.filter_by(form_number=form_number_param).order_by(Claim.employee_id).all()
     elif date_param:
         try:
             register_date = datetime.strptime(date_param, "%Y-%m-%d").date()
@@ -2250,6 +2258,20 @@ def recurring_benefit_batch_result():
     pending_check_ids = [c.id for c in active_claims if not c.is_checked]
     pending_ids = [c.id for c in active_claims if c.is_checked and not c.is_audited]
 
+    # Admin/TCO-only "Add Employee" / per-row "Edit" amount actions -- only
+    # offered when this register resolves to one real shared control number
+    # (not "Various", which spans multiple distinct batches and wouldn't
+    # know which one to add a new claim under).
+    can_admin_edit_batch = current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value) \
+        or current_user.has_capability(Capability.ADMIN_EDIT_CLAIMS.value)
+    addable_employees = []
+    if can_admin_edit_batch and register_control_number and register_control_number != "Various":
+        already_in_batch_ids = {c.employee_id for c in claims if not c.is_cancelled}
+        addable_employees = [
+            e for e in Employee.active_query().order_by(Employee.surname, Employee.first_name).all()
+            if e.id not in already_in_batch_ids
+        ]
+
     return render_template(
         "claims/recurring_benefit_batch_result.html",
         claims=claims, signatories=signatories, register_date=register_date,
@@ -2266,7 +2288,141 @@ def recurring_benefit_batch_result():
         self_url=self_url,
         pending_check_ids_csv=",".join(map(str, pending_check_ids)), pending_check_count=len(pending_check_ids),
         pending_ids_csv=",".join(map(str, pending_ids)), pending_count=len(pending_ids),
+        can_admin_edit_batch=can_admin_edit_batch, addable_employees=addable_employees,
+        batch_form_number=register_control_number,
     )
+
+
+@claims_bp.route("/recurring-benefit-batch/<form_number>/add-employee", methods=["POST"])
+@login_required
+@roles_required(
+    Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.ADMIN_EDIT_CLAIMS.value],
+)
+def add_to_recurring_benefit_batch(form_number):
+    """Admin/TCO-only: add one more employee's claim to an already-created
+    Medical Allowance / HMO Premium batch -- for someone missed the first
+    time round. Shares the batch's own form_number so it prints on the same
+    register and is checked/audited alongside the rest; uses the exact same
+    recalc_employee_year computation as the original batch entry, so tax and
+    any remaining de-minimis pool balance are applied automatically."""
+    existing = Claim.query.filter_by(form_number=form_number).all()
+    next_url = request.form.get("next") or url_for("claims.recurring_benefit_batch_result", form_number=form_number)
+    if not existing:
+        flash("No batch found with that control number.", "danger")
+        return redirect(url_for("claims.index", tab="payroll"))
+
+    bt = existing[0].benefit_type
+    claim_year = existing[0].claim_year
+    cba_year = existing[0].cba_year
+    # A cancelled claim doesn't count as "already in the batch" -- the
+    # employee is free to be re-added, same convention used everywhere else
+    # a claim can be soft-cancelled.
+    already_in_batch_ids = {c.employee_id for c in existing if not c.is_cancelled}
+
+    employee_id = request.form.get("employee_id", type=int)
+    employee = Employee.active_query().filter_by(id=employee_id).first() if employee_id else None
+    if not employee:
+        flash("Select a valid employee.", "danger")
+        return redirect(next_url)
+    if employee.id in already_in_batch_ids:
+        flash(f"{employee.full_name} already has a claim on this batch.", "warning")
+        return redirect(next_url)
+
+    amount_raw = (request.form.get("amount") or "").strip()
+    try:
+        amount = Decimal(amount_raw) if amount_raw else None
+    except Exception:
+        amount = None
+    if amount is None or not amount.is_finite() or amount <= 0:
+        flash("Enter a valid amount greater than zero.", "danger")
+        return redirect(next_url)
+
+    config = _get_config(claim_year)
+    if not config:
+        flash(f"Benefit amounts are not configured for {claim_year}; nothing added.", "danger")
+        return redirect(next_url)
+
+    claim = Claim(
+        employee_id=employee.id,
+        benefit_type=bt,
+        claim_year=claim_year,
+        cba_year=cba_year,
+        amount_claimed=amount,
+        prepared_by_id=current_user.id,
+        prepared_at=datetime.utcnow(),
+        status=ClaimStatus.SUBMITTED.value,
+        form_number=form_number,
+    )
+    db.session.add(claim)
+    db.session.flush()
+    recalc_employee_year(employee, claim_year, config)
+    db.session.commit()
+
+    flash(f"{employee.full_name} added to the batch ({dict(BenefitType.choices())[bt]}, {amount:,.2f}).", "success")
+    return redirect(url_for("claims.recurring_benefit_batch_result", form_number=form_number))
+
+
+@claims_bp.route("/<int:claim_id>/recurring-benefit-batch/adjust-amount", methods=["POST"])
+@login_required
+@roles_required(
+    Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.ADMIN_EDIT_CLAIMS.value],
+)
+def adjust_recurring_benefit_amount(claim_id):
+    """Admin/TCO-only quick amount correction for a still-correctable Medical
+    Allowance or HMO Premium claim. Deliberately separate from admin_edit:
+    that route promotes a SUBMITTED claim straight to AUDITED as standing in
+    for a full re-review, which is wrong here -- fixing an amount on a claim
+    still sitting in this batch shouldn't skip Checker/Audit, it should just
+    correct the figure and let the normal review pipeline continue. Recomputes
+    via the same recalc_employee_year engine, so tax and any remaining
+    de-minimis pool balance are applied automatically."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim:
+        abort(404)
+    next_url = request.form.get("next") or url_for("claims.detail", claim_id=claim.id)
+
+    if claim.benefit_type not in RECURRING_BENEFIT_TYPES:
+        flash("This action is only available for Medical Allowance or HMO Premium claims.", "danger")
+        return redirect(next_url)
+    if claim.is_cancelled or claim.status in HARD_LOCKED_STATUSES:
+        flash("This claim's figures are locked and can no longer be adjusted here.", "danger")
+        return redirect(next_url)
+
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to adjust a claim's amount.", "danger")
+        return redirect(next_url)
+
+    amount_raw = (request.form.get("amount") or "").strip()
+    try:
+        amount = Decimal(amount_raw) if amount_raw else None
+    except Exception:
+        amount = None
+    if amount is None or not amount.is_finite() or amount <= 0:
+        flash("Enter a valid amount greater than zero.", "danger")
+        return redirect(next_url)
+
+    config = _get_config(claim.effective_ceiling_year)
+    if not config:
+        flash(f"Benefit amounts are not configured for {claim.effective_ceiling_year}; amount not changed.", "danger")
+        return redirect(next_url)
+
+    old_amount = claim.amount_claimed
+    if amount != old_amount:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="amount_claimed",
+            old_value=str(old_amount), new_value=str(amount),
+            reason=reason, corrected_by_id=current_user.id,
+        ))
+        claim.amount_claimed = amount
+        missing_years = _recalc_effective_years(claim.employee, {claim.effective_ceiling_year}, force_claim_ids={claim.id})
+        for year in missing_years:
+            flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
+        db.session.commit()
+        flash(f"{claim.employee.full_name}'s amount updated to {amount:,.2f} and recomputed.", "success")
+    return redirect(next_url)
 
 
 @claims_bp.route("/<int:claim_id>")

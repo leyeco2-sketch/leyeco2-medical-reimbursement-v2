@@ -254,8 +254,9 @@ def index():
         )
         needs_attention["returned_for_revision_count"] = len(returned_claims)
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        already_booked_ids = {
-            a.claim_id for a in BenefitAdjustment.query.filter(
+        # Keyed by (claim_id, is_tax_only) -- see claims.routes._build_workspace_context.
+        already_booked_pairs = {
+            (a.claim_id, a.is_tax_only) for a in BenefitAdjustment.query.filter(
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
@@ -264,7 +265,7 @@ def index():
         # is fixed directly, a paid one needs an actual adjustment entry,
         # but both are worth this KPI flagging for review).
         needs_attention["adjustment_gaps_count"] = len(
-            detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
+            detect_all_adjustment_gaps(exclude_pairs=already_booked_pairs)
         )
 
     return render_template(

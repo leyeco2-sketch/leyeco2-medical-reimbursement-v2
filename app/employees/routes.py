@@ -6,11 +6,11 @@ from flask_login import login_required, current_user
 from sqlalchemy import or_
 
 from app.extensions import db
-from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment, BenefitType, ClaimStatus
+from app.models import Employee, BenefitConfig, Role, Prescription, BenefitAdjustment, AdjustmentStatus, BenefitType, ClaimStatus
 from app.employees.forms import EmployeeForm
 from app.claims.forms import AddPrescriptionItemForm
 from app.utils import roles_required, current_year
-from app.tax import ledger_summary_for_employee
+from app.tax import ledger_summary_for_employee, SHARED_GROUP
 
 employees_bp = Blueprint("employees", __name__, url_prefix="/employees")
 
@@ -218,6 +218,67 @@ def delete(employee_id):
     return redirect(url_for("employees.index"))
 
 
+def _apply_adjustments_to_ledger(ledger, adjustments):
+    """Layers each row's booked (non-cancelled) adjustment deltas on top of
+    ledger_summary_for_employee's frozen figures, as '..._adjusted' keys
+    added alongside (never replacing) the originals -- see app/tax.py's
+    freeze policy for why the underlying figures themselves stay untouched.
+    Ceiling/Available deliberately keep reading the untouched frozen chain:
+    these deltas are for display only and never change ceiling consumption.
+
+    adjustments must be the same list already scoped to this employee/year
+    (see detail() below) -- a cancelled entry is skipped here same as it's
+    excluded from detect_adjustment_gaps' exclude_pairs elsewhere.
+
+    A claim can carry at most one non-cancelled adjustment PER KIND (cash,
+    tax-only) -- see create_adjustment's same-kind duplicate check -- so a
+    single claim can have two live adjustments at once. Both always measure
+    frozen_* from the claim's one-time, never-rewritten tax_snapshot, NOT
+    from each other, because detect_adjustment_gaps always does a complete
+    fresh recompute of the whole shared pool/ceiling group every time it
+    runs -- so whichever adjustment was booked LATEST already fully
+    supersedes any earlier one for the same claim (its fresh_* reflects
+    everything the earlier one captured, plus whatever changed since).
+    Summing every adjustment's delta would double-count that overlap, so
+    only the latest non-cancelled adjustment per claim is ever applied."""
+    if not ledger:
+        return
+    for bucket_name in ("current_year", "prior_year"):
+        for row in ledger["by_type"].values():
+            row[bucket_name]["tax_adjusted"] = row[bucket_name]["tax"]
+            row[bucket_name]["net_adjusted"] = row[bucket_name]["net"]
+        sg_bucket = ledger["shared_group_totals"][bucket_name]
+        sg_bucket["tax_adjusted"] = sg_bucket["tax"]
+        sg_bucket["net_adjusted"] = sg_bucket["net"]
+
+    latest_by_claim = {}
+    for a in adjustments:
+        if a.status == AdjustmentStatus.CANCELLED.value:
+            continue
+        existing = latest_by_claim.get(a.claim_id)
+        if existing is None or a.created_at > existing.created_at:
+            latest_by_claim[a.claim_id] = a
+
+    for a in latest_by_claim.values():
+        claim = a.claim
+        row = ledger["by_type"].get(claim.benefit_type)
+        if not row:
+            continue
+        bucket_name = "prior_year" if claim.is_prior_year_charge else "current_year"
+        # Rounded to the centavo before being added -- otherwise summing
+        # several claims' float deltas can leave a ~1e-11 residual that
+        # makes an unchanged row's adjusted_cell (workspace.html) spuriously
+        # compare as "different" and highlight even though nothing changed.
+        tax_delta = round(float(a.fresh_tax_amount) - float(a.frozen_tax_amount), 2)
+        net_delta = round(float(a.fresh_net_reimbursable) - float(a.frozen_net_reimbursable), 2)
+        row[bucket_name]["tax_adjusted"] = round(row[bucket_name]["tax_adjusted"] + tax_delta, 2)
+        row[bucket_name]["net_adjusted"] = round(row[bucket_name]["net_adjusted"] + net_delta, 2)
+        if claim.benefit_type in SHARED_GROUP:
+            sg_bucket = ledger["shared_group_totals"][bucket_name]
+            sg_bucket["tax_adjusted"] = round(sg_bucket["tax_adjusted"] + tax_delta, 2)
+            sg_bucket["net_adjusted"] = round(sg_bucket["net_adjusted"] + net_delta, 2)
+
+
 @employees_bp.route("/<int:employee_id>")
 @login_required
 def detail(employee_id):
@@ -262,16 +323,42 @@ def detail(employee_id):
     prescription_groups = [(rx, rx.items) for rx in prescriptions if rx.items]
     can_delete = not any(_employee_history_counts(employee, prescriptions=prescriptions))
 
+    # Scoped to whatever claims are already showing in Claim History above
+    # (same year); never rewrites those claims' own figures (see app/tax.py's
+    # freeze policy). Layered onto `ledger`'s Tax/Net as a parallel
+    # "..._adjusted" figure instead (see _apply_adjustments_to_ledger) so
+    # both the originally-frozen and the corrected totals stay visible --
+    # Ceiling/Available above are untouched by this, they still read the
+    # original frozen chain.
+    #
+    # Restricted to Admin/Tax Compliance Officer, same as every other
+    # adjustment-related surface (the Claims Workspace Adjustments tab, the
+    # Dashboard KPI, and every adjustment print/batch route) -- built only
+    # for those roles so the reason text/figures never reach this page's
+    # context (and therefore its rendered HTML) for anyone else, not just
+    # hidden by the template.
+    can_view_adjustments = current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+    adjustments = (
+        BenefitAdjustment.query
+        .filter(BenefitAdjustment.claim_id.in_([c.id for c in history]))
+        .order_by(BenefitAdjustment.created_at.desc())
+        .all()
+    ) if history and can_view_adjustments else []
+    if can_view_adjustments:
+        _apply_adjustments_to_ledger(ledger, adjustments)
+
     return render_template(
         "employees/detail.html",
         employee=employee,
         ledger=ledger,
         year=year,
+        can_view_adjustments=can_view_adjustments,
         claim_years=claim_years,
         history=history,
         config=config,
         prescription_groups=prescription_groups,
         can_delete=can_delete,
         office_charged_claims=office_charged_claims,
+        adjustments=adjustments,
         add_item_form=AddPrescriptionItemForm(),
     )

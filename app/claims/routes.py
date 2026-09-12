@@ -11,6 +11,8 @@ from flask import (
 from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 
+from sqlalchemy.orm import joinedload
+
 from app import storage
 from app.extensions import db
 from app.models import (
@@ -531,7 +533,16 @@ def _consolidate_payroll_by_benefit(claims):
                 emp_order.append(c.employee_id)
             by_employee[c.employee_id].append(c)
 
-        is_hmo = bt == BenefitType.HMO_PREMIUM
+        # Medical, Hospital, and HMO Premium share one tax model (see
+        # _medical_hospital_split / the HMO branch in app/tax.py): the
+        # shared ceiling charges the reimbursement AND its tax together, so
+        # nontaxable + taxable sums to net_reimbursable for these three, NOT
+        # the reportable/gross claim -- "Benefit" has to be net + tax to
+        # show the actual claim, same convention HMO already used. Optical,
+        # Dental, and Medical Allowance are the opposite: tax comes out of
+        # the claim itself, so nontaxable + taxable already IS the
+        # reportable gross amount there.
+        uses_gross_up = bt in (BenefitType.MEDICAL, BenefitType.HOSPITAL, BenefitType.HMO_PREMIUM)
         rows = []
         for emp_id in emp_order:
             emp_claims = by_employee[emp_id]
@@ -543,20 +554,15 @@ def _consolidate_payroll_by_benefit(claims):
                 taxable = Decimal(str(snap.get("taxable_portion", 0)))
                 tax = Decimal(str(snap.get("tax_amount", 0)))
                 net = Decimal(str(snap.get("net_reimbursable", 0)))
-                # HMO Premium's claimed amount is tax-exclusive (see app/tax.py)
-                # -- its net pay is the claim itself, with tax added on top as
-                # a gross-up rather than deducted, so its "Benefit" column is
-                # the grossed-up total (net + tax), not the raw claimed amount,
-                # same convention as the Medical Allowance/HMO print register.
-                # Every other type: nontaxable + taxable, NOT gross_claimed --
-                # gross_claimed is what the employee originally asked for,
-                # before any ceiling capped it down, so a claim that exceeded
-                # its ceiling showed an inflated "Benefit" here that didn't
-                # reconcile with its own Non-Taxable/Taxable columns (whose
-                # sum is the actually-allowed amount) or with Net Pay. The
-                # excess itself is never reimbursed, so it has no place on a
-                # form about what's actually being paid out.
-                benefit = (net + tax) if is_hmo else (nontaxable + taxable)
+                # net + tax for Medical/Hospital/HMO (see uses_gross_up
+                # above); nontaxable + taxable for every other type -- NOT
+                # gross_claimed, which is what the employee originally asked
+                # for before any ceiling capped it down, so a claim that
+                # exceeded its ceiling would show an inflated "Benefit" here
+                # that didn't reconcile with Net Pay. The excess itself is
+                # never reimbursed, so it has no place on a form about
+                # what's actually being paid out.
+                benefit = (net + tax) if uses_gross_up else (nontaxable + taxable)
                 # A Hospital claim charged to a cash advance already had this
                 # much handed to the employee up front -- shown here so "Net
                 # Pay" (below) is legible as net minus this deduction, not
@@ -886,8 +892,13 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         ]
 
     if current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
-        already_booked_ids = {
-            a.claim_id for a in BenefitAdjustment.query.filter(
+        # Keyed by (claim_id, is_tax_only) -- a cash correction and a
+        # tax-only correction are independent slots on the same claim (see
+        # create_adjustment's own same-kind duplicate check), so a claim
+        # with only a tax-only entry on file must still surface a later,
+        # genuinely different cash gap, and vice versa.
+        already_booked_pairs = {
+            (a.claim_id, a.is_tax_only) for a in BenefitAdjustment.query.filter(
                 BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value
             ).all()
         }
@@ -897,10 +908,16 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         # ADJUSTMENT_ELIGIBLE_STATUSES there), and points at the right
         # alternative (reopen Checker/Audit, or revert + return to the
         # Preparer) for everything still correctable directly.
-        context["detected_gaps"] = detect_all_adjustment_gaps(exclude_claim_ids=already_booked_ids)
-        context["pending_adjustments"] = BenefitAdjustment.query.filter_by(
-            status=AdjustmentStatus.PENDING.value
-        ).order_by(BenefitAdjustment.created_at).all()
+        context["detected_gaps"] = detect_all_adjustment_gaps(exclude_pairs=already_booked_pairs)
+        context["pending_adjustments"] = BenefitAdjustment.query.options(
+            joinedload(BenefitAdjustment.employee)
+        ).filter_by(status=AdjustmentStatus.PENDING.value).order_by(BenefitAdjustment.created_at).all()
+        context["tax_correction_entries"] = BenefitAdjustment.query.options(
+            joinedload(BenefitAdjustment.employee)
+        ).filter(
+            BenefitAdjustment.status == AdjustmentStatus.RECORDED.value,
+            BenefitAdjustment.batch_id.is_(None),
+        ).order_by(BenefitAdjustment.created_at.desc()).all()
         context["adjustment_batches"] = AdjustmentBatch.query.order_by(AdjustmentBatch.generated_at.desc()).all()
 
     return context
@@ -4348,12 +4365,6 @@ def create_adjustment(claim_id):
                 "the normal Checker/Audit review instead of booking a Benefit Adjustment.", "warning",
             )
         return redirect(url_for("claims.index", tab="adjustments"))
-    if BenefitAdjustment.query.filter(
-        BenefitAdjustment.claim_id == claim.id,
-        BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value,
-    ).first():
-        flash(f"Claim #{claim.id} already has an adjustment entry on file.", "warning")
-        return redirect(url_for("claims.index", tab="adjustments"))
 
     config = _get_config(claim.effective_ceiling_year)
     if not config:
@@ -4369,7 +4380,23 @@ def create_adjustment(claim_id):
         flash(f"Claim #{claim.id} no longer shows a gap -- nothing to adjust.", "warning")
         return redirect(url_for("claims.index", tab="adjustments"))
 
+    tax_only = bool(gap.get("tax_only"))
+    # Cash and tax-only corrections are independent slots on the same claim --
+    # a routine, zero-cash tax correction already on file must never block a
+    # later, genuinely different cash gap on that same claim (and vice versa),
+    # so the "already has an adjustment" check is scoped to the SAME kind.
+    if BenefitAdjustment.query.filter(
+        BenefitAdjustment.claim_id == claim.id,
+        BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value,
+        BenefitAdjustment.is_tax_only == tax_only,
+    ).first():
+        kind = "tax correction" if tax_only else "adjustment entry"
+        flash(f"Claim #{claim.id} already has a {kind} on file.", "warning")
+        return redirect(url_for("claims.index", tab="adjustments"))
+
     reason = (request.form.get("reason") or "").strip() or (
+        "Tax recomputed due to pool/ceiling reallocation; net pay unaffected. For BIR reconciliation."
+        if tax_only else
         "De-minimis pool / ceiling allocation recomputed as of today differs from the frozen figure on file "
         "for this claim (see the employee's current claim history for what changed)."
     )
@@ -4379,12 +4406,17 @@ def create_adjustment(claim_id):
         fresh_net_reimbursable=gap["fresh"]["net_reimbursable"],
         frozen_tax_amount=gap["frozen"].get("tax_amount", 0),
         fresh_tax_amount=gap["fresh"]["tax_amount"],
-        adjustment_amount=gap["delta_net_reimbursable"],
-        reason=reason, status=AdjustmentStatus.PENDING.value, created_by_id=current_user.id,
+        adjustment_amount=0 if tax_only else gap["delta_net_reimbursable"],
+        reason=reason, is_tax_only=tax_only,
+        status=AdjustmentStatus.RECORDED.value if tax_only else AdjustmentStatus.PENDING.value,
+        created_by_id=current_user.id,
     )
     db.session.add(adjustment)
     db.session.commit()
-    flash(f"Adjustment entry created for Claim #{claim.id} ({adjustment.adjustment_amount:+.2f}).", "success")
+    if tax_only:
+        flash(f"Tax correction recorded for Claim #{claim.id} (tax delta {gap['delta_tax_amount']:+.2f}) -- no payroll action needed.", "success")
+    else:
+        flash(f"Adjustment entry created for Claim #{claim.id} ({adjustment.adjustment_amount:+.2f}).", "success")
     return redirect(url_for("claims.index", tab="adjustments"))
 
 
@@ -4395,17 +4427,31 @@ def cancel_adjustment(adjustment_id):
     adjustment = db.session.get(BenefitAdjustment, adjustment_id)
     if not adjustment:
         abort(404)
-    if adjustment.status != AdjustmentStatus.PENDING.value:
-        flash("Only a pending adjustment entry can be dismissed.", "danger")
+    if adjustment.status not in (AdjustmentStatus.PENDING.value, AdjustmentStatus.RECORDED.value):
+        flash("Only a pending adjustment entry or recorded tax correction can be dismissed.", "danger")
         return redirect(url_for("claims.index", tab="adjustments"))
     reason = (request.form.get("reason") or "").strip()
     if not reason:
         flash("A reason is required to dismiss an adjustment entry.", "danger")
         return redirect(url_for("claims.index", tab="adjustments"))
+    was_batched = adjustment.batch_id is not None
     adjustment.status = AdjustmentStatus.CANCELLED.value
+    # A cash entry's status flips away from PENDING the moment it's batched
+    # (see generate_adjustment_batch), which already blocks the guard above,
+    # so this only ever fires for a tax-only entry -- it stays RECORDED even
+    # after generate_tax_correction_batch groups it, since there's no payroll
+    # lifecycle for it to advance through. Clearing batch_id here (rather
+    # than leaving it dangling) is what actually makes "dismiss it" true:
+    # the entry cleanly leaves the batch, so its detail page and Withholding
+    # Tax Correction Summary print stop listing/summing it on their next
+    # render, without needing a separate cancelled-status filter there.
+    adjustment.batch_id = None
     adjustment.reason = f"{adjustment.reason}\n\nDismissed by {current_user.full_name}: {reason}"
     db.session.commit()
-    flash(f"Adjustment entry #{adjustment.id} dismissed.", "success")
+    if was_batched:
+        flash(f"Adjustment entry #{adjustment.id} dismissed and removed from its batch.", "success")
+    else:
+        flash(f"Adjustment entry #{adjustment.id} dismissed.", "success")
     return redirect(url_for("claims.index", tab="adjustments"))
 
 
@@ -4426,18 +4472,75 @@ def generate_adjustment_batch():
         return redirect(url_for("claims.index", tab="adjustments"))
 
     period_label = (request.form.get("period_label") or date.today().strftime("%B %Y")).strip()
-    total = sum((Decimal(str(a.adjustment_amount or 0)) for a in adjustments), Decimal("0"))
 
-    batch = AdjustmentBatch(period_label=period_label, generated_by_id=current_user.id, total_amount=total)
-    db.session.add(batch)
-    db.session.flush()
+    # Reimbursable (additional pay) and Chargeable (a payroll deduction) are
+    # opposite payroll actions -- never combined into one real payroll run,
+    # same as a normal Payroll batch is never a mix of "pay" and "deduct"
+    # claims. Split whatever was selected into up to two separate batches by
+    # sign instead of one mixed batch.
+    reimbursable = [a for a in adjustments if a.adjustment_amount > 0]
+    chargeable = [a for a in adjustments if a.adjustment_amount < 0]
 
-    for a in adjustments:
-        a.batch_id = batch.id
-        a.status = AdjustmentStatus.BATCHED.value
+    created = []
+    for group, label in ((reimbursable, "Reimbursable"), (chargeable, "Chargeable")):
+        if not group:
+            continue
+        total = sum((Decimal(str(a.adjustment_amount or 0)) for a in group), Decimal("0"))
+        batch = AdjustmentBatch(period_label=period_label, generated_by_id=current_user.id, total_amount=total)
+        db.session.add(batch)
+        db.session.flush()
+        for a in group:
+            a.batch_id = batch.id
+            a.status = AdjustmentStatus.BATCHED.value
+        created.append((batch, label, total, len(group)))
 
     db.session.commit()
-    flash(f"Adjustment batch #{batch.id} generated with {len(adjustments)} entr{'y' if len(adjustments) == 1 else 'ies'}, total {total}.", "success")
+
+    for batch, label, total, count in created:
+        flash(f"{label} adjustment batch #{batch.id} generated with {count} entr{'y' if count == 1 else 'ies'}, total {total}.", "success")
+
+    if len(created) == 1:
+        return redirect(url_for("claims.adjustment_batch_detail", batch_id=created[0][0].id))
+    return redirect(url_for("claims.index", tab="adjustments"))
+
+
+@claims_bp.route("/adjustments/tax-correction-batch-generate", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def generate_tax_correction_batch():
+    """Groups several recorded tax-only entries (no cash impact -- see
+    create_adjustment's tax_only branch) into one AdjustmentBatch purely so
+    many employees' withholding-tax corrections for the same period can be
+    reviewed/printed together for BIR remittance reconciliation, rather than
+    one at a time. Unlike generate_adjustment_batch, nothing here is ever
+    "paid" -- the entries stay at RECORDED status, batch_id is only a
+    grouping for the summary print (see adjustment_batch_print)."""
+    adjustment_ids = _parse_claim_ids(request.form.getlist("adjustment_ids"))
+    if not adjustment_ids:
+        flash("Select at least one recorded tax correction.", "warning")
+        return redirect(url_for("claims.index", tab="adjustments"))
+
+    entries = BenefitAdjustment.query.filter(
+        BenefitAdjustment.id.in_(adjustment_ids),
+        BenefitAdjustment.status == AdjustmentStatus.RECORDED.value,
+        BenefitAdjustment.batch_id.is_(None),
+    ).all()
+    if not entries:
+        flash("No eligible (recorded, ungrouped) tax corrections were selected.", "warning")
+        return redirect(url_for("claims.index", tab="adjustments"))
+
+    period_label = (request.form.get("period_label") or date.today().strftime("%B %Y")).strip()
+    batch = AdjustmentBatch(period_label=period_label, generated_by_id=current_user.id, total_amount=Decimal("0"))
+    db.session.add(batch)
+    db.session.flush()
+    for a in entries:
+        a.batch_id = batch.id
+    db.session.commit()
+
+    flash(
+        f"Tax correction batch #{batch.id} generated with {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} "
+        "-- no cash impact, nothing to pay; grouped for BIR remittance reconciliation only.", "success",
+    )
     return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
 
 
@@ -4448,7 +4551,7 @@ def adjustment_batch_detail(batch_id):
     batch = db.session.get(AdjustmentBatch, batch_id)
     if not batch:
         abort(404)
-    return render_template("claims/adjustment_detail.html", batch=batch)
+    return render_template("claims/adjustment_detail.html", batch=batch, is_tax_only_batch=batch.is_tax_only)
 
 
 @claims_bp.route("/adjustments/batch/<int:batch_id>/mark-paid", methods=["POST"])
@@ -4458,13 +4561,21 @@ def mark_adjustment_batch_paid(batch_id):
     batch = db.session.get(AdjustmentBatch, batch_id)
     if not batch:
         abort(404)
+    # any(), not all() -- this must block on a single tax-only entry being
+    # present, not require the whole batch to be tax-only, so a batch that
+    # somehow ended up mixed still can't have its tax-only entries silently
+    # force-marked PAID by the loop below.
+    if any(a.is_tax_only for a in batch.adjustments):
+        flash("This batch contains tax-only corrections -- nothing was actually paid, so there's nothing to mark paid.", "warning")
+        return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
     batch.status = "final"
     batch.paid_by_id = current_user.id
     batch.paid_at = datetime.utcnow()
+    is_collected = batch.total_amount < 0
     for a in batch.adjustments:
         a.status = AdjustmentStatus.PAID.value
     db.session.commit()
-    flash("Adjustment batch marked paid.", "success")
+    flash(f"Adjustment batch marked {'collected' if is_collected else 'paid'}.", "success")
     return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
 
 
@@ -4476,4 +4587,30 @@ def adjustment_batch_print(batch_id):
     if not batch:
         abort(404)
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.ADJUSTMENT)
-    return render_template("claims/adjustment_print.html", batch=batch, signatories=signatories)
+    if batch.is_tax_only:
+        return render_template("claims/adjustment_tax_correction_print.html", batch=batch, signatories=signatories)
+    # A cash batch is homogeneous by construction going forward (see
+    # generate_adjustment_batch), but this stays defensive for any batch
+    # generated before that split existed -- each section only renders if it
+    # actually has entries.
+    reimbursable = [a for a in batch.adjustments if a.adjustment_amount > 0]
+    chargeable = [a for a in batch.adjustments if a.adjustment_amount < 0]
+    return render_template(
+        "claims/adjustment_print.html", batch=batch, signatories=signatories,
+        reimbursable=reimbursable, chargeable=chargeable,
+    )
+
+
+@claims_bp.route("/adjustments/<int:adjustment_id>/print")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def adjustment_entry_print(adjustment_id):
+    """Single-entry supporting form for one BenefitAdjustment -- the frozen
+    vs. recomputed figures and how it was settled (or, for a tax_only entry,
+    recorded with no cash impact), meant to be attached to the entry as its
+    own paper trail alongside (not instead of) the batch-level print for
+    entries that do get paid through an Adjustment Payroll."""
+    adjustment = db.session.get(BenefitAdjustment, adjustment_id)
+    if not adjustment:
+        abort(404)
+    return render_template("claims/adjustment_entry_print.html", adjustment=adjustment)

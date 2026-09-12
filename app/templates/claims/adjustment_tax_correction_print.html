@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Adjustment Batch #{{ batch.id }} - Tax Correction Summary{% endblock %}
+
+{% macro tax_correction_colgroup() %}
+<colgroup>
+  <col style="width:16%">
+  <col style="width:7%">
+  <col style="width:10%">
+  <col style="width:13%">
+  <col style="width:11%">
+  <col style="width:43%">
+</colgroup>
+{% endmacro %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.adjustment_batch_detail', batch_id=batch.id) }}"><i class="bi bi-arrow-left"></i> Back to Adjustment Batch</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet print-wide-preview position-relative">
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">WITHHOLDING TAX CORRECTION SUMMARY</h4>
+  <p class="text-center small text-muted mb-2">
+    No cash impact -- none of these entries are paid or recovered through payroll. Grouped here purely as a
+    reference for correcting employees' withholding-tax remittance for this period (see each entry's own reason).
+  </p>
+  <div class="text-center mb-3">
+    <strong>Adjustment Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
+    <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
+  </div>
+  <hr>
+
+  <div class="table-responsive mb-3">
+  <table class="table table-bordered table-sm print-table payroll-fixed-table">
+    {{ tax_correction_colgroup() }}
+    <thead>
+      <tr>
+        <th class="tax-summary-header-sm">Employee Name</th>
+        <th>Claim</th>
+        <th class="text-end">Frozen Tax</th>
+        <th class="text-end tax-summary-header-sm"><span class="text-nowrap">Recomputed</span><br>Tax</th>
+        <th class="text-end">Tax Delta</th>
+        <th>Reason</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for a in batch.adjustments %}
+      <tr>
+        <td class="tax-summary-name-cell">{{ a.employee.full_name }}</td>
+        <td>{{ a.claim.form_number or ('#' ~ a.claim_id) }}</td>
+        <td class="text-end">{{ a.frozen_tax_amount|money }}</td>
+        <td class="text-end">{{ a.fresh_tax_amount|money }}</td>
+        <td class="text-end fw-bold">{{ (a.fresh_tax_amount - a.frozen_tax_amount)|money }}</td>
+        <td class="small">{{ a.reason|truncate(100) }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-muted text-center">No tax correction entries on this batch.</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td colspan="4">TOTAL TAX DELTA</td>
+        <td class="text-end">{{ ((batch.adjustments|sum(attribute='fresh_tax_amount')) - (batch.adjustments|sum(attribute='frozen_tax_amount')))|money }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+  </div>
+
+  <hr>
+  <h6 class="fw-bold">SIGN-OFF</h6>
+  <table class="table table-bordered table-sm print-table sign-off-table">
+    <tr>
+      <th style="width:34%">Prepared By (Admin / Tax Compliance Officer):</th>
+      <th style="width:33%">Checked By:</th>
+      <th style="width:33%">Recorded By:</th>
+    </tr>
+    <tr>
+      <td class="text-center">
+        <br><br>
+        <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
+        <span class="small">&nbsp;</span>
+      </td>
+      <td class="text-center">
+        <br><br>
+        {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.checked_by_position or '&nbsp;'|safe }}</span>
+      </td>
+      <td class="text-center">
+        <br><br>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
+      </td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

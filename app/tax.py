@@ -809,19 +809,30 @@ def detect_adjustment_gaps(employee, effective_year, config):
     review and, if warranted, book as a BenefitAdjustment.
 
     Returns a list of dicts (empty if nothing has drifted), one per claim
-    whose net_reimbursable would differ from its frozen figure by 1 centavo
-    or more: {claim, frozen, fresh, delta_net_reimbursable, delta_tax_amount}.
+    whose net_reimbursable OR tax_amount differs from its frozen figure by 1
+    centavo or more: {claim, frozen, fresh, delta_net_reimbursable,
+    delta_tax_amount, tax_only}.
 
     delta_net_reimbursable = fresh - frozen is the ONE figure that matters for
-    booking an adjustment -- positive means the claim would now be entitled to
-    MORE net benefit than it was actually paid (additional reimbursement due);
-    negative means it was actually paid MORE than it would now be entitled to
-    (excess benefit to recover). net_reimbursable already reflects both the
-    ceiling and pool passes for every benefit type, so this single delta fully
-    captures the cash impact -- delta_tax_amount is included only as
-    supporting disclosure (the withholding-tax side of the same reallocation)
-    and must never be added on top of delta_net_reimbursable when booking an
+    the CASH side of an adjustment -- positive means the claim would now be
+    entitled to MORE net benefit than it was actually paid (additional
+    reimbursement due); negative means it was actually paid MORE than it
+    would now be entitled to (excess benefit to recover). net_reimbursable
+    already reflects both the ceiling and pool passes for every benefit type,
+    so this single delta fully captures the cash impact -- delta_tax_amount
+    must never be added on top of delta_net_reimbursable when booking a cash
     adjustment_amount.
+
+    tax_only=True marks a claim whose delta_net_reimbursable is zero but
+    whose delta_tax_amount is not: only possible for Medical/Hospital/HMO
+    Premium, where tax is a separate additive ceiling charge rather than
+    something subtracted from net_reimbursable, so a pool/ceiling
+    reallocation can shift how much of the claim is taxable without changing
+    what the employee was actually paid. There's nothing to pay or recover
+    from the employee in this case, but the employee's withholding-tax
+    liability still moved -- the tax compliance officer may still want that
+    recorded for BIR remittance reconciliation, even though it never becomes
+    a payroll-facing adjustment_amount.
 
     The "freely recomputed" simulation follows the same two-grouping split as
     recalc_employee_year: CEILING is freely recomputed within this claim_year
@@ -852,15 +863,15 @@ def detect_adjustment_gaps(employee, effective_year, config):
             continue
         delta_net = round(fresh["net_reimbursable"] - frozen.get("net_reimbursable", 0), 2)
         delta_tax = round(fresh["tax_amount"] - frozen.get("tax_amount", 0), 2)
-        # Gate on delta_net alone, matching the docstring above: for every
-        # benefit type net_reimbursable already reflects the full ceiling
-        # + pool recomputation, so a claim can show a nonzero delta_tax
-        # (its taxable/nontaxable split shifted) with delta_net == 0 (e.g.
-        # a Medical/Hospital claim whose ceiling-capped reimbursable amount,
-        # and therefore net_reimbursable, didn't change even though which
-        # portion of it is taxable did) -- that has nothing to pay or recover, so it's
-        # not a real adjustment gap even though the tax composition moved.
-        if abs(delta_net) < 0.01:
+        # A claim can show a nonzero delta_tax (its taxable/nontaxable split
+        # shifted) with delta_net == 0 -- e.g. a Medical/Hospital/HMO claim
+        # whose ceiling-capped reimbursable amount, and therefore
+        # net_reimbursable, didn't change even though which portion of it is
+        # taxable did. That's nothing to pay or recover, so it's not a cash
+        # gap -- but it's still surfaced, tagged tax_only, so the tax
+        # compliance officer can record the corrected withholding-tax figure
+        # (see the docstring above).
+        if abs(delta_net) < 0.01 and abs(delta_tax) < 0.01:
             continue
         gaps.append({
             "claim": claim,
@@ -868,25 +879,32 @@ def detect_adjustment_gaps(employee, effective_year, config):
             "fresh": fresh,
             "delta_net_reimbursable": delta_net,
             "delta_tax_amount": delta_tax,
+            "tax_only": abs(delta_net) < 0.01,
         })
     return gaps
 
 
-def detect_all_adjustment_gaps(exclude_claim_ids=None):
+def detect_all_adjustment_gaps(exclude_pairs=None):
     """DB-facing: runs detect_adjustment_gaps() across every employee and
     every effective_ceiling_year that has at least one non-cancelled claim on
     file. Used by the Claims Workspace Adjustments tab and the Dashboard's
     Needs Attention count -- both need the same full scan, so it lives here
     rather than duplicated in each blueprint.
 
-    exclude_claim_ids: claim ids to skip entirely, e.g. ones that already
-    have a non-cancelled BenefitAdjustment booked -- the caller passes this
-    in (rather than this function querying BenefitAdjustment itself) to keep
-    app.tax free of any dependency on when/whether that table exists.
+    exclude_pairs: a set of (claim_id, tax_only) tuples to skip, e.g. ones
+    that already have a non-cancelled BenefitAdjustment of that SAME kind
+    booked -- the caller passes this in (rather than this function querying
+    BenefitAdjustment itself) to keep app.tax free of any dependency on
+    when/whether that table exists. Keyed by kind, not just claim_id: a cash
+    (Reimbursable/Chargeable) correction and a tax-only correction are
+    independent slots on the same claim, so a routine tax-only entry already
+    on file must never suppress a later, genuinely different cash gap on
+    that same claim (or vice versa) -- see create_adjustment's own
+    same-kind duplicate check for the other half of this rule.
     """
     from app.models import BenefitConfig, Employee
 
-    exclude_claim_ids = exclude_claim_ids or set()
+    exclude_pairs = exclude_pairs or set()
     gaps = []
     config_by_year = {}
     for employee in Employee.query.all():
@@ -901,7 +919,7 @@ def detect_all_adjustment_gaps(exclude_claim_ids=None):
             if not config:
                 continue
             for gap in detect_adjustment_gaps(employee, year, config):
-                if gap["claim"].id in exclude_claim_ids:
+                if (gap["claim"].id, gap["tax_only"]) in exclude_pairs:
                     continue
                 gaps.append(gap)
     return gaps

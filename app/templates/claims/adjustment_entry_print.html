@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Adjustment Entry #{{ adjustment.id }} - {{ adjustment.employee.full_name }}{% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.index', tab='adjustments') }}"><i class="bi bi-arrow-left"></i> Back to Adjustments</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet position-relative">
+
+  {% if adjustment.status == 'cancelled' %}
+  <div class="audit-stamp audit-stamp-pending">
+    DISMISSED / VOID
+  </div>
+  {% elif adjustment.status == 'paid' %}
+  <div class="audit-stamp audit-stamp-audited">
+    {{ 'COLLECTED' if adjustment.adjustment_amount < 0 else 'PAID' }}
+    <div class="audit-stamp-detail">
+      {{ adjustment.batch.paid_by.full_name if adjustment.batch and adjustment.batch.paid_by else '' }}<br>
+      {{ adjustment.batch.paid_at.strftime('%Y-%m-%d') if adjustment.batch and adjustment.batch.paid_at else '' }}
+    </div>
+  </div>
+  {% elif adjustment.is_tax_only %}
+  <div class="audit-stamp audit-stamp-audited">
+    RECORDED
+    <div class="audit-stamp-detail">No cash impact</div>
+  </div>
+  {% endif %}
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">BENEFIT ADJUSTMENT ENTRY FORM</h4>
+  <p class="text-center small text-muted mb-2">
+    Supporting record for one corrected claim, attached to Adjustment Entry #{{ adjustment.id }}. The original
+    claim's own figures on file are never rewritten -- this documents the difference between what was actually
+    paid and what a fresh recomputation shows today, and how it was settled.
+  </p>
+  <div class="text-center mb-3">
+    <strong>Entry No.:</strong> {{ adjustment.id }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Created:</strong> {{ adjustment.created_at.strftime('%Y-%m-%d') if adjustment.created_at else '' }} &nbsp;&nbsp;&nbsp;
+    <strong>Claim Year:</strong> {{ adjustment.claim_year }}
+  </div>
+  <hr>
+
+  <div class="row">
+    <div class="col-6">
+      <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:40%">Employee Name</th><td>{{ adjustment.employee.full_name }}</td></tr>
+        <tr><th>Department</th><td>{{ adjustment.employee.department }}</td></tr>
+        <tr><th>Position</th><td>{{ adjustment.employee.position }}</td></tr>
+      </table>
+    </div>
+    <div class="col-6">
+      <h6 class="fw-bold">CLAIM REFERENCE</h6>
+      <table class="table table-bordered table-sm print-table">
+        <tr><th style="width:40%">Claim Control No.</th><td>{{ adjustment.claim.form_number or ('#' ~ adjustment.claim_id) }}</td></tr>
+        <tr><th>Benefit Type</th><td>{{ adjustment.claim.benefit_type_enum.value.replace('_',' ').title() }}</td></tr>
+        <tr><th>Claim Status</th><td>{{ adjustment.claim.status.replace('_',' ').title() }}</td></tr>
+      </table>
+    </div>
+  </div>
+  <hr>
+
+  <h6 class="fw-bold">COMPUTATION -- FROZEN (AS ACTUALLY PAID) VS. RECOMPUTED TODAY</h6>
+  <table class="table table-bordered table-sm print-table text-end">
+    <tr>
+      <th class="text-start" style="width:40%">Figure</th>
+      <th>Frozen (On File)</th>
+      <th>Recomputed</th>
+      <th>Delta</th>
+    </tr>
+    <tr>
+      <td class="text-start">Net Reimbursable</td>
+      <td>{{ adjustment.frozen_net_reimbursable|money }}</td>
+      <td>{{ adjustment.fresh_net_reimbursable|money }}</td>
+      <td class="fw-bold">{{ (adjustment.fresh_net_reimbursable - adjustment.frozen_net_reimbursable)|money }}</td>
+    </tr>
+    <tr>
+      <td class="text-start">Withholding Tax</td>
+      <td>{{ adjustment.frozen_tax_amount|money }}</td>
+      <td>{{ adjustment.fresh_tax_amount|money }}</td>
+      <td class="fw-bold">{{ (adjustment.fresh_tax_amount - adjustment.frozen_tax_amount)|money }}</td>
+    </tr>
+  </table>
+
+  <div class="row mt-3">
+    <div class="col-6">
+      <p class="mb-1"><strong>Nature of Adjustment:</strong>
+        {% if adjustment.is_tax_only %}
+        Tax Correction Only -- No Cash Impact
+        {% elif adjustment.adjustment_amount > 0 %}
+        Reimbursable Benefit (additional amount due to employee)
+        {% elif adjustment.adjustment_amount < 0 %}
+        Chargeable to Employee (excess benefit to recover)
+        {% else %}
+        &mdash;
+        {% endif %}
+      </p>
+      <p class="mb-1"><strong>Adjustment Amount:</strong>
+        {% if adjustment.is_tax_only %}
+        &#8369;0.00 (see Withholding Tax delta above for the correction to record)
+        {% else %}
+        {{ adjustment.adjustment_amount|money }}
+        {% endif %}
+      </p>
+      <p class="mb-1"><strong>Status:</strong> {{ adjustment.display_status }}
+        {% if adjustment.batch %} &mdash; Adjustment Batch #{{ adjustment.batch.id }} ({{ adjustment.batch.period_label }}){% endif %}
+      </p>
+    </div>
+    <div class="col-6">
+      <p class="fw-bold mb-1">Reason:</p>
+      <p class="small">{{ adjustment.reason }}</p>
+    </div>
+  </div>
+  <hr>
+
+  <h6 class="fw-bold">PREPARED BY</h6>
+  <p class="mb-0">
+    <span class="signatory-name">{{ adjustment.created_by.full_name }}</span><br>
+    <span class="small text-muted">{{ adjustment.created_by.position or '&nbsp;'|safe }}</span>
+  </p>
+</div>
+{% endblock %}

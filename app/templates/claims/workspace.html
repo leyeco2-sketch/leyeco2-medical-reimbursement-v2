@@ -1139,16 +1139,29 @@
           </td>
           <td class="text-end">{{ gap.frozen.net_reimbursable|money }}</td>
           <td class="text-end">{{ gap.fresh.net_reimbursable|money }}</td>
+          {% if gap.tax_only %}
+          <td class="text-end fw-bold text-info">
+            No net change
+            <div class="small fw-normal text-muted">Tax composition shifted {{ gap.delta_tax_amount|money }} -- nothing to pay/recover</div>
+          </td>
+          {% else %}
           <td class="text-end fw-bold {{ 'text-success' if gap.delta_net_reimbursable > 0 else 'text-danger' }}">
             {{ gap.delta_net_reimbursable|money }}
             <div class="small fw-normal text-muted">{{ 'Reimbursable' if gap.delta_net_reimbursable > 0 else 'Chargeable' }}</div>
           </td>
+          {% endif %}
           <td>
             {% if gap.claim.status in ('paid', 'closed') %}
-            <form method="post" action="{{ url_for('claims.create_adjustment', claim_id=gap.claim.id) }}" class="d-inline">
-              <button type="submit" class="btn btn-sm btn-warning fw-bold" onclick="return confirm('Create an adjustment entry for Claim #{{ gap.claim.id }} ({{ '%.2f'|format(gap.delta_net_reimbursable) }})?')">
+            <form method="post" action="{{ url_for('claims.create_adjustment', claim_id=gap.claim.id) }}" class="d-inline" onsubmit="this.querySelector('button').disabled = true;">
+              {% if gap.tax_only %}
+              <button type="submit" class="btn btn-sm btn-info fw-bold" title="No cash impact -- can be dismissed afterward if recorded in error.">
+                <i class="bi bi-journal-text"></i> Record Tax Correction
+              </button>
+              {% else %}
+              <button type="submit" class="btn btn-sm btn-warning fw-bold" title="Not yet paid -- can be dismissed afterward if created in error, up until it's picked up into an Adjustment Payroll.">
                 <i class="bi bi-plus-circle"></i> Create Adjustment Entry
               </button>
+              {% endif %}
             </form>
             {% elif gap.claim.status == 'payroll_generated' %}
             <span class="text-muted small">Not yet paid -- have Payroll revert it out of its batch, then Audit correct/re-approve or return it to the Preparer.</span>
@@ -1166,34 +1179,41 @@
     <p class="text-muted small">No gaps detected -- every claim's frozen figures still match what the current allocation would be.</p>
     {% endif %}
 
-    <h6 class="fw-bold text-uppercase text-muted small mt-4">Pending Adjustment Entries</h6>
-    {% if pending_adjustments %}
-    <form method="post" action="{{ url_for('claims.generate_adjustment_batch') }}" id="adjustmentBatchForm">
+    {% set pending_reimbursable = pending_adjustments|selectattr('adjustment_amount', 'gt', 0)|list %}
+    {% set pending_chargeable = pending_adjustments|selectattr('adjustment_amount', 'lt', 0)|list %}
+
+    {% macro pending_adjustment_table(group, nature, form_id, select_all_id, count_id, btn_id, check_class) %}
+    <h6 class="fw-bold text-uppercase text-muted small mt-4">Pending Adjustment Entries -- {{ nature }}</h6>
+    {% if group %}
+    <form method="post" action="{{ url_for('claims.generate_adjustment_batch') }}" id="{{ form_id }}">
       <div class="row g-2 align-items-end mb-2">
         <div class="col-auto">
           <label class="form-label small mb-0">Period Label</label>
           <input type="text" name="period_label" class="form-control form-control-sm" placeholder="e.g. August 2026" style="width:200px;">
         </div>
         <div class="col-auto">
-          <button type="submit" class="btn btn-success btn-sm fw-bold" id="adjustmentBatchGenerateBtn" disabled>
-            <i class="bi bi-cash-coin"></i> Generate Adjustment Payroll (<span id="adjustmentSelectedCount">0</span>)
+          <button type="submit" class="btn btn-success btn-sm fw-bold" id="{{ btn_id }}" disabled>
+            <i class="bi bi-cash-coin"></i> Generate {{ nature }} Payroll (<span id="{{ count_id }}">0</span>)
           </button>
         </div>
       </div>
       <table class="table table-bordered bg-white">
         <thead><tr>
-          <th style="width:3%"><input type="checkbox" id="adjustmentSelectAll"></th>
+          <th style="width:3%"><input type="checkbox" id="{{ select_all_id }}"></th>
           <th>Employee</th><th>Claim</th><th>Reason</th><th class="text-end">Amount</th><th></th>
         </tr></thead>
         <tbody>
-        {% for a in pending_adjustments %}
+        {% for a in group %}
           <tr>
-            <td><input type="checkbox" class="adjustment-check" name="adjustment_ids" value="{{ a.id }}" form="adjustmentBatchForm"></td>
+            <td><input type="checkbox" class="{{ check_class }}" name="adjustment_ids" value="{{ a.id }}" form="{{ form_id }}"></td>
             <td>{{ a.employee.full_name }}</td>
             <td><a href="{{ url_for('claims.detail', claim_id=a.claim_id) }}">#{{ a.claim_id }}</a></td>
             <td class="small">{{ a.reason }}</td>
             <td class="text-end fw-bold {{ 'text-success' if a.adjustment_amount > 0 else 'text-danger' }}">{{ a.adjustment_amount|money }}</td>
             <td>
+              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.adjustment_entry_print', adjustment_id=a.id) }}" target="_blank">
+                <i class="bi bi-printer"></i> Print
+              </a>
               <form method="post" action="{{ url_for('claims.cancel_adjustment', adjustment_id=a.id) }}" id="cancelAdjustmentForm{{ a.id }}" class="d-inline">
                 <input type="hidden" name="reason" id="cancelAdjustmentReason{{ a.id }}">
                 <button type="button" class="btn btn-sm btn-outline-danger"
@@ -1208,7 +1228,62 @@
       </table>
     </form>
     {% else %}
-    <p class="text-muted small">No adjustment entries pending batching.</p>
+    <p class="text-muted small">No {{ nature|lower }} entries pending batching.</p>
+    {% endif %}
+    {% endmacro %}
+
+    {{ pending_adjustment_table(pending_reimbursable, 'Reimbursable Benefit', 'reimbursableAdjustmentBatchForm', 'reimbursableSelectAll', 'reimbursableSelectedCount', 'reimbursableBatchGenerateBtn', 'reimbursable-adjustment-check') }}
+    {{ pending_adjustment_table(pending_chargeable, 'Chargeable to Employees', 'chargeableAdjustmentBatchForm', 'chargeableSelectAll', 'chargeableSelectedCount', 'chargeableBatchGenerateBtn', 'chargeable-adjustment-check') }}
+
+    <h6 class="fw-bold text-uppercase text-muted small mt-4">Tax Corrections (Recorded)</h6>
+    {% if tax_correction_entries %}
+    <p class="text-muted small">No cash impact -- kept here purely as a reference for correcting the employee's withholding-tax remittance. Nothing to pay or recover, so these never appear in an Adjustment Payroll. Group several together below to print/review as one Tax Correction Summary, e.g. for the same BIR remittance period.</p>
+    <form method="post" action="{{ url_for('claims.generate_tax_correction_batch') }}" id="taxCorrectionBatchForm">
+      <div class="row g-2 align-items-end mb-2">
+        <div class="col-auto">
+          <label class="form-label small mb-0">Period Label</label>
+          <input type="text" name="period_label" class="form-control form-control-sm" placeholder="e.g. August 2026" style="width:200px;">
+        </div>
+        <div class="col-auto">
+          <button type="submit" class="btn btn-info btn-sm fw-bold" id="taxCorrectionBatchGenerateBtn" disabled>
+            <i class="bi bi-journal-text"></i> Generate Tax Correction Batch (<span id="taxCorrectionSelectedCount">0</span>)
+          </button>
+        </div>
+      </div>
+      <table class="table table-bordered bg-white">
+        <thead><tr>
+          <th style="width:3%"><input type="checkbox" id="taxCorrectionSelectAll"></th>
+          <th>Employee</th><th>Claim</th><th>Reason</th><th class="text-end">Frozen Tax</th><th class="text-end">Recomputed Tax</th><th class="text-end">Tax Delta</th><th></th>
+        </tr></thead>
+        <tbody>
+        {% for a in tax_correction_entries %}
+          <tr>
+            <td><input type="checkbox" class="tax-correction-check" name="adjustment_ids" value="{{ a.id }}" form="taxCorrectionBatchForm"></td>
+            <td>{{ a.employee.full_name }}</td>
+            <td><a href="{{ url_for('claims.detail', claim_id=a.claim_id) }}">#{{ a.claim_id }}</a></td>
+            <td class="small">{{ a.reason }}</td>
+            <td class="text-end">{{ a.frozen_tax_amount|money }}</td>
+            <td class="text-end">{{ a.fresh_tax_amount|money }}</td>
+            <td class="text-end fw-bold {{ 'text-success' if a.fresh_tax_amount < a.frozen_tax_amount else 'text-danger' }}">{{ (a.fresh_tax_amount - a.frozen_tax_amount)|money }}</td>
+            <td>
+              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.adjustment_entry_print', adjustment_id=a.id) }}" target="_blank">
+                <i class="bi bi-printer"></i> Print
+              </a>
+              <form method="post" action="{{ url_for('claims.cancel_adjustment', adjustment_id=a.id) }}" id="cancelTaxCorrectionForm{{ a.id }}" class="d-inline">
+                <input type="hidden" name="reason" id="cancelTaxCorrectionReason{{ a.id }}">
+                <button type="button" class="btn btn-sm btn-outline-danger"
+                        onclick="submitWithReason('cancelTaxCorrectionForm{{ a.id }}','cancelTaxCorrectionReason{{ a.id }}','Dismiss this tax correction record?')">
+                  <i class="bi bi-x-lg"></i> Dismiss
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </form>
+    {% else %}
+    <p class="text-muted small">No tax corrections recorded.</p>
     {% endif %}
 
     {% if adjustment_batches %}
@@ -1220,8 +1295,13 @@
         <tr>
           <td>#{{ b.id }}</td>
           <td>{{ b.period_label }}</td>
-          <td><span class="badge bg-secondary">{{ b.status }}</span></td>
+          {% if b.is_tax_only %}
+          <td><span class="badge bg-secondary">recorded</span></td>
+          <td class="text-end text-muted">No cash impact</td>
+          {% else %}
+          <td><span class="badge bg-secondary">{{ 'collected' if b.is_collected and b.status != 'draft' else b.status }}</span></td>
           <td class="text-end">{{ b.total_amount|money }}</td>
+          {% endif %}
           <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.adjustment_batch_detail', batch_id=b.id) }}">View</a></td>
         </tr>
       {% endfor %}
@@ -2765,13 +2845,13 @@ function submitWithReason(formId, inputId, confirmMessage) {
   document.getElementById(formId).submit();
   return false;
 }
-(function () {
-  var selectAll = document.getElementById('adjustmentSelectAll');
-  var generateBtn = document.getElementById('adjustmentBatchGenerateBtn');
-  var countLabel = document.getElementById('adjustmentSelectedCount');
+function wireAdjustmentSelection(selectAllId, generateBtnId, countLabelId, checkClass) {
+  var selectAll = document.getElementById(selectAllId);
+  var generateBtn = document.getElementById(generateBtnId);
+  var countLabel = document.getElementById(countLabelId);
   if (!selectAll || !generateBtn) return;
 
-  var checks = Array.prototype.slice.call(document.querySelectorAll('.adjustment-check'));
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.' + checkClass));
 
   function refresh() {
     var checkedCount = checks.filter(function (c) { return c.checked; }).length;
@@ -2786,7 +2866,10 @@ function submitWithReason(formId, inputId, confirmMessage) {
   });
   checks.forEach(function (c) { c.addEventListener('change', refresh); });
   refresh();
-})();
+}
+wireAdjustmentSelection('reimbursableSelectAll', 'reimbursableBatchGenerateBtn', 'reimbursableSelectedCount', 'reimbursable-adjustment-check');
+wireAdjustmentSelection('chargeableSelectAll', 'chargeableBatchGenerateBtn', 'chargeableSelectedCount', 'chargeable-adjustment-check');
+wireAdjustmentSelection('taxCorrectionSelectAll', 'taxCorrectionBatchGenerateBtn', 'taxCorrectionSelectedCount', 'tax-correction-check');
 </script>
 {% endif %}
 {% endblock %}

@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ employee.full_name }} - Ledger{% endblock %}
 {% block content %}
+{% macro adjusted_cell(bucket, field) %}
+  {%- set original = bucket[field] -%}
+  {%- set adjusted = bucket[field ~ '_adjusted'] -%}
+  <span class="{{ 'fw-bold text-primary' if adjusted != original else 'text-muted' }}">{{ adjusted|money }}</span>
+{% endmacro %}
 {% macro prior_year_row(label, prior_year) %}
   {%- if prior_year and prior_year.count -%}
   <tr class="fw-bold">
@@ -9,6 +14,10 @@
     <td>{{ prior_year.ceiling_consumed|money }}</td>
     <td>{{ prior_year.tax|money }}</td>
     <td>{{ prior_year.net|money }}</td>
+    {% if can_view_adjustments %}
+    <td>{{ adjusted_cell(prior_year, 'tax') }}</td>
+    <td>{{ adjusted_cell(prior_year, 'net') }}</td>
+    {% endif %}
     <td class="text-muted small">Charged to that year's own benefit</td>
     <td class="text-muted small">See that year's ledger</td>
   </tr>
@@ -96,9 +105,17 @@
   earlier year's benefit is broken out on its own "Prior Year" line instead, since it draws on that other year's
   ceiling, not this one's.
 </p>
+{% if can_view_adjustments %}
+<p class="text-muted small mb-1">
+  <strong>Tax (Adjusted)</strong>/<strong>Net (Adjusted)</strong> fold in any booked, non-cancelled correction from
+  the Adjustments section below -- shown in blue when it differs from the figure actually on file, so both the
+  original frozen amount and the current correct amount stay visible together. Ceiling/Available never change from
+  this, since an adjustment is settled through its own Adjustment Payroll, not by re-consuming ceiling room.
+</p>
+{% endif %}
 <div class="table-responsive">
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Ceiling</th><th>Available</th></tr></thead>
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}<th>Ceiling</th><th>Available</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
@@ -108,6 +125,10 @@
       <td>{{ row.current_year.ceiling_consumed|money }}</td>
       <td>{{ row.current_year.tax|money }}</td>
       <td>{{ row.current_year.net|money }}</td>
+      {% if can_view_adjustments %}
+      <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
+      <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
+      {% endif %}
       <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
       <td>{{ row.available|money if row.available is not none else '—' }}</td>
     </tr>
@@ -121,6 +142,10 @@
     <td>{{ sg.current_year.ceiling_consumed|money }}</td>
     <td>{{ sg.current_year.tax|money }}</td>
     <td>{{ sg.current_year.net|money }}</td>
+    {% if can_view_adjustments %}
+    <td>{{ adjusted_cell(sg.current_year, 'tax') }}</td>
+    <td>{{ adjusted_cell(sg.current_year, 'net') }}</td>
+    {% endif %}
     <td>{{ sg.ceiling|money }}</td>
     <td>{{ sg.available|money }}</td>
   </tr>
@@ -131,7 +156,7 @@
 
 <p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] %}
@@ -141,6 +166,10 @@
       <td>{{ row.current_year.ceiling_consumed|money }}</td>
       <td>{{ row.current_year.tax|money }}</td>
       <td>{{ row.current_year.net|money }}</td>
+      {% if can_view_adjustments %}
+      <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
+      <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
+      {% endif %}
     </tr>
     {% endif %}
   {% endfor %}
@@ -150,7 +179,7 @@
 {% if ledger.shared_group_totals.prior_year.count %}
 <p class="text-muted small mb-1 mt-3">Medical &amp; Healthcare Benefits &mdash; Charged to Prior Year: filed in {{ year }}, but drawing against an earlier year's own ceiling instead of {{ year }}'s (see the note above).</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th></tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] and row.prior_year.count %}
@@ -160,6 +189,10 @@
       <td>{{ row.prior_year.ceiling_consumed|money }}</td>
       <td>{{ row.prior_year.tax|money }}</td>
       <td>{{ row.prior_year.net|money }}</td>
+      {% if can_view_adjustments %}
+      <td>{{ adjusted_cell(row.prior_year, 'tax') }}</td>
+      <td>{{ adjusted_cell(row.prior_year, 'net') }}</td>
+      {% endif %}
     </tr>
     {% endif %}
   {% endfor %}
@@ -215,6 +248,43 @@
   {% endfor %}
   </tbody>
 </table>
+
+{% if can_view_adjustments and adjustments %}
+<h5 class="fw-bold mt-4"><i class="bi bi-arrow-left-right me-2"></i>Adjustments ({{ year }})</h5>
+<p class="text-muted small mb-1">
+  Corrections booked against a claim above after its frozen figures diverged from a fresh recompute --
+  informational only, the claim's own Gross/Net figures above are never rewritten. See the Adjustments tab for
+  the full detail on any entry.
+</p>
+<table class="table table-bordered table-sm bg-white">
+  <thead><tr><th>Date</th><th>Claim</th><th>Nature</th><th class="text-end">Amount</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for a in adjustments %}
+    <tr>
+      <td>{{ a.created_at.strftime('%Y-%m-%d') if a.created_at else '' }}</td>
+      <td><a href="{{ url_for('claims.detail', claim_id=a.claim_id) }}">{{ a.claim.form_number or ('#' ~ a.claim_id) }}</a></td>
+      <td>
+        {% if a.is_tax_only %}Tax Correction Only
+        {% elif a.adjustment_amount > 0 %}Reimbursable
+        {% elif a.adjustment_amount < 0 %}Chargeable
+        {% else %}&mdash;
+        {% endif %}
+      </td>
+      <td class="text-end fw-bold {{ 'text-success' if a.adjustment_amount > 0 else 'text-danger' if a.adjustment_amount < 0 else '' }}">
+        {% if a.is_tax_only %}
+          {{ (a.fresh_tax_amount - a.frozen_tax_amount)|money }}
+          <div class="small fw-normal text-muted">tax delta, no cash impact</div>
+        {% else %}
+          {{ a.adjustment_amount|money }}
+        {% endif %}
+      </td>
+      <td><span class="badge bg-secondary">{{ a.display_status }}</span></td>
+      <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.adjustment_entry_print', adjustment_id=a.id) }}" target="_blank"><i class="bi bi-printer"></i> Print</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 
 {% if not employee.is_non_employee_placeholder %}
 {# Chargeable to Office is Hospital-only -- the placeholder never has a

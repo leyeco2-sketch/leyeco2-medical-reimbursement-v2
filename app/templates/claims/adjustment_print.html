@@ -1,17 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Adjustment Batch #{{ batch.id }} - Adjustment Payroll{% endblock %}
 
+{% macro adjustment_colgroup() %}
+{# Same fixed-percentage-colgroup approach as the Payroll Reimbursement
+   Form's payroll_colgroup() (see payroll_print.html) -- keeps the entries
+   table and the NET TOTAL row's columns aligned, and matches that form's
+   look now that this one carries the same Employee Signature + Date pair. #}
+<colgroup>
+  <col style="width:32%">
+  <col style="width:18%">
+  <col style="width:33%">
+  <col style="width:17%">
+</colgroup>
+{% endmacro %}
+
 {% block content %}
 <div class="no-print d-flex justify-content-between align-items-center mb-3">
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.adjustment_batch_detail', batch_id=batch.id) }}"><i class="bi bi-arrow-left"></i> Back to Adjustment Batch</a>
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet position-relative">
+<div class="print-sheet print-wide-preview position-relative">
 
   {% if batch.status != 'draft' %}
   <div class="audit-stamp audit-stamp-audited">
-    PAID
+    {{ 'COLLECTED' if batch.is_collected else 'PAID' }}
     <div class="audit-stamp-detail">
       {{ batch.paid_by.full_name if batch.paid_by else '' }}<br>
       {{ batch.paid_at.strftime('%Y-%m-%d') if batch.paid_at else '' }}
@@ -22,7 +35,7 @@
   {% include "claims/_print_header.html" %}
 
   <h4 class="text-center fw-bold mb-1">ADJUSTMENT PAYROLL FORM</h4>
-  <p class="text-center small text-muted mb-2">Correcting entries for claims whose frozen tax/benefit figures diverged from the de-minimis/ceiling allocation after a later cancellation or correction elsewhere -- see each row's reason. Original claim figures are never rewritten; these entries settle the difference.</p>
+  <p class="text-center small text-muted mb-2">Correcting entries for claims whose frozen tax/benefit figures diverged from the de-minimis/ceiling allocation after a later cancellation or correction elsewhere. Original claim figures are never rewritten; these entries settle the difference. See each entry's own Adjustment Entry Form for its full reason.</p>
   <div class="text-center mb-3">
     <strong>Adjustment Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
     <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
@@ -30,66 +43,85 @@
   </div>
   <hr>
 
-  {% set ns = namespace(total=0) %}
+  {% if not batch.adjustments %}
+  <p class="text-muted text-center">No adjustment entries on this batch.</p>
+  {% endif %}
+
+  {% for group, label in ((reimbursable, 'Reimbursable Benefit -- Additional Amount Due to Employees'), (chargeable, 'Chargeable to Employees -- Excess Benefit to Recover')) %}
+  {% if group %}
+  <h6 class="fw-bold text-uppercase">{{ label }}</h6>
   <div class="table-responsive mb-3">
-  <table class="table table-bordered table-sm print-table">
+  <table class="table table-bordered table-sm print-table payroll-fixed-table">
+    {{ adjustment_colgroup() }}
     <thead>
       <tr>
         <th>Employee Name</th>
-        <th>Claim Control No.</th>
-        <th>Reason for Adjustment</th>
         <th class="text-end">Amount</th>
-        <th>Type</th>
         <th>Employee Signature</th>
+        <th>Date</th>
       </tr>
     </thead>
     <tbody>
-    {% for a in batch.adjustments %}
-      {% set ns.total = ns.total + (a.adjustment_amount|float) %}
+    {% for a in group %}
       <tr style="height:2.5rem;">
-        <td class="employee-name-cell">{{ a.employee.full_name }}</td>
-        <td>{{ a.claim.form_number or ('#' ~ a.claim_id) }}</td>
-        <td class="small">{{ a.reason }}</td>
+        <td>{{ a.employee.full_name }}</td>
         <td class="text-end fw-bold">{{ a.adjustment_amount|abs|money }}</td>
-        <td>{{ 'Reimbursable Benefit' if a.adjustment_amount > 0 else 'Chargeable to Employee' if a.adjustment_amount < 0 else '—' }}</td>
+        <td>&nbsp;</td>
         <td>&nbsp;</td>
       </tr>
-    {% else %}
-      <tr><td colspan="6" class="text-muted text-center">No adjustment entries on this batch.</td></tr>
     {% endfor %}
     </tbody>
     <tfoot>
       <tr class="fw-bold table-active">
-        <td colspan="3">NET TOTAL</td>
-        <td class="text-end">{{ ns.total|money }}</td>
-        <td colspan="2">{{ 'Additional amount due, net' if ns.total > 0 else 'Amount recoverable, net' if ns.total < 0 else '' }}</td>
+        <td>SUBTOTAL</td>
+        <td class="text-end">{{ (group|sum(attribute='adjustment_amount'))|abs|money }}</td>
+        <td colspan="2"></td>
       </tr>
     </tfoot>
   </table>
   </div>
+  {% endif %}
+  {% endfor %}
+
+  {% if reimbursable and chargeable %}
+  <table class="table table-bordered table-sm print-table payroll-fixed-table">
+    {{ adjustment_colgroup() }}
+    <tr class="fw-bold table-active">
+      <td>NET TOTAL</td>
+      <td class="text-end">{{ batch.total_amount|money }}</td>
+      <td colspan="2">{{ 'Additional amount due, net' if batch.total_amount > 0 else 'Amount recoverable, net' if batch.total_amount < 0 else '' }}</td>
+    </tr>
+  </table>
+  {% endif %}
 
   <hr>
   <h6 class="fw-bold">SIGN-OFF</h6>
-  <table class="table table-bordered table-sm print-table sign-off-table">
+  <table class="table table-bordered table-sm print-table sign-off-table payroll-signoff">
     <tr>
-      <th style="width:34%">Prepared By (Admin / Tax Compliance Officer):</th>
-      <th style="width:33%">Noted By:</th>
-      <th style="width:33%">Received Payment / Acknowledged:</th>
+      <th style="width:25%">Prepared By (Admin / Tax Compliance Officer):</th>
+      <th style="width:25%">Checked By:</th>
+      <th style="width:25%">Audited By:</th>
+      <th style="width:25%">Approved By:</th>
     </tr>
     <tr>
       <td class="text-center">
-        <br><br>
+        <br>
         <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
         <span class="small">&nbsp;</span>
       </td>
       <td class="text-center">
-        <br><br>
-        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
-        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
+        <br>
+        {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.checked_by_position or '&nbsp;'|safe }}</span>
       </td>
       <td class="text-center">
-        <br><br>
-        {% if batch.paid_by %}<span class="signatory-name">{{ batch.paid_by.full_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <br>
+        {% if signatories.audited_by_name %}<span class="signatory-name">{{ signatories.audited_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.audited_by_position or '&nbsp;'|safe }}</span>
+      </td>
+      <td class="text-center">
+        <br>
+        <span class="print-line-inline"></span><br>
         <span class="small">&nbsp;</span>
       </td>
     </tr>

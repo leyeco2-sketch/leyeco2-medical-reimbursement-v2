@@ -136,8 +136,8 @@
     <tr>
       <th style="width:25%">Prepared By:</th>
       <th style="width:25%">Checked By:</th>
-      <th style="width:25%">Noted By:</th>
-      <th style="width:25%">Received Payment (Accounting):</th>
+      <th style="width:25%">Audited By:</th>
+      <th style="width:25%">Confirmed By:</th>
     </tr>
     <tr>
       <td class="text-center">
@@ -152,8 +152,8 @@
       </td>
       <td class="text-center">
         <br>
-        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
-        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
+        {% if signatories.audited_by_name %}<span class="signatory-name">{{ signatories.audited_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.audited_by_position or '&nbsp;'|safe }}</span>
       </td>
       <td class="text-center">
         <br>

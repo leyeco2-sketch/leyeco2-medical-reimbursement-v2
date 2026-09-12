@@ -53,14 +53,25 @@
         </ul>
 
         <div class="tab-content" id="signatoriesTabContent">
-          {% for category, label, description in [
-              ('benefit_claim', 'Benefit Claim Forms', 'Optical &amp; Dental, Medical, and Cash Advance Liquidation forms.'),
-              ('payroll', 'Payroll Forms', 'The Payroll Batch form and the Medical Allowance / HMO Premium register.'),
-              ('adjustment', 'Adjustment Forms', 'The Adjustment Payroll form.'),
+          {% for category, label, forms_covered in [
+              ('benefit_claim', 'Benefit Claim Forms', [
+                  'Optical Reimbursement Form', 'Dental Reimbursement Form', 'Medical Reimbursement Form',
+                  'Hospitalization Reimbursement Form', 'Cash Advance Liquidation Form',
+              ]),
+              ('payroll', 'Payroll Forms', [
+                  'Payroll Reimbursement Form (regular Payroll batch)', 'Medical Allowance Register',
+                  'HMO Premium Register', 'Employee Benefit Summary Report',
+              ]),
+              ('adjustment', 'Adjustment Forms', [
+                  'Adjustment Payroll Form (Reimbursable / Chargeable)', 'Withholding Tax Correction Summary',
+              ]),
           ] %}
           {% set form = signatories_forms[category] %}
           <div class="tab-pane fade {{ 'show active' if loop.first }}" id="sig-{{ category }}-pane" role="tabpanel">
-            <p class="text-muted small mb-2">{{ description|safe }}</p>
+            <p class="text-muted small mb-1">Covers these printable forms:</p>
+            <ul class="text-muted small mb-2">
+              {% for f in forms_covered %}<li>{{ f }}</li>{% endfor %}
+            </ul>
             <form method="post" action="{{ url_for('admin.settings') }}">
               {{ form.hidden_tag() }}
               <input type="hidden" name="form_name" value="signatories">

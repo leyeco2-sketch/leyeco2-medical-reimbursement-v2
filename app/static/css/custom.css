@@ -534,6 +534,17 @@ h3, h5.card-title {
 .print-table td.employee-name-cell {
   font-size: .8em;
 }
+/* Withholding Tax Correction Summary -- the on-screen preview's larger
+   default font (see print-wide-preview above) makes a normal wrapped
+   employee name or the "Recomputed Tax" header run to 3 lines instead of a
+   clean 2; @media print already tightens every print-table cell for the
+   actual printed page, these only shrink the on-screen preview. */
+.tax-summary-name-cell {
+  font-size: .7em;
+}
+.tax-summary-header-sm {
+  font-size: .78em;
+}
 /* The payroll form's sign-off row packs four signatories into narrow
    columns (vs. the usual two) -- shrink and wrap the name so a long one
    (e.g. "MENDOZA, JHUN ARADEL O") never overflows its cell. */

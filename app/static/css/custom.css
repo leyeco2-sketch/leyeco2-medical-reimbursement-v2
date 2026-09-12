@@ -545,6 +545,15 @@ h3, h5.card-title {
 .tax-summary-header-sm {
   font-size: .78em;
 }
+/* Dashboard's "Benefit Category Breakdown" legend: fixed-width, right-
+   aligned amount column so every row's figure lines up down the list
+   instead of drifting based on how many digits it happens to have. */
+.benefit-legend-amount {
+  display: inline-block;
+  min-width: 5.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 /* The payroll form's sign-off row packs four signatories into narrow
    columns (vs. the usual two) -- shrink and wrap the name so a long one
    (e.g. "MENDOZA, JHUN ARADEL O") never overflows its cell. */

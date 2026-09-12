@@ -14,6 +14,7 @@
     <td>{{ prior_year.ceiling_consumed|money }}</td>
     <td>{{ prior_year.tax|money }}</td>
     <td>{{ prior_year.net|money }}</td>
+    <td>{{ prior_year.excess_over_ceiling|money }}</td>
     {% if can_view_adjustments %}
     <td>{{ adjusted_cell(prior_year, 'tax') }}</td>
     <td>{{ adjusted_cell(prior_year, 'net') }}</td>
@@ -115,7 +116,7 @@
 {% endif %}
 <div class="table-responsive">
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}<th>Ceiling</th><th>Available</th></tr></thead>
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}<th>Ceiling</th><th>Available</th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
@@ -125,6 +126,7 @@
       <td>{{ row.current_year.ceiling_consumed|money }}</td>
       <td>{{ row.current_year.tax|money }}</td>
       <td>{{ row.current_year.net|money }}</td>
+      <td>{{ row.current_year.excess_over_ceiling|money }}</td>
       {% if can_view_adjustments %}
       <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
       <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
@@ -142,6 +144,7 @@
     <td>{{ sg.current_year.ceiling_consumed|money }}</td>
     <td>{{ sg.current_year.tax|money }}</td>
     <td>{{ sg.current_year.net|money }}</td>
+    <td>{{ sg.current_year.excess_over_ceiling|money }}</td>
     {% if can_view_adjustments %}
     <td>{{ adjusted_cell(sg.current_year, 'tax') }}</td>
     <td>{{ adjusted_cell(sg.current_year, 'net') }}</td>
@@ -156,7 +159,7 @@
 
 <p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] %}
@@ -166,6 +169,7 @@
       <td>{{ row.current_year.ceiling_consumed|money }}</td>
       <td>{{ row.current_year.tax|money }}</td>
       <td>{{ row.current_year.net|money }}</td>
+      <td>{{ row.current_year.excess_over_ceiling|money }}</td>
       {% if can_view_adjustments %}
       <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
       <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
@@ -179,7 +183,7 @@
 {% if ledger.shared_group_totals.prior_year.count %}
 <p class="text-muted small mb-1 mt-3">Medical &amp; Healthcare Benefits &mdash; Charged to Prior Year: filed in {{ year }}, but drawing against an earlier year's own ceiling instead of {{ year }}'s (see the note above).</p>
 <table class="table table-bordered table-sm bg-white">
-  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
+  <thead><tr><th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}</tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value in ['medical', 'hospital', 'hmo_premium'] and row.prior_year.count %}
@@ -189,6 +193,7 @@
       <td>{{ row.prior_year.ceiling_consumed|money }}</td>
       <td>{{ row.prior_year.tax|money }}</td>
       <td>{{ row.prior_year.net|money }}</td>
+      <td>{{ row.prior_year.excess_over_ceiling|money }}</td>
       {% if can_view_adjustments %}
       <td>{{ adjusted_cell(row.prior_year, 'tax') }}</td>
       <td>{{ adjusted_cell(row.prior_year, 'net') }}</td>

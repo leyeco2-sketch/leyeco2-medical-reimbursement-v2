@@ -154,8 +154,12 @@
               <span class="fw-semibold">{{ status_breakdown.in_review }}</span>
             </li>
             <li class="d-flex justify-content-between align-items-center py-1">
-              <span><span class="chart-dot" style="background: var(--brand-gold);"></span>Audited / Payroll</span>
+              <span><span class="chart-dot" style="background: var(--brand-gold);"></span>Audited</span>
               <span class="fw-semibold">{{ status_breakdown.audited }}</span>
+            </li>
+            <li class="d-flex justify-content-between align-items-center py-1">
+              <span><span class="chart-dot" style="background: #6f42c1;"></span>Payroll</span>
+              <span class="fw-semibold">{{ status_breakdown.payroll }}</span>
             </li>
             <li class="d-flex justify-content-between align-items-center py-1">
               <span><span class="chart-dot" style="background: #1e7e34;"></span>Paid</span>
@@ -174,9 +178,9 @@
           <div class="chart-donut-wrap"><canvas id="benefitChart"></canvas></div>
           <ul class="list-unstyled ms-3 mb-0 flex-grow-1 small">
             {% for value, row in totals.items() %}
-            <li class="d-flex justify-content-between align-items-center py-1">
-              <span><span class="chart-dot benefit-dot-{{ loop.index0 }}"></span>{{ row.label }}</span>
-              <span class="fw-semibold">{{ row.gross|money }}</span>
+            <li class="d-flex align-items-center py-1">
+              <span class="flex-grow-1"><span class="chart-dot benefit-dot-{{ loop.index0 }}"></span>{{ row.label }} <span class="text-muted">({{ '%.1f'|format(row.pct) }}%)</span></span>
+              <span class="fw-semibold benefit-legend-amount">{{ row.gross|money }}</span>
             </li>
             {% endfor %}
           </ul>
@@ -343,16 +347,16 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script>
 (function () {
-  var navy = '#0b2c55', gold = '#e8a400', green = '#1e7e34';
+  var navy = '#0b2c55', gold = '#e8a400', purple = '#6f42c1', green = '#1e7e34';
   var benefitColors = ['#0b2c55', '#3d6fb4', '#7fa8d9', '#e8a400', '#f2c14e', '#f7dfa1'];
 
   new Chart(document.getElementById('statusChart'), {
     type: 'doughnut',
     data: {
-      labels: ['In Review', 'Audited / Payroll', 'Paid'],
+      labels: ['In Review', 'Audited', 'Payroll', 'Paid'],
       datasets: [{
-        data: [{{ status_breakdown.in_review }}, {{ status_breakdown.audited }}, {{ status_breakdown.paid }}],
-        backgroundColor: [navy, gold, green],
+        data: [{{ status_breakdown.in_review }}, {{ status_breakdown.audited }}, {{ status_breakdown.payroll }}, {{ status_breakdown.paid }}],
+        backgroundColor: [navy, gold, purple, green],
         borderWidth: 0,
       }],
     },

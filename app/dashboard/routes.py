@@ -44,6 +44,14 @@ def index():
         row["net"] += net
         row["count"] += 1
 
+    # Share of the "Benefit Category Breakdown" donut each category
+    # represents -- computed off the same "gross" figure the donut's own
+    # slices are sized by, so the percentage shown next to a slice always
+    # matches its visual weight.
+    total_gross_for_pct = sum(row["gross"] for row in totals.values())
+    for row in totals.values():
+        row["pct"] = (row["gross"] / total_gross_for_pct * 100) if total_gross_for_pct else 0.0
+
     # Same claims list as the yearly totals above, filtered down to one
     # calendar month at a time (by prepared_at, same reporting-month basis)
     # instead of collapsed into one yearly figure -- lets a monthly filing
@@ -80,10 +88,10 @@ def index():
     total_claims_count = sum(row["count"] for row in totals.values())
     total_net_reimbursed = sum(row["net"] for row in totals.values())
 
-    # 3 broad status buckets (not the full workflow-stage list) for the
+    # 4 broad status buckets (not the full workflow-stage list) for the
     # "Claims by Status" donut -- fine-grained per-queue counts still live
     # in needs_attention below for the actionable queue cards.
-    status_breakdown = {"in_review": 0, "audited": 0, "paid": 0}
+    status_breakdown = {"in_review": 0, "audited": 0, "payroll": 0, "paid": 0}
     for c in claims:
         # RETURNED (disapproved, sent back to the Preparer) folds into
         # "in_review" -- it's still awaiting further action, not paid or
@@ -92,8 +100,10 @@ def index():
         # here, undercounting this donut chart against that KPI card.
         if c.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value):
             status_breakdown["in_review"] += 1
-        elif c.status in (ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value):
+        elif c.status == ClaimStatus.AUDITED.value:
             status_breakdown["audited"] += 1
+        elif c.status == ClaimStatus.PAYROLL_GENERATED.value:
+            status_breakdown["payroll"] += 1
         elif c.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value):
             status_breakdown["paid"] += 1
 

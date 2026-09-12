@@ -590,7 +590,10 @@ def ledger_summary_for_employee(employee, claim_year, config):
 
     labels = dict(BenefitType.choices())
     by_type = {
-        bt.value: {"label": labels[bt.value], "gross": 0.0, "allowable": 0.0, "ceiling_consumed": 0.0, "tax": 0.0, "net": 0.0, "count": 0}
+        bt.value: {
+            "label": labels[bt.value], "gross": 0.0, "allowable": 0.0, "ceiling_consumed": 0.0,
+            "tax": 0.0, "net": 0.0, "count": 0, "excess_over_ceiling": 0.0,
+        }
         for bt in BenefitType
     }
     for claim in reported_claims:
@@ -606,6 +609,11 @@ def ledger_summary_for_employee(employee, claim_year, config):
         row["tax"] += snap.get("tax_amount", 0.0)
         row["net"] += snap.get("net_reimbursable", 0.0)
         row["count"] += 1
+        # What was posted/claimed but never reimbursed because it exceeded
+        # the ceiling -- computed and stored on every claim's own
+        # tax_snapshot already (see compute_tax_for_employee_year), just not
+        # previously surfaced on the Employee Ledger.
+        row["excess_over_ceiling"] += snap.get("excess_over_ceiling", 0.0)
 
     # Same fields as each by_type row's own combined totals above, split into
     # "prior_year" (claims charged to an earlier year's ceiling) and
@@ -615,7 +623,10 @@ def ledger_summary_for_employee(employee, claim_year, config):
     # single blended total, without the two ever needing to be reconciled
     # against each other.
     def _accumulate(claims):
-        totals = {bt.value: {"ceiling_consumed": 0.0, "tax": 0.0, "net": 0.0, "count": 0} for bt in BenefitType}
+        totals = {
+            bt.value: {"ceiling_consumed": 0.0, "tax": 0.0, "net": 0.0, "count": 0, "excess_over_ceiling": 0.0}
+            for bt in BenefitType
+        }
         for claim in claims:
             snap = claim.tax_snapshot or {}
             row = totals[claim.benefit_type]
@@ -623,6 +634,7 @@ def ledger_summary_for_employee(employee, claim_year, config):
             row["tax"] += snap.get("tax_amount", 0.0)
             row["net"] += snap.get("net_reimbursable", 0.0)
             row["count"] += 1
+            row["excess_over_ceiling"] += snap.get("excess_over_ceiling", 0.0)
         return totals
 
     prior_year_totals = _accumulate(prior_year_reported_claims)
@@ -667,6 +679,7 @@ def ledger_summary_for_employee(employee, claim_year, config):
         "tax": sum(by_type[bt]["tax"] for bt in SHARED_GROUP),
         "net": sum(by_type[bt]["net"] for bt in SHARED_GROUP),
         "count": sum(by_type[bt]["count"] for bt in SHARED_GROUP),
+        "excess_over_ceiling": sum(by_type[bt]["excess_over_ceiling"] for bt in SHARED_GROUP),
         "ceiling": summary["shared_ceiling"],
         "available": max(summary["shared_ceiling"] - summary["shared_used"], 0.0),
         "prior_year": {
@@ -674,12 +687,14 @@ def ledger_summary_for_employee(employee, claim_year, config):
             "tax": sum(by_type[bt]["prior_year"]["tax"] for bt in SHARED_GROUP),
             "net": sum(by_type[bt]["prior_year"]["net"] for bt in SHARED_GROUP),
             "count": sum(by_type[bt]["prior_year"]["count"] for bt in SHARED_GROUP),
+            "excess_over_ceiling": sum(by_type[bt]["prior_year"]["excess_over_ceiling"] for bt in SHARED_GROUP),
         },
         "current_year": {
             "ceiling_consumed": sum(by_type[bt]["current_year"]["ceiling_consumed"] for bt in SHARED_GROUP),
             "tax": sum(by_type[bt]["current_year"]["tax"] for bt in SHARED_GROUP),
             "net": sum(by_type[bt]["current_year"]["net"] for bt in SHARED_GROUP),
             "count": sum(by_type[bt]["current_year"]["count"] for bt in SHARED_GROUP),
+            "excess_over_ceiling": sum(by_type[bt]["current_year"]["excess_over_ceiling"] for bt in SHARED_GROUP),
         },
     }
 

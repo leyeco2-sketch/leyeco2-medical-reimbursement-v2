@@ -2266,7 +2266,15 @@ def recurring_benefit_batch_result():
         or current_user.has_capability(Capability.ADMIN_EDIT_CLAIMS.value)
     addable_employees = []
     if can_admin_edit_batch and register_control_number and register_control_number != "Various":
-        already_in_batch_ids = {c.employee_id for c in claims if not c.is_cancelled}
+        # Scoped to every claim sharing this control number, not just
+        # whatever partial `claims` list this particular view happens to
+        # have loaded (an ids= link can predate later additions to the same
+        # batch) -- otherwise an employee already added a different way
+        # could still show up here as "addable".
+        already_in_batch_ids = {
+            c.employee_id for c in Claim.query.filter_by(form_number=register_control_number).all()
+            if not c.is_cancelled
+        }
         addable_employees = [
             e for e in Employee.active_query().order_by(Employee.surname, Employee.first_name).all()
             if e.id not in already_in_batch_ids

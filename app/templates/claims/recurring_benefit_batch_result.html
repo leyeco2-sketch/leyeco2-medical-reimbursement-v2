@@ -1,57 +1,88 @@
 {% extends "base.html" %}
 {% block title %}{{ register_title|title }}{% endblock %}
 {% block content %}
+{% set can_check_batch = current_user.role in ['checker', 'admin', 'tax_compliance'] and pending_check_count > 0 %}
+{% set can_audit_batch = current_user.role in ['audit', 'admin', 'tax_compliance'] and pending_count > 0 %}
+{% set can_bulk_delete = current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
+{% set can_bulk_revert = current_user.role in ['checker', 'audit', 'admin', 'tax_compliance'] %}
+{% set can_add_employee = can_admin_edit_batch and batch_form_number and batch_form_number != 'Various' %}
+{% set has_any_action = can_check_batch or can_audit_batch or can_bulk_delete or can_bulk_revert or can_add_employee %}
+
 <div class="no-print d-flex justify-content-between align-items-center mb-3">
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('claims.index') }}"><i class="bi bi-arrow-left"></i> Back to Claims Workspace</a>
-  <div>
-    {% if current_user.role in ['checker', 'admin', 'tax_compliance'] and pending_check_count > 0 %}
-    <form method="post" action="{{ url_for('claims.checker_batch_check') }}" class="d-inline" id="registerCheckForm">
-      <input type="hidden" name="claim_ids" value="{{ pending_check_ids_csv }}">
-      <input type="hidden" name="next" value="{{ self_url }}">
-      <button type="submit" class="btn btn-success btn-sm fw-bold">
-        <i class="bi bi-check2-all"></i> Check This Batch ({{ pending_check_count }})
-      </button>
-    </form>
+  <div class="d-flex gap-2">
+    {% if claims and all_audited %}
+    <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
     {% endif %}
-    {% if current_user.role in ['audit', 'admin', 'tax_compliance'] and pending_count > 0 %}
-    <form method="post" action="{{ url_for('claims.audit_batch_approve') }}" class="d-inline" id="registerAuditForm">
-      <input type="hidden" name="claim_ids" value="{{ pending_ids_csv }}">
-      <input type="hidden" name="next" value="{{ self_url }}">
-      <button type="submit" class="btn btn-success btn-sm fw-bold">
-        <i class="bi bi-check2-all"></i> Audit This Batch ({{ pending_count }})
-      </button>
-    </form>
-    {% endif %}
-    {% if current_user.role in ['preparer', 'checker', 'audit', 'admin', 'tax_compliance'] %}
-    <form id="batchBulkActionForm" method="post" class="d-inline">
+    {% if has_any_action %}
+    {% if can_bulk_delete or can_bulk_revert %}
+    <form id="batchBulkActionForm" method="post" class="d-none">
       <input type="hidden" name="next" value="{{ self_url }}">
       <input type="hidden" name="reason" id="bulkActionReason">
     </form>
-    {% if current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
-    <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_cancel_claims') }}"
-            id="bulkDeleteBtn" class="btn btn-outline-danger btn-sm fw-bold" disabled>
-      <i class="bi bi-trash-fill"></i> Delete Selected (<span id="bulkDeleteCount">0</span>)
-    </button>
     {% endif %}
-    {% if current_user.role in ['checker', 'audit', 'admin', 'tax_compliance'] %}
-    <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_revert_claims') }}"
-            id="bulkRevertBtn" class="btn btn-outline-secondary btn-sm fw-bold" disabled>
-      <i class="bi bi-arrow-counterclockwise"></i> Revert Selected (<span id="bulkRevertCount">0</span>)
-    </button>
-    {% endif %}
-    {% endif %}
-    {% if can_admin_edit_batch and batch_form_number and batch_form_number != 'Various' and addable_employees %}
-    <button class="btn btn-outline-primary btn-sm fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#addEmployeeBatchForm">
-      <i class="bi bi-person-plus-fill"></i> Add Employee
-    </button>
-    {% endif %}
-    {% if claims and all_audited %}
-    <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+    <div class="dropdown">
+      <button class="btn btn-primary btn-sm fw-bold dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-list-ul"></i> Actions
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        {% if can_check_batch %}
+        <li>
+          <form method="post" action="{{ url_for('claims.checker_batch_check') }}" id="registerCheckForm">
+            <input type="hidden" name="claim_ids" value="{{ pending_check_ids_csv }}">
+            <input type="hidden" name="next" value="{{ self_url }}">
+            <button type="submit" class="dropdown-item fw-bold text-success">
+              <i class="bi bi-check2-all"></i> Check This Batch ({{ pending_check_count }})
+            </button>
+          </form>
+        </li>
+        {% endif %}
+        {% if can_audit_batch %}
+        <li>
+          <form method="post" action="{{ url_for('claims.audit_batch_approve') }}" id="registerAuditForm">
+            <input type="hidden" name="claim_ids" value="{{ pending_ids_csv }}">
+            <input type="hidden" name="next" value="{{ self_url }}">
+            <button type="submit" class="dropdown-item fw-bold text-success">
+              <i class="bi bi-check2-all"></i> Audit This Batch ({{ pending_count }})
+            </button>
+          </form>
+        </li>
+        {% endif %}
+        {% if can_add_employee %}
+        <li>
+          <button class="dropdown-item fw-bold{{ '' if addable_employees else ' disabled' }}" type="button"
+                  {% if addable_employees %}data-bs-toggle="collapse" data-bs-target="#addEmployeeBatchForm"{% endif %}
+                  {% if not addable_employees %}title="Every active employee already has a claim on this batch."{% endif %}>
+            <i class="bi bi-person-plus-fill"></i> Add Employee
+          </button>
+        </li>
+        {% endif %}
+        {% if (can_bulk_delete or can_bulk_revert) and (can_check_batch or can_audit_batch or can_add_employee) %}
+        <li><hr class="dropdown-divider"></li>
+        {% endif %}
+        {% if can_bulk_delete %}
+        <li>
+          <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_cancel_claims') }}"
+                  id="bulkDeleteBtn" class="dropdown-item fw-bold text-danger" disabled>
+            <i class="bi bi-trash-fill"></i> Delete Selected (<span id="bulkDeleteCount">0</span>)
+          </button>
+        </li>
+        {% endif %}
+        {% if can_bulk_revert %}
+        <li>
+          <button type="submit" form="batchBulkActionForm" formaction="{{ url_for('claims.bulk_revert_claims') }}"
+                  id="bulkRevertBtn" class="dropdown-item fw-bold" disabled>
+            <i class="bi bi-arrow-counterclockwise"></i> Revert Selected (<span id="bulkRevertCount">0</span>)
+          </button>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
     {% endif %}
   </div>
 </div>
 
-{% if can_admin_edit_batch and batch_form_number and batch_form_number != 'Various' and addable_employees %}
+{% if can_add_employee and addable_employees %}
 <div class="collapse no-print mb-3" id="addEmployeeBatchForm">
   <div class="card card-body">
     <form method="post" action="{{ url_for('claims.add_to_recurring_benefit_batch', form_number=batch_form_number) }}" class="row g-2 align-items-end">

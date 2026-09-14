@@ -1,29 +1,44 @@
 {% extends "base.html" %}
-{% block title %}Employee Benefit Summary Report{% endblock %}
+{% block title %}{{ report_types[report_type] }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h3 class="fw-bold"><i class="bi bi-bar-chart-fill me-2"></i>Employee Benefit Summary Report</h3>
+  <h3 class="fw-bold"><i class="bi bi-bar-chart-fill me-2"></i>{{ report_types[report_type] }}</h3>
   <div>
+    {% if report_type == 'summary' %}
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
+    {% elif report_type == 'activity' %}
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
+    {% else %}
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.adjustments_and_excess_print', year=year) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.adjustments_and_excess_csv', year=year) }}"><i class="bi bi-download"></i> Export CSV</a>
+    {% endif %}
   </div>
 </div>
-<p class="text-muted small mb-2">
-  Annual claimed/balance/tax snapshot, one column group per benefit type. For the {{ month_names[month - 1] }}
-  and Year-to-Date totals combined across every benefit, see the
-  <a href="{{ url_for('reports.employee_benefit_activity', year=year, month=month) }}">Benefit Activity Report</a>.
-  For Adjustments and excess-over-ceiling claims, see the
-  <a href="{{ url_for('reports.adjustments_and_excess', year=year) }}">Adjustments &amp; Excess Benefit Claims Report</a>.
-</p>
 
-<form method="get" class="row g-2 align-items-end mb-3">
+<form method="get" class="row g-2 align-items-end mb-2">
+  <div class="col-auto">
+    <label class="form-label mb-0">Report</label>
+    <select name="report_type" id="reportTypeSelect" class="form-select form-select-sm" style="width:auto">
+      <option value="summary" {{ 'selected' if report_type == 'summary' else '' }}>Benefit Summary Report</option>
+      <option value="activity" {{ 'selected' if report_type == 'activity' else '' }}>Benefit Activity Report</option>
+      {% if is_admin_or_tco %}
+      <option value="adjustments" {{ 'selected' if report_type == 'adjustments' else '' }}>Adjustments &amp; Excess Benefit Claims Report</option>
+      {% endif %}
+    </select>
+  </div>
   <div class="col-auto">
     <label class="form-label mb-0">Year</label>
     <input type="number" name="year" class="form-control form-control-sm" style="width:110px" value="{{ year }}">
   </div>
-  <div class="col-auto">
+  <div class="col-auto" id="monthFieldCol" style="{{ 'display:none;' if report_type != 'activity' else '' }}">
     <label class="form-label mb-0">Month</label>
     <select name="month" class="form-select form-select-sm" style="width:auto">
       {% for m in month_names %}
@@ -32,103 +47,39 @@
     </select>
   </div>
   <div class="col-auto">
-    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    <button type="submit" class="btn btn-primary btn-sm">Generate</button>
   </div>
 </form>
 
-{% if not config %}
-<div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
-{% elif not active_types %}
-<p class="text-muted">No claims on file for {{ year }}.</p>
-{% else %}
-<p class="text-muted small">
-  Every employee on file gets a row, whether or not they claimed anything this year -- a row of dashes just means
-  no activity. Each benefit is its own column group. Claimed / Remaining Balance / Tax are the whole-{{ year }}-to-date
-  snapshot (same figures as the Employee Ledger; Ceiling is a fixed policy amount, shown once in the column
-  header rather than repeated per row). Medical Allowance has no ceiling of its own, so it carries no Remaining
-  Balance column.
+<p class="text-muted small mb-3">
+  <strong>Report Description:</strong> {{ report_description }}
+  {% if report_type == 'summary' %}
+  For month/year-to-date activity, switch Report above to Benefit Activity.
+  {% elif report_type == 'activity' %}
+  For the per-type claimed/balance/tax snapshot, switch Report above to Benefit Summary.
+  {% endif %}
 </p>
-<div class="table-responsive">
-<table class="table table-bordered table-sm bg-white">
-  <thead>
-    <tr class="text-center">
-      <th rowspan="2" class="align-middle">Employee</th>
-      {% for t in active_types %}
-        {% if t.value in shared_group_types %}
-        <th colspan="2">{{ t.label }}</th>
-        {% else %}
-        <th colspan="{{ 2 if t.ceiling is none else 3 }}">{{ t.label }}{{ ' (Ceiling: ' ~ (t.ceiling|money) ~ ')' if t.ceiling is not none else ' (No Ceiling)' }}</th>
-        {% endif %}
-      {% endfor %}
-      {% if shared_ceiling is not none %}
-      <th colspan="3">Total Medical, Hospital &amp; HMO Premium (Ceiling: {{ shared_ceiling|money }})</th>
-      {% endif %}
-    </tr>
-    <tr class="text-center">
-      {% for t in active_types %}
-        {% if t.value in shared_group_types %}
-        <th>Benefit</th><th>Tax</th>
-        {% else %}
-        <th>Claimed</th>{% if t.ceiling is not none %}<th>Remaining Balance</th>{% endif %}<th>Tax</th>
-        {% endif %}
-      {% endfor %}
-      {% if shared_ceiling is not none %}
-      <th>Benefit</th><th>Ceiling</th><th>Tax</th>
-      {% endif %}
-    </tr>
-  </thead>
-  <tbody>
-  {% for row in employee_rows %}
-    <tr>
-      <td><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
-      {% for t in active_types %}
-        {% set m = row.by_type.get(t.value) %}
-        {% if t.value in shared_group_types %}
-          {% if m %}
-          <td class="text-end">{{ m.claimed|money }}</td>
-          <td class="text-end">{{ m.tax|money }}</td>
-          {% else %}
-          <td colspan="2" class="text-center text-muted">—</td>
-          {% endif %}
-        {% elif m %}
-        <td class="text-end">{{ m.claimed|money }}</td>
-        {% if t.ceiling is not none %}<td class="text-end">{{ m.remaining_balance|money if m.remaining_balance is not none else '—' }}</td>{% endif %}
-        <td class="text-end">{{ m.tax|money }}</td>
-        {% else %}
-        <td colspan="{{ 2 if t.ceiling is none else 3 }}" class="text-center text-muted">—</td>
-        {% endif %}
-      {% endfor %}
-      {% if shared_ceiling is not none %}
-      <td class="text-end">{{ row.shared_group.benefit|money }}</td>
-      <td class="text-end">{{ shared_ceiling|money }}</td>
-      <td class="text-end">{{ row.shared_group.tax|money }}</td>
-      {% endif %}
-    </tr>
-  {% endfor %}
-  </tbody>
-  <tfoot>
-    <tr class="fw-bold table-active">
-      <td>GRAND TOTAL</td>
-      {% for t in active_types %}
-        {% set gt = grand_total.get(t.value, {}) %}
-        {% if t.value in shared_group_types %}
-        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
-        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
-        {% else %}
-        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
-        {% if t.ceiling is not none %}<td></td>{% endif %}
-        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
-        {% endif %}
-      {% endfor %}
-      {% if shared_ceiling is not none %}
-        {% set sg_total = grand_total.get('_shared_group', {}) %}
-      <td class="text-end">{{ sg_total.benefit|default(0)|money }}</td>
-      <td></td>
-      <td class="text-end">{{ sg_total.tax|default(0)|money }}</td>
-      {% endif %}
-    </tr>
-  </tfoot>
-</table>
-</div>
+
+<div id="reportPreview">
+{% if report_type == 'activity' %}
+{% include "reports/_activity_table.html" %}
+{% elif report_type == 'adjustments' %}
+{% include "reports/_adjustments_table.html" %}
+{% else %}
+{% include "reports/_summary_table.html" %}
 {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var reportTypeSelect = document.getElementById('reportTypeSelect');
+  var monthFieldCol = document.getElementById('monthFieldCol');
+  if (!reportTypeSelect || !monthFieldCol) return;
+  reportTypeSelect.addEventListener('change', function () {
+    monthFieldCol.style.display = reportTypeSelect.value === 'activity' ? '' : 'none';
+  });
+})();
+</script>
 {% endblock %}

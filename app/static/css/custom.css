@@ -603,9 +603,15 @@ h3, h5.card-title {
   letter-spacing: 0;
 }
 
-/* Short bondpaper = 8.5in x 11in (Letter) */
+/* Long bondpaper = 8.5in x 13in (Legal/Folio) -- the office default paper
+   size, so this is the default @page too: every print form gets it unless
+   it opts into a size of its own (print-landscape/print-legal-landscape/
+   print-half-letter below). Today that's just the three Adjustment print
+   forms (Entry, Batch, Tax Correction Summary) -- short, single-column
+   documents that read fine in portrait, so only the paper size changes
+   here, not the orientation. */
 @page {
-  size: letter;
+  size: 8.5in 13in;
   margin: 0.4in;
 }
 /* Medical Reimbursement Form prints landscape -- its itemized medicines/lab
@@ -632,6 +638,52 @@ h3, h5.card-title {
 }
 .print-legal-landscape {
   page: legal-landscape;
+}
+/* Forces every column to the exact width its <colgroup> declares (see
+   employee_benefit_summary_print.html) instead of the browser's default
+   auto-layout, which sizes each column off its own widest cell -- a
+   column that happens to hold only short values like "0.00" would
+   otherwise end up visibly narrower than one holding "75,000.00", even
+   though they're the same kind of column. */
+.benefit-summary-table {
+  table-layout: fixed;
+}
+/* On-screen preview specifically -- @media print's own 8.5px tightening
+   further down only takes effect while actually printing, so without a
+   screen-side reduction too, the preview renders at full body-text size
+   inside percentage-width <colgroup> columns sized for the printed page:
+   with table-layout: fixed forcing every column to its declared width,
+   text that doesn't fit doesn't wrap the column wider (fixed layout
+   can't grow it) -- it just visibly overflows into the next cell. Sized
+   to comfortably fit the on-screen preview at this many columns; @media
+   print tightens further for the actual printed sheet. The second,
+   3-class selector out-specifies .print-table td.employee-name-cell's
+   own .8em (too large at this column width) for this table specifically,
+   without touching that rule's effect on any other print form. */
+.benefit-summary-table th, .benefit-summary-table td,
+.benefit-summary-table > thead th {
+  /* The second selector out-specifies the app-wide ".table > thead th"
+     rule (same specificity, but that one comes first in the file) --
+     without it, header cells keep that rule's larger 12px/.04em
+     letter-spacing regardless of this block, truncating column labels
+     ("Claimed" -> "Cl...") well before the data cells beneath them ever
+     would. */
+  font-size: 7.5px;
+  letter-spacing: 0;
+  padding: .1rem .12rem;
+  /* table-layout: fixed can't grow a column to fit content that doesn't
+     fit (an unusually long name, or a GRAND TOTAL peso figure wide
+     enough to challenge even a data column) -- every cell truncates
+     cleanly with an ellipsis instead of visually bleeding into the next
+     column the way plain nowrap overflow does. Column widths (see the
+     <colgroup> in employee_benefit_summary_print.html) are sized to fit
+     realistic content comfortably; this is the graceful fallback for the
+     rare cell that doesn't. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.benefit-summary-table.print-table td.employee-name-cell {
+  font-size: 7.5px;
 }
 /* Optical & Dental Reimbursement Forms -- opted in via "print-half-letter"
    on .print-sheet for their compact two-column layout and one-line sign-off

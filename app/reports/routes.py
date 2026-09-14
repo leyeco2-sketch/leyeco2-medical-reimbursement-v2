@@ -4,7 +4,7 @@ import io
 from datetime import datetime
 
 from flask import Blueprint, render_template, request, Response
-from flask_login import login_required
+from flask_login import login_required, current_user
 from sqlalchemy.orm import joinedload
 
 from app.models import (
@@ -48,11 +48,11 @@ def _parse_date(value):
 
 def _build_employee_benefit_matrix(year, month):
     """Pivoted version of the benefit summary: one row per employee, with
-    each benefit type that had any non-cancelled activity in `year` (across
-    ALL employees) becoming its own column group -- rather than one row per
-    (employee, benefit type). Only benefit types actually used this year
-    become columns at all, so an office that never touches e.g. HMO Premium
-    doesn't carry a permanently-empty column.
+    every benefit type getting its own column group -- rather than one row
+    per (employee, benefit type). Every type is always a column, whether or
+    not anyone actually used it in `year`, the same "always show" treatment
+    already applied to employee rows below (a zero-activity employee still
+    gets a row of dashes rather than being left off entirely).
 
     Claimed/Remaining Balance/Tax are the whole-year snapshot (same figures
     as the Employee Ledger, via ledger_summary_for_employee's frozen
@@ -99,7 +99,15 @@ def _build_employee_benefit_matrix(year, month):
         Employee.is_non_employee_placeholder.is_(False)
     ).order_by(Employee.surname, Employee.first_name).all()
     labels = dict(BenefitType.choices())
-    active_type_values = set()
+    # Every benefit type is always a column, whether or not anyone actually
+    # used it this year -- same "always show" philosophy already applied to
+    # employee rows below, so the report's shape stays predictable year over
+    # year instead of a type like HMO Premium quietly vanishing the moment
+    # nobody happens to have claimed it. A per-employee cell still reads as
+    # "--" for a type that specific employee has no activity in (see
+    # type_row["count"] == 0 below) -- this only affects whether the type
+    # gets a column at all, not whether any one row's cell is populated.
+    active_type_values = {bt.value for bt in BenefitType}
     employee_rows = []
 
     for employee in employees:
@@ -115,7 +123,6 @@ def _build_employee_benefit_matrix(year, month):
             type_row = by_type_summary[bt.value]
             if type_row["count"] == 0:
                 continue
-            active_type_values.add(bt.value)
 
             month_benefit = month_tax = 0.0
             ytd_benefit = ytd_tax = 0.0
@@ -332,18 +339,63 @@ def _report_year_month():
     return year, month
 
 
+REPORT_TYPES = {
+    "summary": "Benefit Summary Report",
+    "activity": "Benefit Activity Report",
+    "adjustments": "Adjustments & Excess Benefit Claims Report",
+}
+REPORT_TYPE_DESCRIPTIONS = {
+    "summary": (
+        "One row per employee, one column group per benefit type actually used that year -- claimed amount, "
+        "remaining balance, and tax. A year-end balance sheet, not an activity log."
+    ),
+    "activity": (
+        "The selected month's and year-to-date totals, combined across every benefit type, one row per employee -- "
+        "this month's transactions plus a running year-to-date total."
+    ),
+    "adjustments": (
+        "Every claim that posted more than its ceiling allowed for the year, tagged Reimbursed / Tax-Corrected / "
+        "Unreimbursed, plus every Adjustment booked that year. Admin/Tax Compliance Officer only."
+    ),
+}
+
+
 @reports_bp.route("/employee-benefits")
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary():
+    """Doubles as the Reports hub: a Report Type selector lets Preparer/
+    Audit/Payroll/Admin/TCO switch between the three benefit reports
+    without leaving this page, generating whichever one's selected into
+    the Report Preview below -- Year (and, for Activity only, Month) drive
+    it the same way each report's own standalone page always has.
+    Adjustments & Excess stays Admin/TCO-only regardless of what's
+    requested here, same restriction as its own direct route."""
     year, month = _report_year_month()
-    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
-    return render_template(
-        "reports/employee_benefit_summary.html",
-        active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
-        shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
-        year=year, month=month, month_names=MONTH_NAMES,
-    )
+    is_admin_or_tco = current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+    report_type = request.args.get("report_type", "summary")
+    if report_type not in REPORT_TYPES or (report_type == "adjustments" and not is_admin_or_tco):
+        report_type = "summary"
+
+    context = {
+        "report_type": report_type, "report_types": REPORT_TYPES,
+        "report_description": REPORT_TYPE_DESCRIPTIONS[report_type],
+        "is_admin_or_tco": is_admin_or_tco,
+        "year": year, "month": month, "month_names": MONTH_NAMES,
+    }
+    if report_type == "adjustments":
+        excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+        context.update(
+            excess_claims=excess_claims, excess_total=excess_total,
+            adjustments=adjustments, adjustment_totals=adjustment_totals,
+        )
+    else:
+        active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+        context.update(
+            active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
+            shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
+        )
+    return render_template("reports/employee_benefit_summary.html", **context)
 
 
 @reports_bp.route("/employee-benefits/print")

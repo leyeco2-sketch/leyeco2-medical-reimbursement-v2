@@ -17,14 +17,21 @@
 {% set top_nav_items = [
   ('dashboard.index', url_for('dashboard.index'), 'bi-speedometer2', 'Dashboard', true),
 ] %}
-{% set bottom_nav_items = [
+{% set report_nav_items = [
   ('reports.employee_benefit_summary', url_for('reports.employee_benefit_summary'), 'bi-bar-chart-fill', 'Benefit Summary Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.employee_benefit_activity', url_for('reports.employee_benefit_activity'), 'bi-graph-up', 'Benefit Activity Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.adjustments_and_excess', url_for('reports.adjustments_and_excess'), 'bi-clipboard2-pulse-fill', 'Adjustments & Excess Report', current_user.role in ('admin', 'tax_compliance')),
   ('reports.audit_trail', url_for('reports.audit_trail'), 'bi-clock-history', 'Audit Trail Report', current_user.role in ('audit', 'admin', 'tax_compliance')),
+] %}
+{% set bottom_nav_items = [
   ('admin.users', url_for('admin.users'), 'bi-person-check-fill', 'User Approvals', current_user.role in ('admin', 'tax_compliance')),
   ('admin.settings', url_for('admin.settings'), 'bi-gear-fill', 'Settings', current_user.role in ('admin', 'tax_compliance')),
 ] %}
+{% set on_reports_page = request.endpoint and request.endpoint.startswith('reports.') %}
+{% set any_report_visible = namespace(value=false) %}
+{% for _, _, _, _, visible in report_nav_items %}
+  {% if visible %}{% set any_report_visible.value = true %}{% endif %}
+{% endfor %}
 {% set on_claims_page = request.endpoint and request.endpoint.startswith('claims.') %}
 {% set on_registered_claims = active_tab is defined and active_tab == 'all' %}
 {% set on_process_claims = active_tab is defined and active_tab in ('checker', 'audit', 'payroll', 'returned') %}
@@ -182,6 +189,28 @@
             </ul>
           </div>
         </li>
+
+        {% if any_report_visible.value %}
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center {{ 'active' if on_reports_page }}" href="#reportsSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ 'true' if on_reports_page else 'false' }}" aria-controls="reportsSubmenu">
+            <i class="bi bi-file-earmark-bar-graph-fill me-2"></i>Reports
+            <i class="bi bi-chevron-down ms-auto app-nav-chevron"></i>
+          </a>
+          <div class="collapse {{ 'show' if on_reports_page }}" id="reportsSubmenu">
+            <ul class="nav flex-column app-sidebar-submenu">
+              {% for endpoint_prefix, href, icon, label, visible in report_nav_items %}
+              {% if visible %}
+              <li class="nav-item">
+                <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith(endpoint_prefix) }}" href="{{ href }}">
+                  <i class="bi {{ icon }} me-1"></i>{{ label }}
+                </a>
+              </li>
+              {% endif %}
+              {% endfor %}
+            </ul>
+          </div>
+        </li>
+        {% endif %}
 
         {% for endpoint_prefix, href, icon, label, visible in bottom_nav_items %}
         {% if visible %}

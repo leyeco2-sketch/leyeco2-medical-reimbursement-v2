@@ -7,7 +7,7 @@
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet print-legal-landscape position-relative">
+<div class="print-sheet print-legal-landscape benefit-summary-wide position-relative">
 
   {% include "claims/_print_header.html" %}
 
@@ -20,11 +20,12 @@
 
   {% if not config %}
   <p class="text-danger">No Benefit Amounts configured for {{ year }}.</p>
-  {% elif not employee_rows %}
+  {% elif not active_types %}
   <p class="text-muted">No claims on file for {{ year }}.</p>
   {% else %}
 
-  <h6 class="fw-bold mb-1">SECTION 1 &mdash; ANNUAL CLAIMED / BALANCE / TAX SNAPSHOT</h6>
+  <h6 class="fw-bold mb-1">ANNUAL CLAIMED / BALANCE / TAX SNAPSHOT</h6>
+  <div class="table-responsive">
   <table class="table table-bordered table-sm print-table benefit-summary-table">
     <thead>
       <tr class="text-center">
@@ -105,42 +106,13 @@
       </tr>
     </tfoot>
   </table>
+  </div>
 
-  <h6 class="fw-bold mb-1 mt-2">SECTION 2 &mdash; {{ month_names[month - 1]|upper }} AND YEAR-TO-DATE ACTIVITY (ALL BENEFITS COMBINED)</h6>
-  <table class="table table-bordered table-sm print-table benefit-summary-table" style="width:60%;">
-    <thead>
-      <tr class="text-center">
-        <th rowspan="2">Employee</th>
-        <th colspan="2">{{ month_names[month - 1] }}</th>
-        <th colspan="2">Year to Date</th>
-      </tr>
-      <tr class="text-center">
-        <th>Total Benefit Claimed</th><th>Total Tax Charged</th>
-        <th>Total Benefit Claimed</th><th>Total Tax Charged</th>
-      </tr>
-    </thead>
-    <tbody>
-    {% for row in employee_rows %}
-      <tr>
-        <td>{{ row.employee.full_name }}</td>
-        <td class="text-end">{{ row.overall.month_benefit|money }}</td>
-        <td class="text-end">{{ row.overall.month_tax|money }}</td>
-        <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>
-        <td class="text-end">{{ row.overall.ytd_tax|money }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-    <tfoot>
-      {% set overall_total = grand_total.get('_overall', {}) %}
-      <tr class="fw-bold table-active">
-        <td>TOTAL</td>
-        <td class="text-end">{{ overall_total.month_benefit|default(0)|money }}</td>
-        <td class="text-end">{{ overall_total.month_tax|default(0)|money }}</td>
-        <td class="text-end">{{ overall_total.ytd_benefit|default(0)|money }}</td>
-        <td class="text-end">{{ overall_total.ytd_tax|default(0)|money }}</td>
-      </tr>
-    </tfoot>
-  </table>
+  <p class="text-muted small mt-2">
+    For the {{ month_names[month - 1] }} and Year-to-Date totals combined across every benefit, see the separate
+    Benefit Activity Report. For Adjustments and excess-over-ceiling claims, see the separate Adjustments &amp;
+    Excess Benefit Claims Report.
+  </p>
 
   <div class="row mt-3">
     <div class="col-4 text-center">

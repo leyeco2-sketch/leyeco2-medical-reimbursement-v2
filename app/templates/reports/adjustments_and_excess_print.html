@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Adjustments & Excess Benefit Claims Report - {{ year }}{% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.adjustments_and_excess', year=year) }}"><i class="bi bi-arrow-left"></i> Back to Report</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet print-legal-landscape benefit-summary-wide position-relative">
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">ADJUSTMENTS &amp; EXCESS BENEFIT CLAIMS REPORT</h4>
+  <div class="text-center mb-2">
+    <strong>Benefit Year:</strong> {{ year }} &nbsp;&nbsp;&nbsp;
+    <strong>Date Printed:</strong> {{ moment_now if moment_now else '' }}
+  </div>
+
+  <h6 class="fw-bold mb-1">SECTION 1 &mdash; EXCESS OVER CEILING CLAIMS</h6>
+  {% if not excess_claims %}
+  <p class="text-muted">No excess-over-ceiling claims for {{ year }}.</p>
+  {% else %}
+  <div class="table-responsive">
+  <table class="table table-bordered table-sm print-table benefit-summary-table">
+    <thead>
+      <tr class="text-center">
+        <th>Employee</th><th>Benefit Type</th><th>Control No.</th>
+        <th>Gross Claimed</th><th>Net Reimbursable</th><th>Excess Over Ceiling</th><th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in excess_claims %}
+      <tr>
+        <td>{{ row.employee.full_name }}</td>
+        <td>{{ row.benefit_label }}</td>
+        <td>{{ row.claim.form_number or ('#' ~ row.claim.id) }}</td>
+        <td class="text-end">{{ row.gross_claimed|money }}</td>
+        <td class="text-end">{{ row.net_reimbursable|money }}</td>
+        <td class="text-end">{{ row.excess_over_ceiling|money }}</td>
+        <td>{{ row.status_label }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td colspan="5">TOTAL EXCESS</td>
+        <td class="text-end">{{ excess_total|money }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+  </div>
+  {% endif %}
+
+  <h6 class="fw-bold mb-1 mt-3">SECTION 2 &mdash; ADJUSTMENTS BOOKED</h6>
+  <p class="text-muted small mb-1">
+    Reimbursable Total {{ adjustment_totals.reimbursable|money }} &middot;
+    Chargeable Total {{ adjustment_totals.chargeable|money }} &middot;
+    {{ adjustment_totals.tax_only_count }} tax-only &middot; {{ adjustment_totals.cancelled_count }} cancelled.
+  </p>
+  {% if not adjustments %}
+  <p class="text-muted">No adjustments booked for {{ year }}.</p>
+  {% else %}
+  <div class="table-responsive">
+  <table class="table table-bordered table-sm print-table benefit-summary-table">
+    <thead>
+      <tr class="text-center">
+        <th>Date</th><th>Employee</th><th>Claim</th><th>Kind</th><th>Amount</th><th>Status</th><th>Reason</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for a in adjustments %}
+      <tr>
+        <td>{{ a.created_at.strftime('%Y-%m-%d') if a.created_at else '—' }}</td>
+        <td>{{ a.employee.full_name if a.employee else '—' }}</td>
+        <td>{{ a.claim.form_number if a.claim and a.claim.form_number else ('#' ~ a.claim_id) }}</td>
+        <td>{{ 'Tax-Only' if a.is_tax_only else 'Cash' }}</td>
+        <td class="text-end">{{ a.adjustment_amount|money }}</td>
+        <td>{{ a.display_status }}</td>
+        <td>{{ a.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+
+  <div class="row mt-3">
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.prepared_by_name %}<span class="signatory-name">{{ signatories.prepared_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.prepared_by_position or 'Prepared By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.checked_by_position or 'Checked By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.noted_by_position or 'Noted By' }}</span>
+    </div>
+  </div>
+</div>
+{% endblock %}

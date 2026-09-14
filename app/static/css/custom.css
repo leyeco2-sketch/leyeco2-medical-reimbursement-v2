@@ -428,6 +428,18 @@ h3, h5.card-title {
 .print-sheet.print-legal-landscape {
   max-width: 1300px;
 }
+/* The Employee Benefit Summary / Activity / Adjustments & Excess reports
+   now always list every employee (not just those with activity) and can
+   run to several benefit-type column groups -- wider than the 1300px
+   print-legal-landscape tier comfortably fits on an ordinary monitor.
+   Paired with a .table-responsive wrapper around the table itself (see
+   those templates) so an oversized table scrolls horizontally on its own,
+   rather than forcing the whole page to scroll sideways. Screen-only, same
+   as every other print-sheet width modifier -- doesn't touch the actual
+   printed page size/margins. */
+.print-sheet.benefit-summary-wide {
+  max-width: 1600px;
+}
 /* Optical/Dental's own two-column layout plus a 4-across sign-off row need
    more on-screen room than the 850px default -- a signatory's full name
    otherwise wraps onto two lines when reviewed on screen (not printing),

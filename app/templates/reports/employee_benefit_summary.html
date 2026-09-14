@@ -10,6 +10,13 @@
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
   </div>
 </div>
+<p class="text-muted small mb-2">
+  Annual claimed/balance/tax snapshot, one column group per benefit type. For the {{ month_names[month - 1] }}
+  and Year-to-Date totals combined across every benefit, see the
+  <a href="{{ url_for('reports.employee_benefit_activity', year=year, month=month) }}">Benefit Activity Report</a>.
+  For Adjustments and excess-over-ceiling claims, see the
+  <a href="{{ url_for('reports.adjustments_and_excess', year=year) }}">Adjustments &amp; Excess Benefit Claims Report</a>.
+</p>
 
 <form method="get" class="row g-2 align-items-end mb-3">
   <div class="col-auto">
@@ -31,15 +38,15 @@
 
 {% if not config %}
 <div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
-{% elif not employee_rows %}
+{% elif not active_types %}
 <p class="text-muted">No claims on file for {{ year }}.</p>
 {% else %}
 <p class="text-muted small">
-  Each benefit is its own column group. Claimed / Remaining Balance / Tax are the whole-{{ year }}-to-date
+  Every employee on file gets a row, whether or not they claimed anything this year -- a row of dashes just means
+  no activity. Each benefit is its own column group. Claimed / Remaining Balance / Tax are the whole-{{ year }}-to-date
   snapshot (same figures as the Employee Ledger; Ceiling is a fixed policy amount, shown once in the column
   header rather than repeated per row). Medical Allowance has no ceiling of its own, so it carries no Remaining
-  Balance column. The last four columns are the {{ month_names[month - 1] }} and Year-to-Date totals combined
-  across every benefit.
+  Balance column.
 </p>
 <div class="table-responsive">
 <table class="table table-bordered table-sm bg-white">
@@ -56,8 +63,6 @@
       {% if shared_ceiling is not none %}
       <th colspan="3">Total Medical, Hospital &amp; HMO Premium (Ceiling: {{ shared_ceiling|money }})</th>
       {% endif %}
-      <th colspan="2">{{ month_names[month - 1] }} Total</th>
-      <th colspan="2">Year to Date Total</th>
     </tr>
     <tr class="text-center">
       {% for t in active_types %}
@@ -70,8 +75,6 @@
       {% if shared_ceiling is not none %}
       <th>Benefit</th><th>Ceiling</th><th>Tax</th>
       {% endif %}
-      <th>Benefit Claimed</th><th>Tax Charged</th>
-      <th>Benefit Claimed</th><th>Tax Charged</th>
     </tr>
   </thead>
   <tbody>
@@ -100,10 +103,6 @@
       <td class="text-end">{{ shared_ceiling|money }}</td>
       <td class="text-end">{{ row.shared_group.tax|money }}</td>
       {% endif %}
-      <td class="text-end">{{ row.overall.month_benefit|money }}</td>
-      <td class="text-end">{{ row.overall.month_tax|money }}</td>
-      <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>
-      <td class="text-end">{{ row.overall.ytd_tax|money }}</td>
     </tr>
   {% endfor %}
   </tbody>
@@ -127,11 +126,6 @@
       <td></td>
       <td class="text-end">{{ sg_total.tax|default(0)|money }}</td>
       {% endif %}
-      {% set overall_total = grand_total.get('_overall', {}) %}
-      <td class="text-end">{{ overall_total.month_benefit|default(0)|money }}</td>
-      <td class="text-end">{{ overall_total.month_tax|default(0)|money }}</td>
-      <td class="text-end">{{ overall_total.ytd_benefit|default(0)|money }}</td>
-      <td class="text-end">{{ overall_total.ytd_tax|default(0)|money }}</td>
     </tr>
   </tfoot>
 </table>

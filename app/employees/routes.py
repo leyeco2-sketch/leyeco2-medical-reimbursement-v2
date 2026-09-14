@@ -11,6 +11,7 @@ from app.employees.forms import EmployeeForm
 from app.claims.forms import AddPrescriptionItemForm
 from app.utils import roles_required, current_year
 from app.tax import ledger_summary_for_employee, SHARED_GROUP
+from app.claims.routes import _net_of_tax_available
 
 employees_bp = Blueprint("employees", __name__, url_prefix="/employees")
 
@@ -347,10 +348,28 @@ def detail(employee_id):
     if can_view_adjustments:
         _apply_adjustments_to_ledger(ledger, adjustments)
 
+    # Medical/Hospital/HMO Premium's shared "Available" figure is tax-
+    # inclusive (net + tax together, see app.tax's MEDICAL/HOSPITAL branch),
+    # so it overstates what a claim against it would actually net the
+    # employee. Converted here via the same g_max derivation the New Claim
+    # form's own reference box uses, so both places agree. Optical/Dental/
+    # Medical Allowance aren't converted -- their own ceilings are already
+    # shown in the same gross/tax/net terms their claims themselves use
+    # (see _available_balance_for_employee_year), and no equivalent
+    # net-of-tax transform exists for them elsewhere in the app either.
+    shared_available_net_of_tax = None
+    if ledger:
+        shared_available_net_of_tax = _net_of_tax_available(
+            ledger["shared_group_totals"]["available"],
+            ledger["summary"]["deminimis_pool_remaining"],
+            employee.tax_rate,
+        )
+
     return render_template(
         "employees/detail.html",
         employee=employee,
         ledger=ledger,
+        shared_available_net_of_tax=shared_available_net_of_tax,
         year=year,
         can_view_adjustments=can_view_adjustments,
         claim_years=claim_years,

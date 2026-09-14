@@ -21,6 +21,7 @@
     {% endif %}
     <td class="text-muted small">Charged to that year's own benefit</td>
     <td class="text-muted small">See that year's ledger</td>
+    <td class="text-muted small">See that year's ledger</td>
   </tr>
   {%- endif -%}
 {% endmacro %}
@@ -116,7 +117,7 @@
 {% endif %}
 <div class="table-responsive">
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}<th>Ceiling</th><th>Available</th></tr></thead>
+  <thead><tr><th>Benefit</th><th>Claims</th><th>Gross Claimed</th><th>Tax</th><th>Net Reimbursable</th><th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>{% if can_view_adjustments %}<th>Tax (Adjusted)</th><th>Net (Adjusted)</th>{% endif %}<th>Ceiling</th><th>Available</th><th>Available<br><span class="fw-normal small">(Net of Tax)</span></th></tr></thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
@@ -133,6 +134,7 @@
       {% endif %}
       <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
       <td>{{ row.available|money if row.available is not none else '—' }}</td>
+      <td class="text-muted">—</td>
     </tr>
     {{ prior_year_row(row.get('label', value), row.prior_year) }}
     {% endif %}
@@ -151,6 +153,7 @@
     {% endif %}
     <td>{{ sg.ceiling|money }}</td>
     <td>{{ sg.available|money }}</td>
+    <td>{{ shared_available_net_of_tax|money if shared_available_net_of_tax is not none else '—' }}</td>
   </tr>
   {{ prior_year_row(sg.label, sg.prior_year) }}
   </tbody>

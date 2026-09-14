@@ -5,8 +5,12 @@ from datetime import datetime
 
 from flask import Blueprint, render_template, request, Response
 from flask_login import login_required
+from sqlalchemy.orm import joinedload
 
-from app.models import Role, Employee, BenefitConfig, BenefitType, ClaimStatus, FormSignatories, FormSignatoryCategory
+from app.models import (
+    Role, Employee, BenefitConfig, BenefitType, Claim, ClaimStatus,
+    BenefitAdjustment, AdjustmentStatus, FormSignatories, FormSignatoryCategory,
+)
 from app.utils import roles_required, current_year
 from app.audit_trail import build_audit_trail
 from app.tax import ledger_summary_for_employee
@@ -84,7 +88,16 @@ def _build_employee_benefit_matrix(year, month):
     if not config:
         return [], [], {}, config, None
 
-    employees = Employee.query.order_by(Employee.surname, Employee.first_name).all()
+    # Every real employee is listed, whether or not they claimed anything
+    # this year -- a zero-activity row is still useful for a company-wide
+    # headcount view, and is exactly as informative as a populated one for
+    # spotting who hasn't filed. The reserved "Charge to Office" placeholder
+    # isn't a real employee and never carries personal benefit activity (see
+    # Employee.get_office_placeholder), so it's excluded here the same way
+    # every other employee picker in the app excludes it.
+    employees = Employee.query.filter(
+        Employee.is_non_employee_placeholder.is_(False)
+    ).order_by(Employee.surname, Employee.first_name).all()
     labels = dict(BenefitType.choices())
     active_type_values = set()
     employee_rows = []
@@ -130,15 +143,20 @@ def _build_employee_benefit_matrix(year, month):
                 "ytd_tax": ytd_tax,
             }
 
-        if employee_by_type:
-            overall = {m: sum((v.get(m) or 0.0) for v in employee_by_type.values()) for m in PERIOD_METRICS}
-            shared_group = {
-                "benefit": sum(employee_by_type[bt]["claimed"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
-                "tax": sum(employee_by_type[bt]["tax"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
-            }
-            employee_rows.append({
-                "employee": employee, "by_type": employee_by_type, "overall": overall, "shared_group": shared_group,
-            })
+        # Always append a row, even with zero activity (an empty by_type
+        # dict) -- sum() over an empty dict's values is just 0.0, so overall/
+        # shared_group naturally come out zeroed rather than needing a
+        # special case. Every active_types column already renders an em
+        # dash for a benefit type absent from by_type, so a no-activity
+        # employee just reads as a row of dashes, exactly as intended.
+        overall = {m: sum((v.get(m) or 0.0) for v in employee_by_type.values()) for m in PERIOD_METRICS}
+        shared_group = {
+            "benefit": sum(employee_by_type[bt]["claimed"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
+            "tax": sum(employee_by_type[bt]["tax"] for bt in SHARED_GROUP_TYPES if bt in employee_by_type),
+        }
+        employee_rows.append({
+            "employee": employee, "by_type": employee_by_type, "overall": overall, "shared_group": shared_group,
+        })
 
     # Ceiling is a policy figure straight off BenefitConfig, not
     # employee-specific -- same mapping tax.py's ledger_summary_for_employee
@@ -172,6 +190,100 @@ def _build_employee_benefit_matrix(year, month):
     shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling) if shared_active else None
 
     return active_types, employee_rows, grand_total, config, shared_ceiling
+
+
+def _build_adjustments_and_excess_report(year):
+    """Two related but distinct pictures for `year`:
+
+    excess_claims -- every non-cancelled claim whose frozen tax_snapshot
+    posted MORE than the employee's ceiling actually allowed (see
+    excess_over_ceiling, computed in app.tax and already surfaced on the
+    Employee Ledger). Each one is tagged with what's actually been done
+    about it: a booked, non-cancelled cash adjustment means the excess was
+    genuinely paid out ("Reimbursed" -- only possible for Optical/Dental,
+    per app.tax's Rule A); a booked tax-only adjustment means the
+    withholding tax was corrected but no cash moved ("Tax-Corrected", the
+    Medical/Hospital/HMO Rule B case); no adjustment at all yet means it's
+    still an open gap ("Unreimbursed / Pending"). A claim can in principle
+    have both kinds booked (they're independent per create_adjustment's own
+    duplicate check) -- Reimbursed takes priority in that case, since it's
+    the more complete outcome.
+
+    adjustments -- every BenefitAdjustment actually booked against `year`
+    (BenefitAdjustment.claim_year, not the claim's filing date), cash and
+    tax-only alike, whatever their current status -- the flip side of the
+    same picture: not just which claims still have open gaps, but what's
+    already been recorded to close them.
+
+    Returns (excess_claims, excess_total, adjustments, adjustment_totals).
+    """
+    # claim_year (the benefit year the claim is charged against, i.e.
+    # effective_ceiling_year), not reporting_year (filing date) -- excess_over_ceiling
+    # is a property of which year's ceiling governed the claim, matching how
+    # this report's own "Benefit Year" label and Section 1's snapshot (via
+    # ledger_summary_for_employee) are both scoped.
+    year_claims = (
+        Claim.query.options(joinedload(Claim.employee))
+        .filter(Claim.claim_year == year, Claim.status != ClaimStatus.CANCELLED.value)
+        .all()
+    )
+    labels = dict(BenefitType.choices())
+
+    claim_ids = [c.id for c in year_claims]
+    adjustments_by_claim = {}
+    if claim_ids:
+        for a in BenefitAdjustment.query.filter(
+            BenefitAdjustment.claim_id.in_(claim_ids),
+            BenefitAdjustment.status != AdjustmentStatus.CANCELLED.value,
+        ).all():
+            adjustments_by_claim.setdefault(a.claim_id, []).append(a)
+
+    excess_claims = []
+    excess_total = 0.0
+    for claim in year_claims:
+        snap = claim.tax_snapshot or {}
+        excess = snap.get("excess_over_ceiling") or 0.0
+        if excess <= 0:
+            continue
+        claim_adjustments = adjustments_by_claim.get(claim.id, [])
+        cash_adj = next((a for a in claim_adjustments if not a.is_tax_only), None)
+        tax_only_adj = next((a for a in claim_adjustments if a.is_tax_only), None)
+        if cash_adj:
+            status_label = f"Reimbursed ({cash_adj.display_status})"
+            status_class = "good"
+        elif tax_only_adj:
+            status_label = f"Tax-Corrected — Not Reimbursed ({tax_only_adj.display_status})"
+            status_class = "gold"
+        else:
+            status_label = "Unreimbursed / Pending"
+            status_class = "warn"
+        excess_claims.append({
+            "claim": claim,
+            "employee": claim.employee,
+            "benefit_label": labels.get(claim.benefit_type, claim.benefit_type),
+            "gross_claimed": snap.get("gross_claimed") or 0.0,
+            "net_reimbursable": snap.get("net_reimbursable") or 0.0,
+            "excess_over_ceiling": excess,
+            "status_label": status_label,
+            "status_class": status_class,
+        })
+        excess_total += excess
+    excess_claims.sort(key=lambda r: (r["employee"].surname, r["employee"].first_name))
+
+    adjustments = (
+        BenefitAdjustment.query.options(joinedload(BenefitAdjustment.employee), joinedload(BenefitAdjustment.claim))
+        .filter_by(claim_year=year)
+        .order_by(BenefitAdjustment.created_at.desc())
+        .all()
+    )
+    adjustment_totals = {
+        "reimbursable": sum(float(a.adjustment_amount) for a in adjustments if not a.is_tax_only and a.adjustment_amount > 0 and a.status != AdjustmentStatus.CANCELLED.value),
+        "chargeable": sum(-float(a.adjustment_amount) for a in adjustments if not a.is_tax_only and a.adjustment_amount < 0 and a.status != AdjustmentStatus.CANCELLED.value),
+        "tax_only_count": sum(1 for a in adjustments if a.is_tax_only and a.status != AdjustmentStatus.CANCELLED.value),
+        "cancelled_count": sum(1 for a in adjustments if a.status == AdjustmentStatus.CANCELLED.value),
+    }
+
+    return excess_claims, excess_total, adjustments, adjustment_totals
 
 
 @reports_bp.route("/audit-trail")
@@ -246,6 +358,71 @@ def employee_benefit_summary_print():
         active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
         shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
         year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+    )
+
+
+@reports_bp.route("/employee-benefits/activity")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def employee_benefit_activity():
+    """Split out from the Benefit Summary Report's old combined "Section 2" --
+    the selected month's and year-to-date totals across every benefit type
+    combined, one row per employee, as its own focused report rather than a
+    second table stacked under the by-type snapshot."""
+    year, month = _report_year_month()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    return render_template(
+        "reports/employee_benefit_activity.html",
+        employee_rows=employee_rows, grand_total=grand_total, config=config,
+        year=year, month=month, month_names=MONTH_NAMES,
+    )
+
+
+@reports_bp.route("/employee-benefits/activity/print")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def employee_benefit_activity_print():
+    year, month = _report_year_month()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
+    return render_template(
+        "reports/employee_benefit_activity_print.html",
+        employee_rows=employee_rows, grand_total=grand_total, config=config,
+        year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+    )
+
+
+@reports_bp.route("/employee-benefits/activity/csv")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def employee_benefit_activity_csv():
+    year, month = _report_year_month()
+    _active_types, employee_rows, grand_total, _config, _shared_ceiling = _build_employee_benefit_matrix(year, month)
+    month_label = MONTH_NAMES[month - 1]
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "Employee", f"{month_label} Total Benefit Claimed", f"{month_label} Total Tax Charged",
+        "Year to Date Total Benefit Claimed", "Year to Date Total Tax Charged",
+    ])
+    for row in employee_rows:
+        overall = row["overall"]
+        writer.writerow([
+            row["employee"].full_name,
+            overall["month_benefit"], overall["month_tax"], overall["ytd_benefit"], overall["ytd_tax"],
+        ])
+    overall_total = grand_total.get("_overall", {})
+    writer.writerow([
+        "GRAND TOTAL",
+        overall_total.get("month_benefit", 0), overall_total.get("month_tax", 0),
+        overall_total.get("ytd_benefit", 0), overall_total.get("ytd_tax", 0),
+    ])
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=employee_benefit_activity_{year}_{month:02d}.csv"},
     )
 
 
@@ -337,4 +514,85 @@ def employee_benefit_summary_csv():
         buffer.getvalue(),
         mimetype="text/csv",
         headers={"Content-Disposition": f"attachment; filename=employee_benefit_summary_{year}_{month:02d}.csv"},
+    )
+
+
+@reports_bp.route("/adjustments-and-excess")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def adjustments_and_excess():
+    """New report, same Admin/TCO-only scope as the Adjustments workspace
+    tab itself: which claims posted more than their ceiling allowed and
+    whether that excess was ever actually reimbursed or tax-corrected, plus
+    every Adjustment entry booked for the year, cash and tax-only alike."""
+    year = request.args.get("year", type=int) or current_year()
+    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+    return render_template(
+        "reports/adjustments_and_excess.html",
+        year=year, excess_claims=excess_claims, excess_total=excess_total,
+        adjustments=adjustments, adjustment_totals=adjustment_totals,
+    )
+
+
+@reports_bp.route("/adjustments-and-excess/print")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def adjustments_and_excess_print():
+    year = request.args.get("year", type=int) or current_year()
+    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
+    return render_template(
+        "reports/adjustments_and_excess_print.html",
+        year=year, excess_claims=excess_claims, excess_total=excess_total,
+        adjustments=adjustments, adjustment_totals=adjustment_totals, signatories=signatories,
+    )
+
+
+@reports_bp.route("/adjustments-and-excess/csv")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def adjustments_and_excess_csv():
+    year = request.args.get("year", type=int) or current_year()
+    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+
+    writer.writerow([f"EXCESS OVER CEILING CLAIMS -- {year}"])
+    writer.writerow([
+        "Employee", "Benefit Type", "Control No.", "Gross Claimed", "Net Reimbursable",
+        "Excess Over Ceiling", "Status",
+    ])
+    for row in excess_claims:
+        writer.writerow([
+            row["employee"].full_name, row["benefit_label"], row["claim"].form_number or "",
+            row["gross_claimed"], row["net_reimbursable"], row["excess_over_ceiling"], row["status_label"],
+        ])
+    writer.writerow(["", "", "", "", "TOTAL EXCESS", excess_total, ""])
+    writer.writerow([])
+
+    writer.writerow([f"ADJUSTMENTS BOOKED -- {year}"])
+    writer.writerow([
+        "Date", "Employee", "Claim ID", "Kind", "Amount", "Status", "Reason",
+    ])
+    for a in adjustments:
+        writer.writerow([
+            a.created_at.strftime("%Y-%m-%d") if a.created_at else "",
+            a.employee.full_name if a.employee else "",
+            a.claim_id,
+            "Tax-Only" if a.is_tax_only else "Cash",
+            a.adjustment_amount,
+            a.display_status,
+            a.reason,
+        ])
+    writer.writerow([
+        "", "", "", "Totals", "", f"Reimbursable {adjustment_totals['reimbursable']:.2f} / "
+        f"Chargeable {adjustment_totals['chargeable']:.2f} / Tax-Only {adjustment_totals['tax_only_count']} / "
+        f"Cancelled {adjustment_totals['cancelled_count']}", "",
+    ])
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=adjustments_and_excess_{year}.csv"},
     )

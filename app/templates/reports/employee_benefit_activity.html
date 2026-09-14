@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Benefit Activity Report{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="fw-bold"><i class="bi bi-graph-up me-2"></i>Benefit Activity Report</h3>
+  <div>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
+  </div>
+</div>
+<p class="text-muted small mb-2">
+  The selected month's and year-to-date totals, combined across every benefit type -- for the per-type
+  claimed/balance/tax snapshot, see the <a href="{{ url_for('reports.employee_benefit_summary', year=year, month=month) }}">Benefit Summary Report</a>.
+</p>
+
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-auto">
+    <label class="form-label mb-0">Year</label>
+    <input type="number" name="year" class="form-control form-control-sm" style="width:110px" value="{{ year }}">
+  </div>
+  <div class="col-auto">
+    <label class="form-label mb-0">Month</label>
+    <select name="month" class="form-select form-select-sm" style="width:auto">
+      {% for m in month_names %}
+      <option value="{{ loop.index }}" {{ 'selected' if loop.index == month else '' }}>{{ m }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-auto">
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+  </div>
+</form>
+
+{% if not config %}
+<div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
+{% else %}
+<p class="text-muted small">Every employee on file gets a row, whether or not they claimed anything this period.</p>
+<div class="table-responsive">
+<table class="table table-bordered table-sm bg-white">
+  <thead>
+    <tr class="text-center">
+      <th rowspan="2" class="align-middle">Employee</th>
+      <th colspan="2">{{ month_names[month - 1] }}</th>
+      <th colspan="2">Year to Date</th>
+    </tr>
+    <tr class="text-center">
+      <th>Benefit Claimed</th><th>Tax Charged</th>
+      <th>Benefit Claimed</th><th>Tax Charged</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in employee_rows %}
+    <tr>
+      <td><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
+      <td class="text-end">{{ row.overall.month_benefit|money }}</td>
+      <td class="text-end">{{ row.overall.month_tax|money }}</td>
+      <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>
+      <td class="text-end">{{ row.overall.ytd_tax|money }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    {% set overall_total = grand_total.get('_overall', {}) %}
+    <tr class="fw-bold table-active">
+      <td>GRAND TOTAL</td>
+      <td class="text-end">{{ overall_total.month_benefit|default(0)|money }}</td>
+      <td class="text-end">{{ overall_total.month_tax|default(0)|money }}</td>
+      <td class="text-end">{{ overall_total.ytd_benefit|default(0)|money }}</td>
+      <td class="text-end">{{ overall_total.ytd_tax|default(0)|money }}</td>
+    </tr>
+  </tfoot>
+</table>
+</div>
+{% endif %}
+{% endblock %}

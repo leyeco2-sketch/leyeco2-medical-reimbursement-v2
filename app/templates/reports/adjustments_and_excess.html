@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Adjustments & Excess Benefit Claims Report{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="fw-bold"><i class="bi bi-clipboard2-pulse-fill me-2"></i>Adjustments &amp; Excess Benefit Claims Report</h3>
+  <div>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.adjustments_and_excess_print', year=year) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.adjustments_and_excess_csv', year=year) }}"><i class="bi bi-download"></i> Export CSV</a>
+  </div>
+</div>
+
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-auto">
+    <label class="form-label mb-0">Year</label>
+    <input type="number" name="year" class="form-control form-control-sm" style="width:110px" value="{{ year }}">
+  </div>
+  <div class="col-auto">
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+  </div>
+</form>
+
+<h5 class="fw-bold mt-4">Excess Over Ceiling Claims</h5>
+<p class="text-muted small">
+  Every claim that posted more than the employee's ceiling actually allowed for {{ year }} -- what was claimed
+  but couldn't be reimbursed outright. Reimbursed means a cash Adjustment paid the excess back (only possible
+  for Optical/Dental); Tax-Corrected means the withholding tax was fixed but no cash moved (Medical/Hospital/HMO,
+  since their tax sits on top of net rather than being carved out of it); Unreimbursed / Pending means nothing's
+  been booked for it yet.
+</p>
+{% if not excess_claims %}
+<p class="text-muted">No excess-over-ceiling claims for {{ year }}.</p>
+{% else %}
+<div class="table-responsive">
+<table class="table table-bordered table-sm bg-white">
+  <thead>
+    <tr>
+      <th>Employee</th><th>Benefit Type</th><th>Control No.</th>
+      <th class="text-end">Gross Claimed</th><th class="text-end">Net Reimbursable</th>
+      <th class="text-end">Excess Over Ceiling</th><th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in excess_claims %}
+    <tr>
+      <td><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
+      <td>{{ row.benefit_label }}</td>
+      <td><a href="{{ url_for('claims.detail', claim_id=row.claim.id) }}">{{ row.claim.form_number or ('#' ~ row.claim.id) }}</a></td>
+      <td class="text-end">{{ row.gross_claimed|money }}</td>
+      <td class="text-end">{{ row.net_reimbursable|money }}</td>
+      <td class="text-end fw-bold">{{ row.excess_over_ceiling|money }}</td>
+      <td>
+        <span class="badge {{ 'bg-success' if row.status_class == 'good' else ('bg-warning text-dark' if row.status_class == 'gold' else 'bg-danger') }}">
+          {{ row.status_label }}
+        </span>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr class="fw-bold table-active">
+      <td colspan="5">TOTAL EXCESS</td>
+      <td class="text-end">{{ excess_total|money }}</td>
+      <td></td>
+    </tr>
+  </tfoot>
+</table>
+</div>
+{% endif %}
+
+<h5 class="fw-bold mt-4">Adjustments Booked</h5>
+<p class="text-muted small">
+  Every Adjustment entry recorded for benefit year {{ year }}, cash and tax-only alike, whatever its current
+  status. Reimbursable Total {{ adjustment_totals.reimbursable|money }} &middot;
+  Chargeable Total {{ adjustment_totals.chargeable|money }} &middot;
+  {{ adjustment_totals.tax_only_count }} tax-only &middot; {{ adjustment_totals.cancelled_count }} cancelled.
+</p>
+{% if not adjustments %}
+<p class="text-muted">No adjustments booked for {{ year }}.</p>
+{% else %}
+<div class="table-responsive">
+<table class="table table-bordered table-sm bg-white">
+  <thead>
+    <tr>
+      <th>Date</th><th>Employee</th><th>Claim</th><th>Kind</th>
+      <th class="text-end">Amount</th><th>Status</th><th>Reason</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for a in adjustments %}
+    <tr class="{{ 'text-muted' if a.status == 'cancelled' }}">
+      <td>{{ a.created_at.strftime('%Y-%m-%d') if a.created_at else '—' }}</td>
+      <td>{% if a.employee %}<a href="{{ url_for('employees.detail', employee_id=a.employee.id, year=year) }}">{{ a.employee.full_name }}</a>{% else %}—{% endif %}</td>
+      <td>{% if a.claim %}<a href="{{ url_for('claims.detail', claim_id=a.claim.id) }}">{{ a.claim.form_number or ('#' ~ a.claim.id) }}</a>{% else %}—{% endif %}</td>
+      <td>{{ 'Tax-Only' if a.is_tax_only else 'Cash' }}</td>
+      <td class="text-end">{{ a.adjustment_amount|money }}</td>
+      <td><span class="badge bg-secondary">{{ a.display_status }}</span></td>
+      <td class="small">{{ a.reason }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -633,7 +633,13 @@ h3, h5.card-title {
    tighter .benefit-summary-table font/padding below (see @media print) to
    keep every column on one physical sheet at a readable size. */
 @page legal-landscape {
-  size: 8.5in 13in landscape;
+  /* Width first, height second -- this IS landscape; a trailing "landscape"
+     keyword alongside two explicit lengths (size: 8.5in 13in landscape)
+     is spec-legal but not reliably honored -- Chrome's own print dialog
+     was taking the 8.5in/13in values literally as width/height and
+     printing portrait regardless of the keyword. Swapping the order
+     avoids relying on that combination at all. */
+  size: 13in 8.5in;
   margin: 0.3in;
 }
 .print-legal-landscape {

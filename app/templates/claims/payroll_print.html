@@ -157,8 +157,8 @@
       </td>
       <td class="text-center">
         <br>
-        {% if batch.paid_by %}<span class="signatory-name">{{ batch.paid_by.full_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
-        <span class="small">&nbsp;</span>
+        {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+        <span class="small">{{ signatories.noted_by_position or '&nbsp;'|safe }}</span>
       </td>
     </tr>
   </table>

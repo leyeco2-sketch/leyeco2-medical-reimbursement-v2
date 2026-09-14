@@ -770,6 +770,10 @@ class Claim(db.Model):
     hospital_charges = db.relationship(
         "ClaimHospitalCharge", back_populates="claim", cascade="all, delete-orphan", order_by="ClaimHospitalCharge.id"
     )
+    optical_dental_charges = db.relationship(
+        "ClaimOpticalDentalCharge", back_populates="claim", cascade="all, delete-orphan",
+        order_by="ClaimOpticalDentalCharge.id",
+    )
     prepared_by = db.relationship("User", foreign_keys=[prepared_by_id])
     checked_by = db.relationship("User", foreign_keys=[checked_by_id])
     audited_by = db.relationship("User", foreign_keys=[audited_by_id])
@@ -961,6 +965,29 @@ class ClaimHospitalCharge(db.Model):
 
     def __repr__(self):
         return f"<ClaimHospitalCharge {self.id} claim={self.claim_id} amount={self.amount}>"
+
+
+class ClaimOpticalDentalCharge(db.Model):
+    """One itemized invoice on an Optical/Dental claim -- lets a single claim
+    cover several receipts (e.g. frames from one invoice, lenses from
+    another) instead of forcing one claim per receipt. Provider/RV Number/
+    Date of Purchase stay single fields on the claim itself (one provider
+    per claim, per the standard form); only the per-invoice detail is
+    itemized here. Claim.amount_claimed is their sum -- Optical/Dental
+    doesn't gross up like Hospital/Medical (see app/tax.py), so there's no
+    separate raw-vs-grossed pair to track, unlike ClaimHospitalCharge."""
+    __tablename__ = "claim_optical_dental_charges"
+
+    id = db.Column(db.Integer, primary_key=True)
+    claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False)
+    invoice_number = db.Column(db.String(100), nullable=True)
+    invoice_date = db.Column(db.Date, nullable=True)
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+
+    claim = db.relationship("Claim", back_populates="optical_dental_charges")
+
+    def __repr__(self):
+        return f"<ClaimOpticalDentalCharge {self.id} claim={self.claim_id} amount={self.amount}>"
 
 
 class ClaimDocument(db.Model):

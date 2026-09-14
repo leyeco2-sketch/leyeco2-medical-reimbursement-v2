@@ -9,7 +9,8 @@
         {{ f.benefit_type.label(class="form-label") }}
         {{ f.benefit_type(class="form-select") }}
       </div>
-      {% if c.benefit_type in ['hospital', 'medical'] %}
+      {% set c_has_od_table = c.benefit_type in ['optical', 'dental'] and c.optical_dental_charges %}
+      {% if c.benefit_type in ['hospital', 'medical'] or c_has_od_table %}
       <input type="hidden" name="{{ f.amount_claimed.name }}" value="{{ c.amount_claimed }}">
       {% else %}
       <div class="mb-2">
@@ -131,8 +132,10 @@
             <tr><th style="width:35%">RV Number and Date</th><td>{{ c.rv_number or '—' }}</td></tr>
             <tr><th>Date of Purchase / Service</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
             <tr><th>{{ 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' }}</th><td>{{ c.provider_name or '—' }}</td></tr>
+            {% if not c_has_od_table %}
             <tr><th>Invoice No.</th><td>{{ c.invoice_number or '—' }}</td></tr>
             <tr><th>Invoice Date</th><td>{{ c.invoice_date.strftime('%Y-%m-%d') if c.invoice_date else '—' }}</td></tr>
+            {% endif %}
             {% set choice_map = dict(c.description_choices) %}
             <tr><th>{{ 'Description of Purchase' if c.benefit_type == 'optical' else 'Description of Service' }}</th>
               <td>
@@ -147,6 +150,34 @@
             <tr><th>Additional Notes</th><td>{{ c.notes }}</td></tr>
             {% endif %}
           </table>
+
+          {% if c_has_od_table %}
+          <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
+          <div class="table-responsive mb-1">
+            <table class="table table-sm table-bordered mb-0" id="checkerOdItemsTable{{ c.id }}">
+              <thead><tr><th>Invoice No.</th><th>Invoice Date</th><th class="text-end">Amount</th><th style="width:5%"></th></tr></thead>
+              <tbody id="checkerOdItemsTableBody{{ c.id }}">
+              {% for charge in c.optical_dental_charges %}
+                <tr>
+                  <td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number" value="{{ charge.invoice_number or '' }}"></td>
+                  <td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date" value="{{ charge.invoice_date.strftime('%Y-%m-%d') if charge.invoice_date else '' }}"></td>
+                  <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end checker-od-amount-input" name="od_item_amount" value="{{ charge.amount }}"></td>
+                  <td><button type="button" class="btn btn-sm btn-outline-danger checker-od-remove-row"><i class="bi bi-x-lg"></i></button></td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary mb-2 checker-add-od-row-btn" data-claim-id="{{ c.id }}">
+            <i class="bi bi-plus-lg"></i> Add Row
+          </button>
+          <div class="form-text mb-2">Editing this table recomputes Amount Claimed automatically on submit.</div>
+          <div class="d-flex justify-content-end">
+            <table class="table table-sm mb-0" style="width:280px;">
+              <tr><th>Total</th><td class="text-end checker-od-total-preview" id="checkerOdTotalPreview{{ c.id }}">{{ (c.optical_dental_charges|sum(attribute='amount'))|money }}</td></tr>
+            </table>
+          </div>
+          {% endif %}
         </div>
       </div>
       {% endif %}
@@ -377,6 +408,57 @@
   Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(wireRow);
   if (addRowBtn) addRowBtn.addEventListener('click', addRow);
   recomputeTotal();
+})();
+
+// Optical/Dental Table of Claims -- unlike the single Hospital block above,
+// this can appear twice on one page (primary claim + a legacy linked
+// Optical & Dental sibling), each with its own claim-id-suffixed table, so
+// every instance found is wired up independently instead of assuming one.
+(function () {
+  function formatMoney(num) {
+    return (num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function setupTable(claimId) {
+    var tableBody = document.getElementById('checkerOdItemsTableBody' + claimId);
+    var totalPreviewEl = document.getElementById('checkerOdTotalPreview' + claimId);
+    if (!tableBody) return;
+
+    function recomputeTotal() {
+      var total = 0;
+      Array.prototype.slice.call(tableBody.querySelectorAll('.checker-od-amount-input')).forEach(function (input) {
+        total += parseFloat((input.value || '').replace(/,/g, '')) || 0;
+      });
+      if (totalPreviewEl) totalPreviewEl.textContent = formatMoney(total);
+    }
+
+    function wireRow(row) {
+      var amountInput = row.querySelector('.checker-od-amount-input');
+      var removeBtn = row.querySelector('.checker-od-remove-row');
+      if (amountInput) amountInput.addEventListener('input', recomputeTotal);
+      if (removeBtn) removeBtn.addEventListener('click', function () { row.remove(); recomputeTotal(); });
+    }
+
+    function addRow() {
+      var row = document.createElement('tr');
+      row.innerHTML =
+        '<td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number"></td>' +
+        '<td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date"></td>' +
+        '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end checker-od-amount-input" name="od_item_amount"></td>' +
+        '<td><button type="button" class="btn btn-sm btn-outline-danger checker-od-remove-row"><i class="bi bi-x-lg"></i></button></td>';
+      tableBody.appendChild(row);
+      wireRow(row);
+    }
+
+    Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(wireRow);
+    var addRowBtn = document.querySelector('.checker-add-od-row-btn[data-claim-id="' + claimId + '"]');
+    if (addRowBtn) addRowBtn.addEventListener('click', addRow);
+    recomputeTotal();
+  }
+
+  Array.prototype.slice.call(document.querySelectorAll('.checker-add-od-row-btn')).forEach(function (btn) {
+    setupTable(btn.getAttribute('data-claim-id'));
+  });
 })();
 </script>
 {% endblock %}

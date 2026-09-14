@@ -50,8 +50,10 @@
       <h6 class="fw-bold">CLAIM INFORMATION</h6>
       <table class="table table-bordered table-sm print-table">
         <tr><th style="width:45%">Optical Provider</th><td>{{ claim.provider_name or '&nbsp;'|safe }}</td></tr>
+        {% if not claim.optical_dental_charges %}
         <tr><th>Invoice No.</th><td>{{ claim.invoice_number or '&nbsp;'|safe }}</td></tr>
         <tr><th>Invoice Date</th><td>{{ claim.invoice_date.strftime('%Y-%m-%d') if claim.invoice_date else '&nbsp;'|safe }}</td></tr>
+        {% endif %}
         <tr>
           <th>Description of Purchase</th>
           <td>
@@ -69,6 +71,28 @@
       </table>
     </div>
   </div>
+
+  {% if claim.optical_dental_charges %}
+  <h6 class="fw-bold">TABLE OF CLAIMS</h6>
+  <table class="table table-bordered table-sm print-table text-end">
+    <tr>
+      <th class="text-start">Invoice No.</th>
+      <th class="text-start">Invoice Date</th>
+      <th>Amount</th>
+    </tr>
+    {% for item in claim.optical_dental_charges %}
+    <tr>
+      <td class="text-start">{{ item.invoice_number or '—' }}</td>
+      <td class="text-start">{{ item.invoice_date.strftime('%Y-%m-%d') if item.invoice_date else '—' }}</td>
+      <td>{{ item.amount|money }}</td>
+    </tr>
+    {% endfor %}
+    <tr class="fw-bold table-active">
+      <td class="text-start" colspan="2">TOTAL</td>
+      <td>{{ (claim.optical_dental_charges|sum(attribute='amount'))|money }}</td>
+    </tr>
+  </table>
+  {% endif %}
   <hr>
 
   <h6 class="fw-bold">COMPUTATION</h6>

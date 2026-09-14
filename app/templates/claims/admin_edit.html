@@ -12,16 +12,20 @@
         {{ form.benefit_type.label(class="form-label") }}
         {{ form.benefit_type(class="form-select") }}
       </div>
-      {% if claim.benefit_type in ['hospital', 'medical'] %}
+      {% set claim_has_od_table = claim.benefit_type in ['optical', 'dental'] and claim.optical_dental_charges %}
+      {% if claim.benefit_type in ['hospital', 'medical'] or claim_has_od_table %}
       {# Amount Claimed is computed automatically from the Table of Claims /
-         prescription charges below for these two types -- exactly like the
+         prescription charges below for these types -- exactly like the
          New Claim form itself, where the Preparer never types this number
          directly. A hidden field (rather than no field at all) keeps the
          form's own DataRequired validator satisfied; _apply_corrections'
          check("amount_claimed", ...) sees old == new here and records no
          spurious change, then _apply_hospital_charge_corrections /
-         _apply_medical_charge_corrections overwrite it with the real,
-         freshly-computed total afterward. #}
+         _apply_medical_charge_corrections / _apply_optical_dental_charge_corrections
+         overwrite it with the real, freshly-computed total afterward. An
+         Optical/Dental claim filed before itemized rows existed has no
+         Table of Claims yet (claim_has_od_table is False for it), so it
+         keeps the plain editable field below exactly as before. #}
       <input type="hidden" name="amount_claimed" value="{{ claim.amount_claimed }}">
       {% else %}
       <div class="mb-2">
@@ -79,6 +83,30 @@
             {{ form.provider_name.label(class="form-label") }}
             {{ form.provider_name(class="form-control") }}
           </div>
+
+          {% if claim_has_od_table %}
+          <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
+          <div class="table-responsive mb-1">
+            <table class="table table-sm table-bordered mb-0" id="adminOdItemsTable">
+              <thead><tr><th>Invoice No.</th><th>Invoice Date</th><th class="text-end">Amount</th><th style="width:5%"></th></tr></thead>
+              <tbody id="adminOdItemsTableBody">
+              {% for charge in claim.optical_dental_charges %}
+                <tr>
+                  <td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number" value="{{ charge.invoice_number or '' }}"></td>
+                  <td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date" value="{{ charge.invoice_date.strftime('%Y-%m-%d') if charge.invoice_date else '' }}"></td>
+                  <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-od-amount-input" name="od_item_amount" value="{{ charge.amount }}"></td>
+                  <td><button type="button" class="btn btn-sm btn-outline-danger admin-od-remove-row"><i class="bi bi-x-lg"></i></button></td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary mb-2" id="addAdminOdItemRowBtn">
+            <i class="bi bi-plus-lg"></i> Add Row
+          </button>
+          <div class="text-end fw-bold mb-2">Total: <span id="adminOdTotalPreview">{{ (claim.optical_dental_charges|sum(attribute='amount'))|money }}</span></div>
+          <div class="form-text mb-2">Editing this table recomputes Amount Claimed automatically on Save -- the Amount Claimed field above isn't used for this claim.</div>
+          {% else %}
           <div class="row g-2">
             <div class="col-md-6">
               {{ form.invoice_number.label(class="form-label") }}
@@ -90,6 +118,7 @@
               {% for e in form.invoice_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
             </div>
           </div>
+          {% endif %}
           <div class="mb-2 mt-2">
             {% if claim.benefit_type == 'dental' %}
               {{ form.dental_description_items.label(class="form-label d-block") }}
@@ -393,6 +422,47 @@
       '<td><textarea class="form-control form-control-sm" name="hospital_item_particulars" rows="1"></textarea></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-hospital-amount-input" name="hospital_item_amount"></td>' +
       '<td><button type="button" class="btn btn-sm btn-outline-danger admin-hospital-remove-row"><i class="bi bi-x-lg"></i></button></td>';
+    tableBody.appendChild(row);
+    wireRow(row);
+  }
+
+  Array.prototype.slice.call(tableBody.querySelectorAll('tr')).forEach(wireRow);
+  if (addRowBtn) addRowBtn.addEventListener('click', addRow);
+  recomputeTotal();
+})();
+
+(function () {
+  var tableBody = document.getElementById('adminOdItemsTableBody');
+  var addRowBtn = document.getElementById('addAdminOdItemRowBtn');
+  var totalPreviewEl = document.getElementById('adminOdTotalPreview');
+  if (!tableBody) return;
+
+  function formatMoney(num) {
+    return (num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function recomputeTotal() {
+    var total = 0;
+    Array.prototype.slice.call(tableBody.querySelectorAll('.admin-od-amount-input')).forEach(function (input) {
+      total += parseFloat((input.value || '').replace(/,/g, '')) || 0;
+    });
+    if (totalPreviewEl) totalPreviewEl.textContent = formatMoney(total);
+  }
+
+  function wireRow(row) {
+    var amountInput = row.querySelector('.admin-od-amount-input');
+    var removeBtn = row.querySelector('.admin-od-remove-row');
+    if (amountInput) amountInput.addEventListener('input', recomputeTotal);
+    if (removeBtn) removeBtn.addEventListener('click', function () { row.remove(); recomputeTotal(); });
+  }
+
+  function addRow() {
+    var row = document.createElement('tr');
+    row.innerHTML =
+      '<td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number"></td>' +
+      '<td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date"></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-od-amount-input" name="od_item_amount"></td>' +
+      '<td><button type="button" class="btn btn-sm btn-outline-danger admin-od-remove-row"><i class="bi bi-x-lg"></i></button></td>';
     tableBody.appendChild(row);
     wireRow(row);
   }

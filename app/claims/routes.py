@@ -19,7 +19,7 @@ from app.models import (
     Claim, ClaimDocument, ClaimCorrection, Employee, BenefitConfig,
     PayrollBatch, Role, ClaimStatus, BenefitType, FormSignatories, FormSignatoryCategory,
     Prescription, PrescriptionItem, ClaimPrescriptionCharge, PrescriptionCorrection,
-    CashAdvance, ClaimHospitalCharge, ClaimCashAdvanceCharge, CashAdvanceStatus,
+    CashAdvance, ClaimHospitalCharge, ClaimOpticalDentalCharge, ClaimCashAdvanceCharge, CashAdvanceStatus,
     BenefitAdjustment, AdjustmentBatch, AdjustmentStatus, Capability,
 )
 from app.claims.forms import (
@@ -795,6 +795,10 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
                 "supplier_name": "hospital_item_supplier_name", "particulars": "hospital_item_particulars",
                 "amount": "hospital_item_amount",
             })
+            context["sticky_od_items"] = _sticky_rows(request.form, {
+                "invoice_number": "od_item_invoice_number", "invoice_date": "od_item_invoice_date",
+                "amount": "od_item_amount",
+            })
         elif employee_choices:
             form = ClaimForm()
             form.employee_id.choices = employee_choices
@@ -986,19 +990,29 @@ def new():
         elif bt == BenefitType.DENTAL.value:
             description_items = form.dental_description_items.data
 
+        od_charge_rows = []
+        od_total_claim = Decimal("0")
         if bt in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
-            missing = not (form.service_date.data and form.provider_name.data and
-                            form.invoice_number.data and form.invoice_date.data)
+            missing = not (form.service_date.data and form.provider_name.data)
             if missing or not (description_items or form.description_other.data):
                 flash(
                     "Optical/Dental claims require the standard form to be fully accomplished: "
-                    "date, provider, invoice number, invoice date, and at least one description item.",
+                    "date, provider, and at least one description item.",
                     "danger",
                 )
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
 
-        if bt not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value) and not form.amount_claimed.data:
+            od_charge_rows, od_total_claim, od_error = _parse_od_charge_rows(request.form)
+            if od_error:
+                flash(od_error, "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
+
+        if bt not in (
+            BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value,
+            BenefitType.OPTICAL.value, BenefitType.DENTAL.value,
+        ) and not form.amount_claimed.data:
             flash("Amount Claimed is required.", "danger")
             context = _build_workspace_context("new", claim_form_override=form)
             return render_template("claims/workspace.html", **context)
@@ -1689,6 +1703,8 @@ def new():
             amount_claimed = compute_total_gross_benefit(rx_net_pairs, employee_tax_rate) if rx_net_pairs else Decimal("0")
         elif is_hospital:
             amount_claimed = hospital_gross_benefit
+        elif is_optical_or_dental:
+            amount_claimed = od_total_claim
         else:
             amount_claimed = form.amount_claimed.data
         claim = Claim(
@@ -1702,8 +1718,13 @@ def new():
             rv_number=form.rv_number.data if is_optical_or_dental else None,
             service_date=form.service_date.data if (is_optical_or_dental or is_hospital) else None,
             provider_name=form.provider_name.data if (is_optical_or_dental or is_hospital) else None,
-            invoice_number=form.invoice_number.data if is_optical_or_dental else None,
-            invoice_date=form.invoice_date.data if is_optical_or_dental else None,
+            # invoice_number/invoice_date are legacy single-invoice fields --
+            # a new Optical/Dental claim's invoices live per-row in
+            # ClaimOpticalDentalCharge instead (see below), same as Hospital
+            # never populates these two at all. Left None going forward;
+            # still read (as a fallback) on claims filed before this existed.
+            invoice_number=None,
+            invoice_date=None,
             is_chargeable_to_office=is_chargeable_to_office,
             apply_deminimis=(
                 medical_apply_deminimis if bt == BenefitType.MEDICAL.value
@@ -1740,6 +1761,9 @@ def new():
                 supplier_name=row["supplier_name"],
                 particulars=row["particulars"], amount=row["amount"],
             ))
+
+        for row in od_charge_rows:
+            db.session.add(ClaimOpticalDentalCharge(claim_id=claim.id, **row))
 
         for f in form.documents.data or []:
             if f and getattr(f, "filename", ""):
@@ -2862,6 +2886,15 @@ def resubmit_claim(claim_id):
                 flash(error, "danger")
                 return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
             changes = changes + row_changes
+        elif (
+            original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
+            and claim.benefit_type == original_benefit_type and claim.optical_dental_charges
+        ):
+            row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
 
         response_text = (form.correction_reason.data or "").strip()
         destination_status = claim.returned_from_status or ClaimStatus.SUBMITTED.value
@@ -3239,8 +3272,16 @@ def _apply_corrections(claim, form, corrected_by_id, include_cash_advance=True, 
     # whenever the itemized rows themselves aren't also changed (the row-
     # correction helpers below only overwrite amount_claimed when a row
     # actually changed). Skipped for those two types; every other type
-    # still has a real, directly-editable Amount Claimed field.
-    if original_benefit_type not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+    # still has a real, directly-editable Amount Claimed field. An
+    # Optical/Dental claim that already has itemized ClaimOpticalDentalCharge
+    # rows gets the same hidden-field treatment (see claim_has_od_table in
+    # the templates) -- checked against claim.optical_dental_charges as it
+    # stands BEFORE this request's row corrections are applied below, same
+    # state the template used to decide whether to render the hidden field.
+    # One filed before itemized rows existed still has a real, directly-
+    # editable field, exactly as before this existed.
+    od_has_table = original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value) and claim.optical_dental_charges
+    if original_benefit_type not in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value) and not od_has_table:
         check("amount_claimed", form.amount_claimed.data)
     check("claim_year", form.claim_year.data)
     check("cba_year", (form.cba_year.data or "").strip() or None)
@@ -3407,6 +3448,15 @@ def checker_review(claim_id):
                 flash(error, "danger")
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
             changes = changes + row_changes
+        elif (
+            original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
+            and claim.benefit_type == original_benefit_type and claim.optical_dental_charges
+        ):
+            row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
 
         linked_old_effective_year = None
         if linked_claim:
@@ -3544,6 +3594,15 @@ def audit_review(claim_id):
             changes = changes + row_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
+            changes = changes + row_changes
+        elif (
+            original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
+            and claim.benefit_type == original_benefit_type and claim.optical_dental_charges
+        ):
+            row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
@@ -4002,6 +4061,126 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
     return [("hospital_table_of_claims", old_total_claim, total)], None
 
 
+def _parse_od_charge_rows(form_data):
+    """Parses Optical/Dental Table of Claims rows (od_item_invoice_number/
+    od_item_invoice_date/od_item_amount) out of a request's form data --
+    shared by new() and _apply_optical_dental_charge_corrections so both
+    parse/validate identically. Unlike Hospital's Table of Claims, nothing
+    per row is required to identify it (no Particulars-equivalent) -- only a
+    valid, positive Amount. Returns (rows, total, error); rows/total are
+    None on error."""
+    item_invoice_numbers = form_data.getlist("od_item_invoice_number")
+    item_invoice_dates = form_data.getlist("od_item_invoice_date")
+    item_amounts = form_data.getlist("od_item_amount")
+
+    rows = []
+    total = Decimal("0")
+    for inv_no, date_raw, amt_raw in zip(item_invoice_numbers, item_invoice_dates, item_amounts):
+        inv_no = (inv_no or "").strip()
+        date_raw = (date_raw or "").strip()
+        amt_raw = (amt_raw or "").replace(",", "").strip()
+        if not inv_no and not date_raw and not amt_raw:
+            continue
+        try:
+            amount = Decimal(amt_raw) if amt_raw else None
+        except Exception:
+            amount = None
+        # Decimal("NaN")/Decimal("Infinity") construct without raising, but
+        # a later comparison (amount <= 0) raises InvalidOperation uncaught --
+        # normalize to the same "invalid" path as a parse failure.
+        if amount is not None and not amount.is_finite():
+            amount = None
+        if not amount or amount <= 0:
+            return None, None, "Each row in the Table of Claims needs a valid Amount."
+
+        row_date = None
+        if date_raw:
+            try:
+                row_date = datetime.strptime(date_raw, "%Y-%m-%d").date()
+            except ValueError:
+                row_date = None
+
+        rows.append({"invoice_number": inv_no or None, "invoice_date": row_date, "amount": amount})
+        total += amount
+
+    if not rows:
+        return None, None, "Optical/Dental claims require at least one row in the Table of Claims."
+
+    return rows, total, None
+
+
+def _apply_optical_dental_charge_corrections(claim, corrected_by_id, reason):
+    """Replaces claim's ClaimOpticalDentalCharge rows with whatever Admin
+    Edit's/Checker's/Audit's Table of Claims editor submitted -- same
+    row parsing/validation (_parse_od_charge_rows) as new()'s own block, and
+    the same delete-and-recreate approach as _apply_hospital_charge_corrections
+    (safe here for the same reason: each row belongs to exactly one claim,
+    cascade delete-orphan).
+
+    Recomputes claim.amount_claimed as the new rows' sum -- Optical/Dental
+    never grosses this up (see ClaimOpticalDentalCharge's docstring), unlike
+    Hospital. Admin Edit's/Checker's/Audit's top-level Amount Claimed field
+    is a hidden input holding the OLD value for Optical/Dental specifically
+    so this is always what actually decides the claim's amount, exactly like
+    new()'s own auto-computed total.
+
+    Returns (changes, error_message) -- on error, nothing is mutated. changes
+    is [] (not None) when the rows submitted are identical to what was
+    already on file."""
+    new_rows, total, error = _parse_od_charge_rows(request.form)
+    if error:
+        return None, error
+
+    def _row_sort_key(row):
+        return tuple((0, v) if v is not None else (1, None) for v in row)
+
+    old_rows_signature = sorted(
+        ((c.invoice_number, c.invoice_date, c.amount) for c in claim.optical_dental_charges),
+        key=_row_sort_key,
+    )
+    new_rows_signature = sorted(
+        ((r["invoice_number"], r["invoice_date"], r["amount"]) for r in new_rows),
+        key=_row_sort_key,
+    )
+    if old_rows_signature == new_rows_signature:
+        return [], None
+
+    reason = (reason or "").strip()
+    if not reason:
+        return None, "A reason is required to change the Table of Claims."
+
+    old_total = sum((c.amount for c in claim.optical_dental_charges), Decimal("0"))
+    old_amount_claimed = claim.amount_claimed
+
+    for old_charge in list(claim.optical_dental_charges):
+        db.session.delete(old_charge)
+    db.session.flush()
+    for row in new_rows:
+        db.session.add(ClaimOpticalDentalCharge(claim_id=claim.id, **row))
+    # Same reasoning as _apply_hospital_charge_corrections: new rows are
+    # attached via a raw claim_id FK, so the cached collection needs
+    # expiring or a later read in this same request could show stale rows.
+    db.session.flush()
+    db.session.expire(claim, ["optical_dental_charges"])
+
+    claim.amount_claimed = total
+
+    db.session.add(ClaimCorrection(
+        claim_id=claim.id, field_changed="optical_dental_table_of_claims",
+        old_value=f"{len(old_rows_signature)} row(s), Total {old_total}",
+        new_value=f"{len(new_rows)} row(s), Total {total}",
+        reason=reason, corrected_by_id=corrected_by_id,
+    ))
+    if old_amount_claimed != total:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="amount_claimed",
+            old_value=str(old_amount_claimed), new_value=str(total),
+            reason=reason, corrected_by_id=corrected_by_id,
+        ))
+    claim.audit_correction_reason = reason
+    return [("optical_dental_table_of_claims", old_total, total)], None
+
+
 def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     """Corrects the Invoice No./Date, Brand, Amount, Discount, and Quantity
     Claimed on each of claim's EXISTING ClaimPrescriptionCharge rows,
@@ -4315,6 +4494,15 @@ def admin_edit(claim_id):
             changes = changes + ca_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            if error:
+                flash(error, "danger")
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            changes = changes + row_changes
+        elif (
+            original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
+            and claim.benefit_type == original_benefit_type and claim.optical_dental_charges
+        ):
+            row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
                 return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)

@@ -372,6 +372,7 @@
             <script type="application/json" id="stickyRxItemsData">{{ sticky_rx_items|default([])|tojson }}</script>
             <script type="application/json" id="stickyRxExistingItemsData">{{ sticky_rx_existing_items|default([])|tojson }}</script>
             <script type="application/json" id="stickyHospitalItemsData">{{ sticky_hospital_items|default([])|tojson }}</script>
+            <script type="application/json" id="stickyOdItemsData">{{ sticky_od_items|default([])|tojson }}</script>
 
             <div id="opticalDentalFields" class="card mb-3" style="display:none;">
               <div class="card-body">
@@ -393,20 +394,31 @@
                     {{ new_claim_form.service_date(class="form-control") }}
                   </div>
                 </div>
-                <div class="row g-2 mb-2">
-                  <div class="col-md-6">
+                <div class="row g-2 mb-3">
+                  <div class="col-md-12">
                     {{ new_claim_form.provider_name.label(class="form-label") }}
                     {{ new_claim_form.provider_name(class="form-control") }}
                   </div>
-                  <div class="col-md-3">
-                    {{ new_claim_form.invoice_number.label(class="form-label") }}
-                    {{ new_claim_form.invoice_number(class="form-control") }}
-                  </div>
-                  <div class="col-md-3">
-                    {{ new_claim_form.invoice_date.label(class="form-label") }}
-                    {{ new_claim_form.invoice_date(class="form-control") }}
-                  </div>
                 </div>
+
+                <h6 class="small text-uppercase text-muted fw-bold">Table of Claims</h6>
+                <p class="text-muted small mb-2">One row per receipt -- add as many as this claim covers; Amount Claimed below totals them automatically.</p>
+                <div class="table-responsive mb-1">
+                  <table class="table table-bordered bg-white table-sm" id="odItemsTable">
+                    <thead>
+                      <tr>
+                        <th style="width:30%">Invoice No.</th>
+                        <th style="width:30%">Invoice Date</th>
+                        <th class="text-end">Amount</th>
+                        <th style="width:5%"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="odItemsTableBody"></tbody>
+                  </table>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary mb-3" id="addOdItemRowBtn">
+                  <i class="bi bi-plus-lg"></i> Add Row
+                </button>
 
                 <div class="mb-2" id="opticalDescriptionItemsGroup" style="display:none;">
                   {{ new_claim_form.optical_description_items.label(class="form-label d-block") }}
@@ -550,6 +562,7 @@
                   <span class="input-group-text">₱</span>
                   {{ new_claim_form.amount_claimed(class="form-control") }}
                 </div>
+                <div class="form-text d-none" id="odAmountClaimedAutoHint">Totaled automatically from the Table of Claims above.</div>
               </div>
             </div>
             {{ live_breakdown_tables('od') }}
@@ -1570,6 +1583,14 @@
     if (medicalFields) medicalFields.style.display = isMedical ? '' : 'none';
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
+    // Optical/Dental's Amount Claimed is auto-totaled from the Table of
+    // Claims below (see recomputeOpticalDentalTotal) rather than typed in
+    // directly -- kept visible (unlike Hospital/Medical, which hide this
+    // card entirely) so the total is still visible right where a Preparer
+    // expects it, just no longer editable by hand.
+    if (amountClaimedInput) amountClaimedInput.readOnly = isOpticalOrDental;
+    var odAmountClaimedAutoHint = document.getElementById('odAmountClaimedAutoHint');
+    if (odAmountClaimedAutoHint) odAmountClaimedAutoHint.classList.toggle('d-none', !isOpticalOrDental);
     if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
     if (odBreakdownBox) odBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
@@ -1998,12 +2019,69 @@
       showTax3: true,
     });
   }
-  if (amountClaimedInput) amountClaimedInput.addEventListener('input', function () {
-    if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
-  });
   if (employeeSelect) employeeSelect.addEventListener('change', function () {
     if (benefitSelect.value === 'optical' || benefitSelect.value === 'dental') recomputeOpticalDentalPreview();
   });
+
+  // ============================================================
+  // Optical/Dental claims -- Table of Claims (dynamic rows: Invoice No.,
+  // Invoice Date, Amount), one row per receipt so a single claim can cover
+  // several invoices. Amount Claimed above is read-only for this benefit
+  // type and always mirrors this table's sum -- the server always
+  // recomputes it from these same rows on submit, never from whatever the
+  // field happens to hold.
+  // ============================================================
+  var odItemsTableBody = document.getElementById('odItemsTableBody');
+  var addOdItemRowBtn = document.getElementById('addOdItemRowBtn');
+
+  function recomputeOdTotal() {
+    if (!odItemsTableBody) return;
+    var total = 0;
+    Array.prototype.slice.call(odItemsTableBody.querySelectorAll('.od-amount-input')).forEach(function (input) {
+      total += parseFloat((input.value || '').replace(/,/g, '')) || 0;
+    });
+    // amountClaimedInput is a real <input type="number"> (WTForms DecimalField) --
+    // it silently rejects a comma-formatted string like formatMoney() produces
+    // elsewhere for plain text display, leaving .value stuck at "". toFixed(2)
+    // gives it the plain numeric string a number input actually accepts.
+    if (amountClaimedInput) amountClaimedInput.value = total > 0 ? total.toFixed(2) : '';
+    recomputeOpticalDentalPreview();
+  }
+
+  // prefill (optional): a sticky_od_items row dict from a validation-failure
+  // re-render (see _build_workspace_context/_sticky_rows).
+  function addOdItemRow(prefill) {
+    if (!odItemsTableBody) return;
+    var row = document.createElement('tr');
+    row.innerHTML =
+      '<td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number"></td>' +
+      '<td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date"></td>' +
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end od-amount-input" name="od_item_amount"></td>' +
+      '<td><button type="button" class="btn btn-sm btn-outline-danger od-remove-row"><i class="bi bi-x-lg"></i></button></td>';
+    odItemsTableBody.appendChild(row);
+    row.querySelector('.od-amount-input').addEventListener('input', recomputeOdTotal);
+    row.querySelector('.od-remove-row').addEventListener('click', function () { row.remove(); recomputeOdTotal(); });
+    if (prefill) {
+      setValue(row.querySelector('[name="od_item_invoice_number"]'), prefill.invoice_number);
+      setValue(row.querySelector('[name="od_item_invoice_date"]'), prefill.invoice_date);
+      setValue(row.querySelector('[name="od_item_amount"]'), prefill.amount);
+    }
+    return row;
+  }
+  if (addOdItemRowBtn) {
+    addOdItemRowBtn.addEventListener('click', function () { addOdItemRow(); recomputeOdTotal(); });
+    var stickyOdItemsEl = document.getElementById('stickyOdItemsData');
+    var stickyOdItems = [];
+    if (stickyOdItemsEl) {
+      try { stickyOdItems = JSON.parse(stickyOdItemsEl.textContent) || []; } catch (e) { stickyOdItems = []; }
+    }
+    if (stickyOdItems.length) {
+      stickyOdItems.forEach(function (row) { addOdItemRow(row); });
+    } else {
+      addOdItemRow();  // start with one blank row
+    }
+    recomputeOdTotal();
+  }
 
   function updateHospitalConfirmTally(reimbursable) {
     var input = document.getElementById('hospitalConfirmedReimbursedInput');

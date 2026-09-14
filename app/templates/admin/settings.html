@@ -106,11 +106,19 @@
                 {{ form.audited_by_position(class="form-control text-uppercase") }}
               </div>
               <div class="mb-2">
-                {{ form.noted_by_name.label(class="form-label") }}
+                {# The Payroll Reimbursement Form's own sign-off row already
+                   prints "Confirmed By:" for this same signatory slot (it
+                   reads the batch's actual Cashier confirmation instead of
+                   this configured fallback -- see payroll_print.html) --
+                   labeled to match here so Settings doesn't call it "Noted
+                   By" while every payroll-category form that prints this
+                   value calls it something else. Benefit Claim/Adjustment
+                   keep the field's own default "Noted By" label. #}
+                {{ form.noted_by_name.label('Confirmed By - Name' if category == 'payroll' else None, class="form-label") }}
                 {{ form.noted_by_name(class="form-control text-uppercase") }}
               </div>
               <div class="mb-2">
-                {{ form.noted_by_position.label(class="form-label") }}
+                {{ form.noted_by_position.label('Confirmed By - Position' if category == 'payroll' else None, class="form-label") }}
                 {{ form.noted_by_position(class="form-control text-uppercase") }}
               </div>
               <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-save-fill me-1"></i>Save {{ label }} Signatories</button>

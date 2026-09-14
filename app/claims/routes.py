@@ -918,6 +918,19 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             BenefitAdjustment.status == AdjustmentStatus.RECORDED.value,
             BenefitAdjustment.batch_id.is_(None),
         ).order_by(BenefitAdjustment.created_at.desc()).all()
+        # A standalone tax-only entry (never grouped into a Tax Correction
+        # Summary batch) has no AdjustmentBatch row to keep it visible under
+        # Adjustment Batches once Closed -- without this, closing it would
+        # make it vanish from this tab entirely (it's still on the Employee
+        # Ledger and the Adjustments & Excess report, but not here, where
+        # Admin/TCO are actually working). Kept as its own reference-only
+        # list, same as Adjustment Batches below.
+        context["closed_tax_corrections"] = BenefitAdjustment.query.options(
+            joinedload(BenefitAdjustment.employee)
+        ).filter(
+            BenefitAdjustment.status == AdjustmentStatus.CLOSED.value,
+            BenefitAdjustment.batch_id.is_(None),
+        ).order_by(BenefitAdjustment.created_at.desc()).all()
         context["adjustment_batches"] = AdjustmentBatch.query.order_by(AdjustmentBatch.generated_at.desc()).all()
 
     return context
@@ -4732,15 +4745,86 @@ def mark_adjustment_batch_paid(batch_id):
     if any(a.is_tax_only for a in batch.adjustments):
         flash("This batch contains tax-only corrections -- nothing was actually paid, so there's nothing to mark paid.", "warning")
         return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+
+    is_collected = batch.total_amount < 0
+    # A Reimbursable batch pays the employee out via a Check Voucher; a
+    # Chargeable batch recovers from the employee via a Journal Voucher
+    # entry instead -- the Tax Compliance Officer must supply that actual
+    # accounting reference before either can be finalized, same principle
+    # as a tax-only correction requiring its own JV entry before it can
+    # Close (see close_tax_only_adjustment).
+    if is_collected:
+        jv_number = (request.form.get("jv_number") or "").strip()
+        jv_date_raw = (request.form.get("jv_date") or "").strip()
+        if not jv_number or not jv_date_raw:
+            flash("A JV Entry Number and Date are required before this batch can be marked collected.", "danger")
+            return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+        try:
+            jv_date = datetime.strptime(jv_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Invalid JV Entry Date.", "danger")
+            return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+        batch.jv_number = jv_number
+        batch.jv_date = jv_date
+    else:
+        cv_number = (request.form.get("cv_number") or "").strip()
+        disbursement_date_raw = (request.form.get("disbursement_date") or "").strip()
+        if not cv_number or not disbursement_date_raw:
+            flash("A CV Number and Disbursement Date are required before this batch can be marked paid.", "danger")
+            return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+        try:
+            disbursement_date = datetime.strptime(disbursement_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Invalid Disbursement Date.", "danger")
+            return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+        batch.cv_number = cv_number
+        batch.disbursement_date = disbursement_date
+
     batch.status = "final"
     batch.paid_by_id = current_user.id
     batch.paid_at = datetime.utcnow()
-    is_collected = batch.total_amount < 0
     for a in batch.adjustments:
         a.status = AdjustmentStatus.PAID.value
     db.session.commit()
     flash(f"Adjustment batch marked {'collected' if is_collected else 'paid'}.", "success")
     return redirect(url_for("claims.adjustment_batch_detail", batch_id=batch.id))
+
+
+@claims_bp.route("/adjustments/<int:adjustment_id>/close", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def close_tax_only_adjustment(adjustment_id):
+    """Finalizes a tax-only correction once its JV entry has actually been
+    posted in the books -- the Tax Compliance Officer supplies the JV Entry
+    Number and Date here; only then does it leave Recorded for the terminal
+    Closed status. Distinct from Dismiss (cancel_adjustment), which is for
+    an entry that turns out not to need recording at all -- Close is for one
+    that's genuinely done, kept (not cancelled) with its reference on file."""
+    adjustment = db.session.get(BenefitAdjustment, adjustment_id)
+    if not adjustment:
+        abort(404)
+    next_url = request.form.get("next") or url_for("claims.index", tab="adjustments")
+    if not adjustment.is_tax_only or adjustment.status != AdjustmentStatus.RECORDED.value:
+        flash("Only a recorded tax-only correction can be closed.", "danger")
+        return redirect(next_url)
+
+    jv_number = (request.form.get("jv_number") or "").strip()
+    jv_date_raw = (request.form.get("jv_date") or "").strip()
+    if not jv_number or not jv_date_raw:
+        flash("A JV Entry Number and Date are required to close this correction.", "danger")
+        return redirect(next_url)
+    try:
+        jv_date = datetime.strptime(jv_date_raw, "%Y-%m-%d").date()
+    except ValueError:
+        flash("Invalid JV Entry Date.", "danger")
+        return redirect(next_url)
+
+    adjustment.jv_number = jv_number
+    adjustment.jv_date = jv_date
+    adjustment.status = AdjustmentStatus.CLOSED.value
+    db.session.commit()
+    flash(f"Tax correction #{adjustment.id} closed.", "success")
+    return redirect(next_url)
 
 
 @claims_bp.route("/adjustments/batch/<int:batch_id>/print")

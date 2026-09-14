@@ -59,6 +59,12 @@ ADDITIVE_COLUMNS = [
     ("prescription_corrections", "new_prescribed_period_days", "INTEGER"),
     ("employees", "is_non_employee_placeholder", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("benefit_adjustments", "is_tax_only", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("benefit_adjustments", "jv_number", "VARCHAR(50)"),
+    ("benefit_adjustments", "jv_date", "DATE"),
+    ("adjustment_batches", "cv_number", "VARCHAR(50)"),
+    ("adjustment_batches", "disbursement_date", "DATE"),
+    ("adjustment_batches", "jv_number", "VARCHAR(50)"),
+    ("adjustment_batches", "jv_date", "DATE"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

@@ -40,6 +40,13 @@
     <strong>Adjustment Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
     <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
     <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
+    {% if batch.is_collected and batch.jv_number %}
+    &nbsp;&nbsp;&nbsp;<strong>JV Entry No.:</strong> {{ batch.jv_number }} &nbsp;&nbsp;&nbsp;
+    <strong>JV Date:</strong> {{ batch.jv_date.strftime('%Y-%m-%d') if batch.jv_date else '' }}
+    {% elif not batch.is_collected and batch.cv_number %}
+    &nbsp;&nbsp;&nbsp;<strong>CV No.:</strong> {{ batch.cv_number }} &nbsp;&nbsp;&nbsp;
+    <strong>Disbursed:</strong> {{ batch.disbursement_date.strftime('%Y-%m-%d') if batch.disbursement_date else '' }}
+    {% endif %}
   </div>
   <hr>
 

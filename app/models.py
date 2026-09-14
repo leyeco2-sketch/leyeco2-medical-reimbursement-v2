@@ -1019,6 +1019,8 @@ class AdjustmentStatus(str, enum.Enum):
     PAID = "paid"            # the batch it's in has been marked paid
     CANCELLED = "cancelled"  # Admin dismissed it without paying (e.g. handled elsewhere)
     RECORDED = "recorded"    # tax-only entry: no cash impact, never batched/paid -- logged for BIR withholding reconciliation only
+    CLOSED = "closed"        # a RECORDED tax-only entry, formally finalized once its JV entry (see
+                              # BenefitAdjustment.jv_number/jv_date) has actually been posted in the books
 
 
 class BenefitAdjustment(db.Model):
@@ -1059,6 +1061,16 @@ class BenefitAdjustment(db.Model):
     # Withholding Tax Correction Summary -- but that batch never reaches the
     # paid lifecycle (see AdjustmentBatch.is_tax_only).
     is_tax_only = db.Column(db.Boolean, nullable=False, default=False)
+
+    # JV Entry Number/Date for a tax-only entry once its correction has
+    # actually been posted in the books -- required before it can move from
+    # RECORDED to CLOSED (see claims.close_tax_only_adjustment). Only ever
+    # set for is_tax_only entries; a cash entry's own reference number lives
+    # on its AdjustmentBatch instead (see AdjustmentBatch.cv_number/
+    # jv_number below), since Mark Paid/Collected is a whole-batch action,
+    # not a per-entry one.
+    jv_number = db.Column(db.String(50), nullable=True)
+    jv_date = db.Column(db.Date, nullable=True)
 
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -1106,6 +1118,18 @@ class AdjustmentBatch(db.Model):
     generated_at = db.Column(db.DateTime, default=datetime.utcnow)
     paid_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     paid_at = db.Column(db.DateTime, nullable=True)
+
+    # The actual accounting reference for this batch's disbursement/
+    # collection, entered by the Tax Compliance Officer as a required part
+    # of marking it paid/collected (see claims.mark_adjustment_batch_paid) --
+    # a Reimbursable batch (paying the employee) gets a CV Number +
+    # Disbursement Date; a Chargeable batch (recovering from the employee)
+    # gets a JV Entry Number + Date instead. Only the pair matching the
+    # batch's own direction (see is_collected) is ever populated.
+    cv_number = db.Column(db.String(50), nullable=True)
+    disbursement_date = db.Column(db.Date, nullable=True)
+    jv_number = db.Column(db.String(50), nullable=True)
+    jv_date = db.Column(db.Date, nullable=True)
 
     generated_by = db.relationship("User", foreign_keys=[generated_by_id])
     paid_by = db.relationship("User", foreign_keys=[paid_by_id])

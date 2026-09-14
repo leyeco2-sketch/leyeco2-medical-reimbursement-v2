@@ -3,12 +3,14 @@
 
 {% macro tax_correction_colgroup() %}
 <colgroup>
-  <col style="width:16%">
+  <col style="width:14%">
   <col style="width:7%">
+  <col style="width:9%">
   <col style="width:10%">
-  <col style="width:13%">
-  <col style="width:11%">
-  <col style="width:43%">
+  <col style="width:9%">
+  <col style="width:9%">
+  <col style="width:14%">
+  <col style="width:28%">
 </colgroup>
 {% endmacro %}
 
@@ -44,6 +46,8 @@
         <th class="text-end">Frozen Tax</th>
         <th class="text-end tax-summary-header-sm"><span class="text-nowrap">Recomputed</span><br>Tax</th>
         <th class="text-end">Tax Delta</th>
+        <th class="tax-summary-header-sm">Status</th>
+        <th class="tax-summary-header-sm">JV Entry</th>
         <th>Reason</th>
       </tr>
     </thead>
@@ -55,17 +59,19 @@
         <td class="text-end">{{ a.frozen_tax_amount|money }}</td>
         <td class="text-end">{{ a.fresh_tax_amount|money }}</td>
         <td class="text-end fw-bold">{{ (a.fresh_tax_amount - a.frozen_tax_amount)|money }}</td>
+        <td class="small">{{ a.display_status }}</td>
+        <td class="small">{% if a.jv_number %}{{ a.jv_number }}<br>{{ a.jv_date.strftime('%Y-%m-%d') if a.jv_date else '' }}{% endif %}</td>
         <td class="small">{{ a.reason|truncate(100) }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="text-muted text-center">No tax correction entries on this batch.</td></tr>
+      <tr><td colspan="8" class="text-muted text-center">No tax correction entries on this batch.</td></tr>
     {% endfor %}
     </tbody>
     <tfoot>
       <tr class="fw-bold table-active">
         <td colspan="4">TOTAL TAX DELTA</td>
         <td class="text-end">{{ ((batch.adjustments|sum(attribute='fresh_tax_amount')) - (batch.adjustments|sum(attribute='frozen_tax_amount')))|money }}</td>
-        <td></td>
+        <td colspan="3"></td>
       </tr>
     </tfoot>
   </table>

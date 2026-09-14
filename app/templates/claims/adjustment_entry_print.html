@@ -19,6 +19,19 @@
     <div class="audit-stamp-detail">
       {{ adjustment.batch.paid_by.full_name if adjustment.batch and adjustment.batch.paid_by else '' }}<br>
       {{ adjustment.batch.paid_at.strftime('%Y-%m-%d') if adjustment.batch and adjustment.batch.paid_at else '' }}
+      {% if adjustment.adjustment_amount < 0 and adjustment.batch and adjustment.batch.jv_number %}
+      <br>JV {{ adjustment.batch.jv_number }} &middot; {{ adjustment.batch.jv_date.strftime('%Y-%m-%d') if adjustment.batch.jv_date else '' }}
+      {% elif adjustment.adjustment_amount > 0 and adjustment.batch and adjustment.batch.cv_number %}
+      <br>CV {{ adjustment.batch.cv_number }} &middot; {{ adjustment.batch.disbursement_date.strftime('%Y-%m-%d') if adjustment.batch.disbursement_date else '' }}
+      {% endif %}
+    </div>
+  </div>
+  {% elif adjustment.status == 'closed' %}
+  <div class="audit-stamp audit-stamp-audited">
+    CLOSED
+    <div class="audit-stamp-detail">
+      No cash impact<br>
+      JV {{ adjustment.jv_number }} &middot; {{ adjustment.jv_date.strftime('%Y-%m-%d') if adjustment.jv_date else '' }}
     </div>
   </div>
   {% elif adjustment.is_tax_only %}

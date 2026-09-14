@@ -1269,6 +1269,9 @@
               <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.adjustment_entry_print', adjustment_id=a.id) }}" target="_blank">
                 <i class="bi bi-printer"></i> Print
               </a>
+              <button type="button" class="btn btn-sm btn-outline-success" data-bs-toggle="collapse" data-bs-target="#workspaceCloseForm{{ a.id }}">
+                <i class="bi bi-check-circle"></i> Close
+              </button>
               <form method="post" action="{{ url_for('claims.cancel_adjustment', adjustment_id=a.id) }}" id="cancelTaxCorrectionForm{{ a.id }}" class="d-inline">
                 <input type="hidden" name="reason" id="cancelTaxCorrectionReason{{ a.id }}">
                 <button type="button" class="btn btn-sm btn-outline-danger"
@@ -1276,6 +1279,16 @@
                   <i class="bi bi-x-lg"></i> Dismiss
                 </button>
               </form>
+              <div class="collapse mt-2" id="workspaceCloseForm{{ a.id }}">
+                <form method="post" action="{{ url_for('claims.close_tax_only_adjustment', adjustment_id=a.id) }}" class="d-flex flex-column gap-1" style="min-width:200px;">
+                  <input type="hidden" name="next" value="{{ url_for('claims.index', tab='adjustments') }}">
+                  <label class="form-label small fw-bold mb-0">JV Entry Number</label>
+                  <input type="text" name="jv_number" class="form-control form-control-sm" required>
+                  <label class="form-label small fw-bold mb-0">JV Entry Date</label>
+                  <input type="date" name="jv_date" class="form-control form-control-sm" required>
+                  <button type="submit" class="btn btn-success btn-sm fw-bold mt-1">Confirm Close</button>
+                </form>
+              </div>
             </td>
           </tr>
         {% endfor %}
@@ -1284,6 +1297,31 @@
     </form>
     {% else %}
     <p class="text-muted small">No tax corrections recorded.</p>
+    {% endif %}
+
+    {% if closed_tax_corrections %}
+    <h6 class="fw-bold text-uppercase text-muted small mt-4">Closed Tax Corrections</h6>
+    <p class="text-muted small">Finalized, with a JV entry already on file -- reference only, nothing more to do.</p>
+    <table class="table table-bordered bg-white">
+      <thead><tr>
+        <th>Employee</th><th>Claim</th><th class="text-end">Tax Delta</th><th>JV Entry</th><th></th>
+      </tr></thead>
+      <tbody>
+      {% for a in closed_tax_corrections %}
+        <tr>
+          <td>{{ a.employee.full_name }}</td>
+          <td><a href="{{ url_for('claims.detail', claim_id=a.claim_id) }}">#{{ a.claim_id }}</a></td>
+          <td class="text-end fw-bold {{ 'text-success' if a.fresh_tax_amount < a.frozen_tax_amount else 'text-danger' }}">{{ (a.fresh_tax_amount - a.frozen_tax_amount)|money }}</td>
+          <td class="small">{{ a.jv_number }} &middot; {{ a.jv_date.strftime('%Y-%m-%d') if a.jv_date else '' }}</td>
+          <td>
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claims.adjustment_entry_print', adjustment_id=a.id) }}" target="_blank">
+              <i class="bi bi-printer"></i> Print
+            </a>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
     {% endif %}
 
     {% if adjustment_batches %}

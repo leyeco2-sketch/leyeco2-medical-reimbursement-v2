@@ -567,13 +567,23 @@ h3, h5.card-title {
   font-variant-numeric: tabular-nums;
 }
 /* The payroll form's sign-off row packs four signatories into narrow
-   columns (vs. the usual two) -- shrink and wrap the name so a long one
-   (e.g. "MENDOZA, JHUN ARADEL O") never overflows its cell. */
+   columns (vs. the usual two) -- a long name (e.g. "HECTOR FREDERICK B.
+   DE VAYRA, CPA") should still read as one line rather than wrapping,
+   which looked cramped against the position line right below it.
+   Verified to fit one line with room to spare at both the on-screen
+   print-wide-preview width and the actual printed page's narrower
+   width (this form has no landscape/legal-landscape class, so it prints
+   on the app's default portrait page) -- overflow/ellipsis stays as a
+   fallback for a genuinely extreme name, same pattern as
+   .employee-name-cell elsewhere. */
 .payroll-signoff .signatory-name {
-  font-size: .85em;
+  font-size: .78em;
   line-height: 1.15;
   display: inline-block;
-  word-break: break-word;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .audit-stamp {
   position: absolute;

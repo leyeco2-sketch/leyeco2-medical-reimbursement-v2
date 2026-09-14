@@ -666,14 +666,7 @@ h3, h5.card-title {
    3-class selector out-specifies .print-table td.employee-name-cell's
    own .8em (too large at this column width) for this table specifically,
    without touching that rule's effect on any other print form. */
-.benefit-summary-table th, .benefit-summary-table td,
-.benefit-summary-table > thead th {
-  /* The second selector out-specifies the app-wide ".table > thead th"
-     rule (same specificity, but that one comes first in the file) --
-     without it, header cells keep that rule's larger 12px/.04em
-     letter-spacing regardless of this block, truncating column labels
-     ("Claimed" -> "Cl...") well before the data cells beneath them ever
-     would. */
+.benefit-summary-table td {
   font-size: 10px;
   letter-spacing: 0;
   padding: .12rem .16rem;
@@ -685,8 +678,27 @@ h3, h5.card-title {
      <colgroup> in employee_benefit_summary_print.html) are sized to fit
      realistic content comfortably; this is the graceful fallback for the
      rare cell that doesn't. */
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Header cells: the second selector out-specifies the app-wide
+   ".table > thead th" rule (same specificity, but that one comes first
+   in the file) -- without it, header cells keep that rule's larger
+   12px/.04em letter-spacing regardless of this block, truncating column
+   labels ("Claimed" -> "Cl...") well before the data cells beneath them
+   ever would. Headers wrap onto two lines instead of ellipsis-truncating
+   like a data cell -- a column-group label ("Total Medical, Hospital &
+   HMO Premium (Ceiling 75,000.00)") or a two-word sub-header ("Benefit
+   Claimed") doesn't fit this table's per-column width on one line at any
+   readable size, and wrapping keeps it legible instead of cut off
+   mid-word. */
+.benefit-summary-table th,
+.benefit-summary-table > thead th {
+  font-size: 10px;
+  letter-spacing: 0;
+  padding: .12rem .16rem;
+  white-space: normal;
 }
 .benefit-summary-table.print-table td.employee-name-cell {
   font-size: 10px;
@@ -928,16 +940,32 @@ h3, h5.card-title {
     font-size: 11px;
     line-height: 1.25;
   }
-  /* Employee Benefit Summary Report's two pivoted tables -- every active
-     benefit type contributes 3-4 columns each, so this overrides
-     .print-table's own padding/font tighter still (not a change to
-     .print-table itself, which every other print form also uses) to keep
-     the whole thing on one Legal-landscape sheet at a still-readable size. */
-  .benefit-summary-table th, .benefit-summary-table td {
+  /* Employee Benefit Summary Report's pivoted table -- every active benefit
+     type contributes 2-3 columns each (up to 19 data columns with every
+     type always shown, see _build_employee_benefit_matrix), so this
+     overrides .print-table's own padding/font tighter still (not a change
+     to .print-table itself, which every other print form also uses) to
+     keep the whole thing on one Legal-landscape sheet at a still-readable
+     size. Verified against the actual 13in-wide/0.3in-margin usable print
+     width (~12.4in) at this column count -- every real cell fits with no
+     clipping at this size. */
+  .benefit-summary-table td {
     padding: .08rem .12rem;
-    font-size: 8.5px;
+    font-size: 8px;
     line-height: 1.15;
     white-space: nowrap;
+  }
+  /* Header cells wrap onto two lines instead -- a column-group label like
+     "Total Medical, Hospital & HMO Premium (Ceiling 75,000.00)" or a
+     two-word sub-header like "Benefit Claimed" doesn't fit this table's
+     per-column width on one line at any readable font size, and letting
+     it wrap (rather than ellipsis-truncating it like a data cell) keeps
+     it actually legible instead of cut off mid-word. */
+  .benefit-summary-table th {
+    padding: .08rem .12rem;
+    font-size: 8px;
+    line-height: 1.15;
+    white-space: normal;
   }
   /* Liquidation Form's itemized expenses table -- Particulars can run long
      (e.g. "HOSPITAL BILL - PAYMENT FOR EGD"); same tighten-and-nowrap

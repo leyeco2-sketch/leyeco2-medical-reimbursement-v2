@@ -668,9 +668,9 @@ h3, h5.card-title {
      letter-spacing regardless of this block, truncating column labels
      ("Claimed" -> "Cl...") well before the data cells beneath them ever
      would. */
-  font-size: 7.5px;
+  font-size: 10px;
   letter-spacing: 0;
-  padding: .1rem .12rem;
+  padding: .12rem .16rem;
   /* table-layout: fixed can't grow a column to fit content that doesn't
      fit (an unusually long name, or a GRAND TOTAL peso figure wide
      enough to challenge even a data column) -- every cell truncates
@@ -683,7 +683,7 @@ h3, h5.card-title {
   text-overflow: ellipsis;
 }
 .benefit-summary-table.print-table td.employee-name-cell {
-  font-size: 7.5px;
+  font-size: 10px;
 }
 /* Optical & Dental Reimbursement Forms -- opted in via "print-half-letter"
    on .print-sheet for their compact two-column layout and one-line sign-off

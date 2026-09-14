@@ -128,11 +128,12 @@
           <h6 class="fw-bold mb-2"><i class="bi bi-eyeglasses me-1"></i>
             {{ 'Optical' if c.benefit_type == 'optical' else 'Dental' }} Reimbursement Form Details
           </h6>
+          {% set provider_label = 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' %}
           <table class="table table-sm mb-2">
             <tr><th style="width:35%">RV Number and Date</th><td>{{ c.rv_number or '—' }}</td></tr>
             <tr><th>Date of Purchase / Service</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
-            <tr><th>{{ 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' }}</th><td>{{ c.provider_name or '—' }}</td></tr>
             {% if not c_has_od_table %}
+            <tr><th>{{ provider_label }}</th><td>{{ c.provider_name or '—' }}</td></tr>
             <tr><th>Invoice No.</th><td>{{ c.invoice_number or '—' }}</td></tr>
             <tr><th>Invoice Date</th><td>{{ c.invoice_date.strftime('%Y-%m-%d') if c.invoice_date else '—' }}</td></tr>
             {% endif %}
@@ -155,10 +156,11 @@
           <h6 class="fw-bold small text-uppercase text-muted">Table of Claims</h6>
           <div class="table-responsive mb-1">
             <table class="table table-sm table-bordered mb-0" id="auditOdItemsTable{{ c.id }}">
-              <thead><tr><th>Invoice No.</th><th>Invoice Date</th><th class="text-end">Amount</th><th style="width:5%"></th></tr></thead>
+              <thead><tr><th>{{ provider_label }}</th><th>Invoice No.</th><th>Invoice Date</th><th class="text-end">Amount</th><th style="width:5%"></th></tr></thead>
               <tbody id="auditOdItemsTableBody{{ c.id }}">
               {% for charge in c.optical_dental_charges %}
                 <tr>
+                  <td><input type="text" class="form-control form-control-sm" name="od_item_provider_name" value="{{ charge.provider_name or '' }}"></td>
                   <td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number" value="{{ charge.invoice_number or '' }}"></td>
                   <td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date" value="{{ charge.invoice_date.strftime('%Y-%m-%d') if charge.invoice_date else '' }}"></td>
                   <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end audit-od-amount-input" name="od_item_amount" value="{{ charge.amount }}"></td>
@@ -442,6 +444,7 @@
     function addRow() {
       var row = document.createElement('tr');
       row.innerHTML =
+        '<td><input type="text" class="form-control form-control-sm" name="od_item_provider_name"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number"></td>' +
         '<td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date"></td>' +
         '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end audit-od-amount-input" name="od_item_amount"></td>' +

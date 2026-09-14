@@ -105,10 +105,13 @@
     <div class="card">
       <div class="card-body">
         <h5 class="card-title">{{ 'Optical' if c.benefit_type == 'optical' else 'Dental' }} Reimbursement Details</h5>
+        {% set provider_label = 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' %}
         <table class="table table-sm mb-2">
           <tr><th style="width:40%">RV Number and Date</th><td>{{ c.rv_number or '—' }}</td></tr>
           <tr><th>Date of Purchase / Service</th><td>{{ c.service_date.strftime('%Y-%m-%d') if c.service_date else '—' }}</td></tr>
-          <tr><th>{{ 'Optical Provider' if c.benefit_type == 'optical' else 'Dentist / Dental Clinic' }}</th><td>{{ c.provider_name or '—' }}</td></tr>
+          {% if not c.optical_dental_charges %}
+          <tr><th>{{ provider_label }}</th><td>{{ c.provider_name or '—' }}</td></tr>
+          {% endif %}
           {% set choice_map = dict(c.description_choices) %}
           <tr><th>{{ 'Description of Purchase' if c.benefit_type == 'optical' else 'Description of Service' }}</th>
             <td>
@@ -125,10 +128,11 @@
         {% if c.optical_dental_charges %}
         <div class="table-responsive mb-2">
           <table class="table table-sm table-bordered mb-0">
-            <thead><tr><th>Invoice Number</th><th>Invoice Date</th><th class="text-end">Amount</th></tr></thead>
+            <thead><tr><th>{{ provider_label }}</th><th>Invoice Number</th><th>Invoice Date</th><th class="text-end">Amount</th></tr></thead>
             <tbody>
             {% for charge in c.optical_dental_charges %}
               <tr>
+                <td>{{ charge.provider_name or '—' }}</td>
                 <td>{{ charge.invoice_number or '—' }}</td>
                 <td>{{ charge.invoice_date.strftime('%Y-%m-%d') if charge.invoice_date else '—' }}</td>
                 <td class="text-end">{{ charge.amount|money }}</td>

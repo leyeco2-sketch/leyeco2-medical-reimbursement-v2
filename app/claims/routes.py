@@ -796,6 +796,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
                 "amount": "hospital_item_amount",
             })
             context["sticky_od_items"] = _sticky_rows(request.form, {
+                "provider_name": "od_item_provider_name",
                 "invoice_number": "od_item_invoice_number", "invoice_date": "od_item_invoice_date",
                 "amount": "od_item_amount",
             })
@@ -993,11 +994,14 @@ def new():
         od_charge_rows = []
         od_total_claim = Decimal("0")
         if bt in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
-            missing = not (form.service_date.data and form.provider_name.data)
-            if missing or not (description_items or form.description_other.data):
+            # Provider is no longer a single claim-level field for these two
+            # types -- it's captured per row in the Table of Claims instead
+            # (_parse_od_charge_rows requires it there), since different
+            # receipts on the same claim can come from different providers.
+            if not form.service_date.data or not (description_items or form.description_other.data):
                 flash(
                     "Optical/Dental claims require the standard form to be fully accomplished: "
-                    "date, provider, and at least one description item.",
+                    "date and at least one description item.",
                     "danger",
                 )
                 context = _build_workspace_context("new", claim_form_override=form)
@@ -1717,7 +1721,11 @@ def new():
             status=ClaimStatus.SUBMITTED.value,
             rv_number=form.rv_number.data if is_optical_or_dental else None,
             service_date=form.service_date.data if (is_optical_or_dental or is_hospital) else None,
-            provider_name=form.provider_name.data if (is_optical_or_dental or is_hospital) else None,
+            # provider_name is Hospital-only now ("Name of Hospital") -- a
+            # new Optical/Dental claim's provider(s) live per-row in
+            # ClaimOpticalDentalCharge instead, same treatment as
+            # invoice_number/invoice_date below.
+            provider_name=form.provider_name.data if is_hospital else None,
             # invoice_number/invoice_date are legacy single-invoice fields --
             # a new Optical/Dental claim's invoices live per-row in
             # ClaimOpticalDentalCharge instead (see below), same as Hospital
@@ -4062,24 +4070,30 @@ def _apply_hospital_charge_corrections(claim, corrected_by_id, reason):
 
 
 def _parse_od_charge_rows(form_data):
-    """Parses Optical/Dental Table of Claims rows (od_item_invoice_number/
-    od_item_invoice_date/od_item_amount) out of a request's form data --
-    shared by new() and _apply_optical_dental_charge_corrections so both
-    parse/validate identically. Unlike Hospital's Table of Claims, nothing
-    per row is required to identify it (no Particulars-equivalent) -- only a
-    valid, positive Amount. Returns (rows, total, error); rows/total are
-    None on error."""
+    """Parses Optical/Dental Table of Claims rows (od_item_provider_name/
+    od_item_invoice_number/od_item_invoice_date/od_item_amount) out of a
+    request's form data -- shared by new() and
+    _apply_optical_dental_charge_corrections so both parse/validate
+    identically. Provider is per-row (not a single claim-level field) since
+    different receipts can genuinely come from different providers --
+    required per row, same as Hospital's Particulars, alongside a valid,
+    positive Amount. Returns (rows, total, error); rows/total are None on
+    error."""
+    item_provider_names = form_data.getlist("od_item_provider_name")
     item_invoice_numbers = form_data.getlist("od_item_invoice_number")
     item_invoice_dates = form_data.getlist("od_item_invoice_date")
     item_amounts = form_data.getlist("od_item_amount")
 
     rows = []
     total = Decimal("0")
-    for inv_no, date_raw, amt_raw in zip(item_invoice_numbers, item_invoice_dates, item_amounts):
+    for provider_name, inv_no, date_raw, amt_raw in zip(
+        item_provider_names, item_invoice_numbers, item_invoice_dates, item_amounts
+    ):
+        provider_name = (provider_name or "").strip()
         inv_no = (inv_no or "").strip()
         date_raw = (date_raw or "").strip()
         amt_raw = (amt_raw or "").replace(",", "").strip()
-        if not inv_no and not date_raw and not amt_raw:
+        if not provider_name and not inv_no and not date_raw and not amt_raw:
             continue
         try:
             amount = Decimal(amt_raw) if amt_raw else None
@@ -4090,8 +4104,8 @@ def _parse_od_charge_rows(form_data):
         # normalize to the same "invalid" path as a parse failure.
         if amount is not None and not amount.is_finite():
             amount = None
-        if not amount or amount <= 0:
-            return None, None, "Each row in the Table of Claims needs a valid Amount."
+        if not provider_name or not amount or amount <= 0:
+            return None, None, "Each row in the Table of Claims needs a Provider and a valid Amount."
 
         row_date = None
         if date_raw:
@@ -4100,7 +4114,10 @@ def _parse_od_charge_rows(form_data):
             except ValueError:
                 row_date = None
 
-        rows.append({"invoice_number": inv_no or None, "invoice_date": row_date, "amount": amount})
+        rows.append({
+            "provider_name": provider_name, "invoice_number": inv_no or None,
+            "invoice_date": row_date, "amount": amount,
+        })
         total += amount
 
     if not rows:
@@ -4135,11 +4152,17 @@ def _apply_optical_dental_charge_corrections(claim, corrected_by_id, reason):
         return tuple((0, v) if v is not None else (1, None) for v in row)
 
     old_rows_signature = sorted(
-        ((c.invoice_number, c.invoice_date, c.amount) for c in claim.optical_dental_charges),
+        (
+            (c.provider_name, c.invoice_number, c.invoice_date, c.amount)
+            for c in claim.optical_dental_charges
+        ),
         key=_row_sort_key,
     )
     new_rows_signature = sorted(
-        ((r["invoice_number"], r["invoice_date"], r["amount"]) for r in new_rows),
+        (
+            (r["provider_name"], r["invoice_number"], r["invoice_date"], r["amount"])
+            for r in new_rows
+        ),
         key=_row_sort_key,
     )
     if old_rows_signature == new_rows_signature:

@@ -65,6 +65,7 @@ ADDITIVE_COLUMNS = [
     ("adjustment_batches", "disbursement_date", "DATE"),
     ("adjustment_batches", "jv_number", "VARCHAR(50)"),
     ("adjustment_batches", "jv_date", "DATE"),
+    ("claim_optical_dental_charges", "provider_name", "VARCHAR(150)"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

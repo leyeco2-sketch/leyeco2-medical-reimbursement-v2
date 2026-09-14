@@ -969,17 +969,20 @@ class ClaimHospitalCharge(db.Model):
 
 class ClaimOpticalDentalCharge(db.Model):
     """One itemized invoice on an Optical/Dental claim -- lets a single claim
-    cover several receipts (e.g. frames from one invoice, lenses from
-    another) instead of forcing one claim per receipt. Provider/RV Number/
-    Date of Purchase stay single fields on the claim itself (one provider
-    per claim, per the standard form); only the per-invoice detail is
-    itemized here. Claim.amount_claimed is their sum -- Optical/Dental
-    doesn't gross up like Hospital/Medical (see app/tax.py), so there's no
-    separate raw-vs-grossed pair to track, unlike ClaimHospitalCharge."""
+    cover several receipts (e.g. frames from one optical shop, lenses from
+    another, or two dental visits at different clinics) instead of forcing
+    one claim per receipt. RV Number/Date of Purchase stay single fields on
+    the claim itself (one requisition, one purchase date per claim, per the
+    standard form); the Provider and per-invoice detail are itemized here
+    instead, since different rows can genuinely come from different
+    providers. Claim.amount_claimed is their sum -- Optical/Dental doesn't
+    gross up like Hospital/Medical (see app/tax.py), so there's no separate
+    raw-vs-grossed pair to track, unlike ClaimHospitalCharge."""
     __tablename__ = "claim_optical_dental_charges"
 
     id = db.Column(db.Integer, primary_key=True)
     claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False)
+    provider_name = db.Column(db.String(150), nullable=True)
     invoice_number = db.Column(db.String(100), nullable=True)
     invoice_date = db.Column(db.Date, nullable=True)
     amount = db.Column(db.Numeric(12, 2), nullable=False)

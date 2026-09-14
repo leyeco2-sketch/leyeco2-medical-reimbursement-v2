@@ -394,21 +394,15 @@
                     {{ new_claim_form.service_date(class="form-control") }}
                   </div>
                 </div>
-                <div class="row g-2 mb-3">
-                  <div class="col-md-12">
-                    {{ new_claim_form.provider_name.label(class="form-label") }}
-                    {{ new_claim_form.provider_name(class="form-control") }}
-                  </div>
-                </div>
-
                 <h6 class="small text-uppercase text-muted fw-bold">Table of Claims</h6>
-                <p class="text-muted small mb-2">One row per receipt -- add as many as this claim covers; Amount Claimed below totals them automatically.</p>
+                <p class="text-muted small mb-2">One row per receipt -- add as many as this claim covers, each with its own provider; Amount Claimed below totals them automatically.</p>
                 <div class="table-responsive mb-1">
                   <table class="table table-bordered bg-white table-sm" id="odItemsTable">
                     <thead>
                       <tr>
-                        <th style="width:30%">Invoice No.</th>
-                        <th style="width:30%">Invoice Date</th>
+                        <th style="width:26%" id="odProviderColumnHeader">Optical Provider</th>
+                        <th style="width:22%">Invoice No.</th>
+                        <th style="width:22%">Invoice Date</th>
                         <th class="text-end">Amount</th>
                         <th style="width:5%"></th>
                       </tr>
@@ -1546,16 +1540,18 @@
 
   var hospitalFields = document.getElementById('hospitalFields');
 
-  // service_date/provider_name are the SAME underlying form fields reused
-  // by both Hospital ("Date of Claim"/"Name of Hospital") and Optical/Dental
-  // ("Date of Purchase.../Optical Provider...") -- see ClaimForm in
-  // app/claims/forms.py. Each is rendered once per card, so the page ends
-  // up with two <input name="service_date"> (and two name="provider_name")
-  // elements; only ever one card is visible at a time, so the OTHER copy is
-  // disabled here (a disabled input is excluded from form submission
-  // entirely) to avoid submitting two values under the same field name.
+  // service_date is the SAME underlying form field reused by both Hospital
+  // ("Date of Claim") and Optical/Dental ("Date of Purchase...") -- see
+  // ClaimForm in app/claims/forms.py. It's rendered once per card, so the
+  // page ends up with two <input name="service_date"> elements; only ever
+  // one card is visible at a time, so the OTHER copy is disabled here (a
+  // disabled input is excluded from form submission entirely) to avoid
+  // submitting two values under the same field name. provider_name used to
+  // be duplicated the same way, but Optical/Dental's own copy is gone now
+  // (Provider moved into the Table of Claims, per row) -- Hospital's is
+  // still disabled when Hospital isn't selected, same reasoning as always.
   var hospitalDuplicateFields = hospitalFields ? hospitalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
-  var opticalDentalDuplicateFields = opticalDentalFields ? opticalDentalFields.querySelectorAll('[name="service_date"], [name="provider_name"]') : [];
+  var opticalDentalDuplicateFields = opticalDentalFields ? opticalDentalFields.querySelectorAll('[name="service_date"]') : [];
 
   function applyFormMode() {
     var value = benefitSelect.value;
@@ -1580,6 +1576,8 @@
         (isDental ? 'Dental Reimbursement' : 'Optical Reimbursement');
     }
     if (opticalDentalBalanceLabel) opticalDentalBalanceLabel.textContent = isDental ? 'Dental' : 'Optical';
+    var odProviderColumnHeader = document.getElementById('odProviderColumnHeader');
+    if (odProviderColumnHeader) odProviderColumnHeader.textContent = isDental ? 'Dentist / Dental Clinic' : 'Optical Provider';
     if (medicalFields) medicalFields.style.display = isMedical ? '' : 'none';
     if (hospitalFields) hospitalFields.style.display = isHospital ? '' : 'none';
     if (amountClaimedField) amountClaimedField.style.display = (isMedical || isHospital) ? 'none' : '';
@@ -2054,6 +2052,7 @@
     if (!odItemsTableBody) return;
     var row = document.createElement('tr');
     row.innerHTML =
+      '<td><input type="text" class="form-control form-control-sm" name="od_item_provider_name"></td>' +
       '<td><input type="text" class="form-control form-control-sm" name="od_item_invoice_number"></td>' +
       '<td><input type="date" class="form-control form-control-sm" name="od_item_invoice_date"></td>' +
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end od-amount-input" name="od_item_amount"></td>' +
@@ -2062,6 +2061,7 @@
     row.querySelector('.od-amount-input').addEventListener('input', recomputeOdTotal);
     row.querySelector('.od-remove-row').addEventListener('click', function () { row.remove(); recomputeOdTotal(); });
     if (prefill) {
+      setValue(row.querySelector('[name="od_item_provider_name"]'), prefill.provider_name);
       setValue(row.querySelector('[name="od_item_invoice_number"]'), prefill.invoice_number);
       setValue(row.querySelector('[name="od_item_invoice_date"]'), prefill.invoice_date);
       setValue(row.querySelector('[name="od_item_amount"]'), prefill.amount);

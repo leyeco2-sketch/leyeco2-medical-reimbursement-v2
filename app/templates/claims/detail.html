@@ -382,7 +382,7 @@
           </form>
         </li>
         {% endif %}
-        {% if claim.status in ['submitted', 'checked'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
+        {% if claim.status in ['submitted', 'checked', 'returned'] and (current_user.role in ['admin', 'tax_compliance'] or (current_user.role == 'preparer' and claim.prepared_by_id == current_user.id)) %}
         <li>
           <form method="post" action="{{ url_for('claims.cancel_claim', claim_id=claim.id) }}" id="deleteClaimForm">
             <input type="hidden" name="reason" id="deleteClaimReason">

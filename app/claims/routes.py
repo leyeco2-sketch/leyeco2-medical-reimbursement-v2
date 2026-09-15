@@ -2507,7 +2507,7 @@ def cancel_claim(claim_id):
         flash("Paid claims cannot be deleted.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
-    if claim.status not in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value):
+    if claim.status not in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value):
         flash("Only unaudited claims can be deleted.", "danger")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
@@ -2539,7 +2539,9 @@ def cancel_claim(claim_id):
     # (an already-audited/paid sibling is left untouched rather than
     # blocking this deletion).
     sibling = _optical_dental_sibling(claim)
-    sibling_cancelled = bool(sibling and sibling.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value))
+    sibling_cancelled = bool(
+        sibling and sibling.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value)
+    )
     if sibling_cancelled:
         _cancel(sibling)
 
@@ -3796,7 +3798,8 @@ def bulk_cancel_claims():
         return redirect(redirect_target)
 
     candidates = Claim.query.filter(
-        Claim.id.in_(claim_ids), Claim.status.in_([ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value])
+        Claim.id.in_(claim_ids),
+        Claim.status.in_([ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value]),
     ).all()
     if current_user.role == Role.PREPARER.value:
         candidates = [c for c in candidates if c.prepared_by_id == current_user.id]
@@ -3810,7 +3813,10 @@ def bulk_cancel_claims():
     seen_ids = {c.id for c in candidates}
     for claim in list(candidates):
         sibling = _optical_dental_sibling(claim)
-        if sibling and sibling.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value) and sibling.id not in seen_ids:
+        if (
+            sibling and sibling.status in (ClaimStatus.SUBMITTED.value, ClaimStatus.CHECKED.value, ClaimStatus.RETURNED.value)
+            and sibling.id not in seen_ids
+        ):
             candidates.append(sibling)
             seen_ids.add(sibling.id)
 

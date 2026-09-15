@@ -150,3 +150,23 @@
   </div>
 </div>
 {% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // Deep-links here (e.g. the Payroll Reimbursement Form's "Prepared By"
+  // sign-off, or any other page that wants to point someone straight at a
+  // specific signatories tab) land on plain #sig-<category>-pane, matching
+  // each tab-pane's own id -- Bootstrap's tab JS only activates a pane in
+  // response to its own tab button being shown/clicked, not a page-load
+  // URL hash, so this bridges the two.
+  var hash = window.location.hash;
+  if (!hash) return;
+  var tabButton = document.querySelector('[data-bs-target="' + hash + '"]');
+  if (tabButton) {
+    new bootstrap.Tab(tabButton).show();
+    tabButton.scrollIntoView({block: 'center'});
+  }
+})();
+</script>
+{% endblock %}

@@ -142,7 +142,11 @@
     <tr>
       <td class="text-center">
         <br>
+        {% if current_user.role in ['admin', 'tax_compliance'] %}
+        <a class="signatory-name" href="{{ url_for('admin.settings') }}#sig-payroll-pane">{{ batch.generated_by.full_name }}</a><br>
+        {% else %}
         <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
+        {% endif %}
         <span class="small">&nbsp;</span>
       </td>
       <td class="text-center">

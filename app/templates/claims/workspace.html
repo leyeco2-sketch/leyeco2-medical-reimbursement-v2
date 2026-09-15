@@ -1001,6 +1001,15 @@
               {% if advance.liquidation_number %}
               <tr><th>Liquidation No.</th><td colspan="3">{{ advance.liquidation_number }}</td></tr>
               {% endif %}
+              {% if advance.liquidation_jv_number %}
+              <tr>
+                <th>Liquidation JV Entry</th>
+                <td colspan="3">
+                  {{ advance.liquidation_jv_number }} on {{ advance.liquidation_jv_date.strftime('%Y-%m-%d') if advance.liquidation_jv_date else '' }}
+                  {% if advance.liquidation_jv_updated_by %}<span class="text-muted small">(last edited by {{ advance.liquidation_jv_updated_by.full_name }} on {{ advance.liquidation_jv_updated_at.strftime('%Y-%m-%d %H:%M') if advance.liquidation_jv_updated_at else '' }})</span>{% endif %}
+                </td>
+              </tr>
+              {% endif %}
             </table>
 
             {% if advance.status == 'open' and current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
@@ -1049,20 +1058,22 @@
               {% endif %}
 
               {% if advance.status == 'pending_liquidation' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
-              <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}" id="confirmLiquidationForm{{ advance.id }}" class="mb-0">
-                {{ cash_advance_form.csrf_token }}
-                <button type="button" class="btn btn-sm btn-success fw-bold"
-                        onclick="if (confirm('Confirm liquidation of CV {{ advance.control_number }}? This permanently closes it.')) { document.getElementById('confirmLiquidationForm{{ advance.id }}').submit(); }">
-                  <i class="bi bi-check-circle-fill me-1"></i>Confirm Liquidation
-                </button>
-              </form>
-              <form method="post" action="{{ url_for('claims.revert_cash_advance_liquidation', advance_id=advance.id) }}" id="revertLiquidationForm{{ advance.id }}" class="mb-0">
+              <button class="btn btn-sm btn-success fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#confirmLiquidationForm{{ advance.id }}">
+                <i class="bi bi-check-circle-fill me-1"></i>Confirm Liquidation
+              </button>
+              <form method="post" action="{{ url_for('claims.revert_cash_advance_liquidation', advance_id=advance.id) }}" id="revertLiquidationForm{{ advance.id }}" class="mb-0 d-inline">
                 {{ cash_advance_form.csrf_token }}
                 <button type="button" class="btn btn-sm btn-outline-secondary fw-bold"
                         onclick="if (confirm('Revert CV {{ advance.control_number }} back to open? It will be chargeable again.')) { document.getElementById('revertLiquidationForm{{ advance.id }}').submit(); }">
                   <i class="bi bi-arrow-counterclockwise me-1"></i>Revert to Open
                 </button>
               </form>
+              {% endif %}
+
+              {% if advance.status == 'liquidated' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
+              <button class="btn btn-sm btn-outline-secondary fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#jvInfoForm{{ advance.id }}">
+                <i class="bi bi-pencil-square me-1"></i>Edit JV Info
+              </button>
               {% endif %}
 
               <form method="post" action="{{ url_for('claims.delete_cash_advance', advance_id=advance.id) }}" id="deleteCashAdvanceForm{{ advance.id }}" class="mb-0">
@@ -1085,6 +1096,57 @@
                 {% endif %}
               </form>
             </div>
+
+            {% if advance.status == 'pending_liquidation' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
+            <div class="collapse mb-3" id="confirmLiquidationForm{{ advance.id }}">
+              <div class="card card-body">
+                <form method="post" action="{{ url_for('claims.confirm_cash_advance_liquidation', advance_id=advance.id) }}"
+                      class="row g-2 align-items-end"
+                      onsubmit="return confirm('Confirm liquidation of CV {{ advance.control_number }} using JV Entry ' + this.jv_number.value + ' dated ' + this.jv_date.value + '? This permanently closes it.')">
+                  {{ cash_advance_form.csrf_token }}
+                  <div class="col-auto">
+                    <label class="form-label small fw-bold">JV Entry Number</label>
+                    <input type="text" name="jv_number" class="form-control form-control-sm" required>
+                  </div>
+                  <div class="col-auto">
+                    <label class="form-label small fw-bold">JV Entry Date</label>
+                    <input type="date" name="jv_date" class="form-control form-control-sm" required>
+                  </div>
+                  <div class="col-auto">
+                    <button type="submit" class="btn btn-success btn-sm fw-bold">
+                      <i class="bi bi-check-circle-fill me-1"></i>Confirm Liquidation
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+            {% endif %}
+
+            {% if advance.status == 'liquidated' and (current_user.role in ['audit', 'bookkeeper', 'admin', 'tax_compliance'] or current_user.has_capability('confirm_liquidation')) %}
+            <div class="collapse mb-3" id="jvInfoForm{{ advance.id }}">
+              <div class="card card-body">
+                <form method="post" action="{{ url_for('claims.update_cash_advance_jv_info', advance_id=advance.id) }}" class="row g-2 align-items-end">
+                  {{ cash_advance_form.csrf_token }}
+                  <div class="col-auto">
+                    <label class="form-label small fw-bold">JV Entry Number</label>
+                    <input type="text" name="jv_number" class="form-control form-control-sm" value="{{ advance.liquidation_jv_number or '' }}" required>
+                  </div>
+                  <div class="col-auto">
+                    <label class="form-label small fw-bold">JV Entry Date</label>
+                    <input type="date" name="jv_date" class="form-control form-control-sm" value="{{ advance.liquidation_jv_date.strftime('%Y-%m-%d') if advance.liquidation_jv_date else '' }}" required>
+                  </div>
+                  <div class="col-auto">
+                    <button type="submit" class="btn btn-outline-secondary btn-sm fw-bold">
+                      <i class="bi bi-save"></i> Save JV Info
+                    </button>
+                  </div>
+                  <div class="col-12">
+                    <div class="form-text mb-0">Corrects the JV entry recorded at confirmation -- every save leaves a visible edit trail above.</div>
+                  </div>
+                </form>
+              </div>
+            </div>
+            {% endif %}
 
             <h6 class="fw-bold small text-uppercase text-muted">Claims Charged Against This Advance</h6>
             {% if advance.charges %}

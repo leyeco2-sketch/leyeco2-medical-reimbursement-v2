@@ -62,6 +62,11 @@
     <strong>Payroll Batch No.:</strong> {{ batch.id }} &nbsp;&nbsp;&nbsp;
     <strong>Period:</strong> {{ batch.period_label }} &nbsp;&nbsp;&nbsp;
     <strong>Date Generated:</strong> {{ batch.generated_at.strftime('%Y-%m-%d') if batch.generated_at else '' }}
+    {% if batch.cv_number %}
+    &nbsp;&nbsp;&nbsp;<strong>CV No.:</strong> {{ batch.cv_number }} &nbsp;&nbsp;&nbsp;
+    <strong>CV Date:</strong> {{ batch.cv_date.strftime('%Y-%m-%d') if batch.cv_date else '' }} &nbsp;&nbsp;&nbsp;
+    <strong>Disbursed:</strong> {{ batch.disbursed_date.strftime('%Y-%m-%d') if batch.disbursed_date else '' }}
+    {% endif %}
   </div>
   <hr>
 

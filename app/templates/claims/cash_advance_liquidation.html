@@ -20,6 +20,9 @@
   <div class="text-center mb-1">
     Hospitalization Benefit &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
     Date: {{ printed_on.strftime('%m/%d/%y') }}
+    {% if advance.liquidation_jv_number %}
+    &nbsp;|&nbsp; JV Entry #: {{ advance.liquidation_jv_number }} &nbsp; JV Date: {{ advance.liquidation_jv_date.strftime('%m/%d/%y') if advance.liquidation_jv_date else '' }}
+    {% endif %}
   </div>
   <table class="table table-bordered table-sm print-table mb-3">
     <tr>

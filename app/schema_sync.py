@@ -66,6 +66,15 @@ ADDITIVE_COLUMNS = [
     ("adjustment_batches", "jv_number", "VARCHAR(50)"),
     ("adjustment_batches", "jv_date", "DATE"),
     ("claim_optical_dental_charges", "provider_name", "VARCHAR(150)"),
+    ("cash_advances", "liquidation_jv_number", "VARCHAR(50)"),
+    ("cash_advances", "liquidation_jv_date", "DATE"),
+    ("payroll_batches", "cv_number", "VARCHAR(50)"),
+    ("payroll_batches", "cv_date", "DATE"),
+    ("payroll_batches", "disbursed_date", "DATE"),
+    ("payroll_batches", "cv_info_updated_by_id", "INTEGER"),
+    ("payroll_batches", "cv_info_updated_at", "TIMESTAMP"),
+    ("cash_advances", "liquidation_jv_updated_by_id", "INTEGER"),
+    ("cash_advances", "liquidation_jv_updated_at", "TIMESTAMP"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

@@ -2014,6 +2014,20 @@ def confirm_cash_advance_liquidation(advance_id):
         )
         return redirect(url_for("claims.index", tab="cash_advances"))
 
+    # The Bookkeeper must supply the actual Journal Voucher this
+    # liquidation was booked against before it can be confirmed -- same
+    # principle as mark_paid's CV requirement above.
+    jv_number = (request.form.get("jv_number") or "").strip()
+    jv_date_raw = (request.form.get("jv_date") or "").strip()
+    if not jv_number or not jv_date_raw:
+        flash("A JV Entry Number and Date are required before this liquidation can be confirmed.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+    try:
+        jv_date = datetime.strptime(jv_date_raw, "%Y-%m-%d").date()
+    except ValueError:
+        flash("Invalid JV Entry Date.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
     now = datetime.utcnow()
     settled_claim_ids = []
     for charge in advance.active_charges:
@@ -2023,6 +2037,8 @@ def confirm_cash_advance_liquidation(advance_id):
             claim.closed_at = now
             settled_claim_ids.append(claim.id)
 
+    advance.liquidation_jv_number = jv_number
+    advance.liquidation_jv_date = jv_date
     advance.status = CashAdvanceStatus.LIQUIDATED.value
     advance.liquidated_by_id = current_user.id
     advance.liquidated_at = now
@@ -2031,6 +2047,48 @@ def confirm_cash_advance_liquidation(advance_id):
     if settled_claim_ids:
         message += f" Claim(s) {', '.join('#' + str(i) for i in settled_claim_ids)} marked Paid."
     flash(message, "success")
+    return redirect(url_for("claims.index", tab="cash_advances"))
+
+
+@claims_bp.route("/cash-advances/<int:advance_id>/jv-info", methods=["POST"])
+@login_required
+@roles_required(
+    Role.AUDIT.value, Role.BOOKKEEPER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.CONFIRM_LIQUIDATION.value],
+)
+def update_cash_advance_jv_info(advance_id):
+    """Corrects the JV Entry Number/Date recorded when this liquidation was
+    confirmed -- independent of confirm_cash_advance_liquidation itself, so
+    a typo made at confirmation time isn't permanent. Every save stamps
+    who/when (liquidation_jv_updated_by/at) so a correction is never
+    silent, same principle as claims.update_payroll_batch_cv_info. Only
+    meaningful once this CV has actually been liquidated -- there's nothing
+    to correct before that (the confirm step itself already requires and
+    validates the JV entry)."""
+    advance = db.session.get(CashAdvance, advance_id)
+    if not advance:
+        abort(404)
+    if advance.status != CashAdvanceStatus.LIQUIDATED.value:
+        flash(f"CV {advance.control_number} hasn't been liquidated yet -- there's no JV entry to correct.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    jv_number = (request.form.get("jv_number") or "").strip()
+    jv_date_raw = (request.form.get("jv_date") or "").strip()
+    if not jv_number or not jv_date_raw:
+        flash("A JV Entry Number and Date are required.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+    try:
+        jv_date = datetime.strptime(jv_date_raw, "%Y-%m-%d").date()
+    except ValueError:
+        flash("Invalid JV Entry Date.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    advance.liquidation_jv_number = jv_number
+    advance.liquidation_jv_date = jv_date
+    advance.liquidation_jv_updated_by_id = current_user.id
+    advance.liquidation_jv_updated_at = datetime.utcnow()
+    db.session.commit()
+    flash("JV entry info saved.", "success")
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
@@ -4643,6 +4701,26 @@ def mark_paid(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
         abort(404)
+
+    # The Cashier must supply the actual Check Voucher this batch was
+    # disbursed against before it can be finalized -- same requirement as
+    # confirm_cash_advance_liquidation's JV entry.
+    cv_number = (request.form.get("cv_number") or "").strip()
+    cv_date_raw = (request.form.get("cv_date") or "").strip()
+    disbursed_date_raw = (request.form.get("disbursed_date") or "").strip()
+    if not cv_number or not cv_date_raw or not disbursed_date_raw:
+        flash("A CV Number, CV Date, and Disbursed Date are required before this batch can be marked paid.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    try:
+        cv_date = datetime.strptime(cv_date_raw, "%Y-%m-%d").date()
+        disbursed_date = datetime.strptime(disbursed_date_raw, "%Y-%m-%d").date()
+    except ValueError:
+        flash("Invalid CV Date or Disbursed Date.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+    batch.cv_number = cv_number
+    batch.cv_date = cv_date
+    batch.disbursed_date = disbursed_date
     batch.status = "final"
     batch.paid_by_id = current_user.id
     batch.paid_at = datetime.utcnow()
@@ -4651,6 +4729,56 @@ def mark_paid(batch_id):
         c.closed_at = datetime.utcnow()
     db.session.commit()
     flash("Payroll batch marked paid; claims closed.", "success")
+    return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+
+@claims_bp.route("/payroll/<int:batch_id>/cv-info", methods=["POST"])
+@login_required
+@roles_required(Role.CASHIER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def update_payroll_batch_cv_info(batch_id):
+    """Records (or corrects) the Check Voucher this batch was disbursed
+    against -- independent of Mark Paid itself, which stays a single click
+    with nothing required. A batch already marked paid without a CV on file
+    yet isn't stuck, and a typo isn't permanent: this can be filled in or
+    corrected any time afterward, no reversal to draft needed. Every save
+    stamps who/when (cv_info_updated_by/at) so a correction is never
+    silent -- the batch always shows who last touched this field and when,
+    the same way the app already surfaces a correction trail elsewhere
+    (e.g. Claim.check_correction_reason/audit_correction_reason). Only
+    meaningful once the batch has actually been paid -- a still-draft batch
+    has no disbursement to record yet."""
+    batch = db.session.get(PayrollBatch, batch_id)
+    if not batch:
+        abort(404)
+    if batch.status == "draft":
+        flash("This batch hasn't been marked paid yet -- there's no disbursement to record.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+    cv_number = (request.form.get("cv_number") or "").strip()
+    cv_date_raw = (request.form.get("cv_date") or "").strip()
+    disbursed_date_raw = (request.form.get("disbursed_date") or "").strip()
+    cv_date = None
+    if cv_date_raw:
+        try:
+            cv_date = datetime.strptime(cv_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Enter a valid CV Date.", "danger")
+            return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    disbursed_date = None
+    if disbursed_date_raw:
+        try:
+            disbursed_date = datetime.strptime(disbursed_date_raw, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Enter a valid Disbursed Date.", "danger")
+            return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+    batch.cv_number = cv_number or None
+    batch.cv_date = cv_date
+    batch.disbursed_date = disbursed_date
+    batch.cv_info_updated_by_id = current_user.id
+    batch.cv_info_updated_at = datetime.utcnow()
+    db.session.commit()
+    flash("CV info saved.", "success")
     return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
 
 

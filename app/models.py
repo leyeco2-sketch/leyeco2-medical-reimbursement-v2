@@ -1038,8 +1038,23 @@ class PayrollBatch(db.Model):
     paid_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     paid_at = db.Column(db.DateTime, nullable=True)
 
+    # The actual Check Voucher this batch was disbursed against -- optional,
+    # filled in (or corrected) separately from Mark Paid itself (see
+    # claims.update_payroll_batch_cv_info) so Mark Paid stays a single click
+    # with nothing required, but the CV reference can still be recorded, or
+    # fixed if a mistake was made, any time after the batch was paid.
+    # cv_info_updated_by/at is never silent -- a correction always leaves a
+    # visible "last edited by/on" trail rather than just overwriting the
+    # value with no record of the change.
+    cv_number = db.Column(db.String(50), nullable=True)
+    cv_date = db.Column(db.Date, nullable=True)
+    disbursed_date = db.Column(db.Date, nullable=True)
+    cv_info_updated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    cv_info_updated_at = db.Column(db.DateTime, nullable=True)
+
     generated_by = db.relationship("User", foreign_keys=[generated_by_id])
     paid_by = db.relationship("User", foreign_keys=[paid_by_id])
+    cv_info_updated_by = db.relationship("User", foreign_keys=[cv_info_updated_by_id])
     claims = db.relationship("Claim", back_populates="payroll_batch")
 
     def __repr__(self):
@@ -1257,6 +1272,18 @@ class CashAdvance(db.Model):
     liquidation_requested_at = db.Column(db.DateTime, nullable=True)
     liquidated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     liquidated_at = db.Column(db.DateTime, nullable=True)
+    # The Journal Voucher entry this liquidation was actually booked
+    # against -- entered by the Bookkeeper as a required part of confirming
+    # it (see claims.confirm_cash_advance_liquidation). Distinct from
+    # control_number/cv_date above, which are the advance's OWN Check
+    # Voucher, not this closing entry's reference.
+    liquidation_jv_number = db.Column(db.String(50), nullable=True)
+    liquidation_jv_date = db.Column(db.Date, nullable=True)
+    # Never silent -- a correction to the JV entry after confirmation always
+    # leaves a visible "last edited by/on" trail, same principle as
+    # PayrollBatch.cv_info_updated_by/at.
+    liquidation_jv_updated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    liquidation_jv_updated_at = db.Column(db.DateTime, nullable=True)
 
     prepared_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     prepared_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -1264,6 +1291,7 @@ class CashAdvance(db.Model):
     prepared_by = db.relationship("User", foreign_keys=[prepared_by_id])
     liquidation_requested_by = db.relationship("User", foreign_keys=[liquidation_requested_by_id])
     liquidated_by = db.relationship("User", foreign_keys=[liquidated_by_id])
+    liquidation_jv_updated_by = db.relationship("User", foreign_keys=[liquidation_jv_updated_by_id])
     charges = db.relationship(
         "ClaimCashAdvanceCharge", back_populates="cash_advance", cascade="all, delete-orphan",
         order_by="ClaimCashAdvanceCharge.id",

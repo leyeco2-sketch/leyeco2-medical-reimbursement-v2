@@ -333,13 +333,15 @@ class BenefitConfig(db.Model):
 
 
 class FormSignatoryCategory(str, enum.Enum):
-    """The three kinds of printable form that carry their own 'Checked By' /
+    """The kinds of printable form that carry their own 'Checked By' /
     'Noted By' (or contextually-relabeled equivalent) signature block --
     each kind is signed by different people in practice, so each gets its
     own registered set rather than sharing one system-wide pair."""
-    BENEFIT_CLAIM = "benefit_claim"    # Optical&Dental, Medical, and the Hospital cash-advance Liquidation Form
+    BENEFIT_CLAIM = "benefit_claim"    # Optical & Dental, Medical, and Hospital Reimbursement Forms
     PAYROLL = "payroll"                # Payroll Batch form and the recurring-benefit (Medical Allowance/HMO) register
     ADJUSTMENT = "adjustment"          # Adjustment Payroll form
+    CASH_ADVANCE = "cash_advance"      # Cash Advance Liquidation Form -- its own category, not Benefit Claim's,
+                                        # since it's signed by whoever actually handles the advance, not a claim
 
     @property
     def label(self):
@@ -347,6 +349,7 @@ class FormSignatoryCategory(str, enum.Enum):
             "benefit_claim": "Benefit Claim Forms",
             "payroll": "Payroll Forms",
             "adjustment": "Adjustment Forms",
+            "cash_advance": "Cash Advance Forms",
         }[self.value]
 
 

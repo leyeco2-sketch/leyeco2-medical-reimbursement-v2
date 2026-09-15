@@ -42,6 +42,7 @@
               ('benefit_claim', 'Benefit Claim', 'bi-file-earmark-medical'),
               ('payroll', 'Payroll', 'bi-cash-coin'),
               ('adjustment', 'Adjustment', 'bi-arrow-left-right'),
+              ('cash_advance', 'Cash Advance', 'bi-wallet2'),
           ] %}
           <li class="nav-item" role="presentation">
             <button class="nav-link fw-semibold {{ 'active' if loop.first }}" id="sig-{{ category }}-tab"
@@ -56,7 +57,7 @@
           {% for category, label, forms_covered in [
               ('benefit_claim', 'Benefit Claim Forms', [
                   'Optical Reimbursement Form', 'Dental Reimbursement Form', 'Medical Reimbursement Form',
-                  'Hospitalization Reimbursement Form', 'Cash Advance Liquidation Form',
+                  'Hospitalization Reimbursement Form',
               ]),
               ('payroll', 'Payroll Forms', [
                   'Payroll Reimbursement Form (regular Payroll batch)', 'Medical Allowance Register',
@@ -64,6 +65,9 @@
               ]),
               ('adjustment', 'Adjustment Forms', [
                   'Adjustment Payroll Form (Reimbursable / Chargeable)', 'Withholding Tax Correction Summary',
+              ]),
+              ('cash_advance', 'Cash Advance Forms', [
+                  'Cash Advance Liquidation Form',
               ]),
           ] %}
           {% set form = signatories_forms[category] %}
@@ -105,20 +109,21 @@
                 {{ form.audited_by_position.label(class="form-label") }}
                 {{ form.audited_by_position(class="form-control text-uppercase") }}
               </div>
+              {# This slot's printed label varies by category -- each one's
+                 own print form(s) already call it something specific
+                 instead of the field's default "Noted By" (payroll_print.html
+                 prints "Confirmed By:", cash_advance_liquidation.html prints
+                 "Approved By:"), so Settings is labeled to match rather than
+                 call it "Noted By" while nothing actually prints that.
+                 Benefit Claim/Adjustment keep the field's own default
+                 "Noted By" label. #}
+              {% set noted_by_label = {'payroll': 'Confirmed By', 'cash_advance': 'Approved By'}.get(category) %}
               <div class="mb-2">
-                {# The Payroll Reimbursement Form's own sign-off row already
-                   prints "Confirmed By:" for this same signatory slot (it
-                   reads the batch's actual Cashier confirmation instead of
-                   this configured fallback -- see payroll_print.html) --
-                   labeled to match here so Settings doesn't call it "Noted
-                   By" while every payroll-category form that prints this
-                   value calls it something else. Benefit Claim/Adjustment
-                   keep the field's own default "Noted By" label. #}
-                {{ form.noted_by_name.label('Confirmed By - Name' if category == 'payroll' else None, class="form-label") }}
+                {{ form.noted_by_name.label((noted_by_label ~ ' - Name') if noted_by_label else None, class="form-label") }}
                 {{ form.noted_by_name(class="form-control text-uppercase") }}
               </div>
               <div class="mb-2">
-                {{ form.noted_by_position.label('Confirmed By - Position' if category == 'payroll' else None, class="form-label") }}
+                {{ form.noted_by_position.label((noted_by_label ~ ' - Position') if noted_by_label else None, class="form-label") }}
                 {{ form.noted_by_position(class="form-control text-uppercase") }}
               </div>
               <button class="btn btn-primary w-100 mt-2" type="submit"><i class="bi bi-save-fill me-1"></i>Save {{ label }} Signatories</button>

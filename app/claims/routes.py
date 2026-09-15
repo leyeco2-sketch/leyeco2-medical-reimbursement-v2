@@ -1914,7 +1914,7 @@ def cash_advance_liquidation(advance_id):
     advance = db.session.get(CashAdvance, advance_id)
     if not advance:
         abort(404)
-    signatories = FormSignatories.get_or_create(FormSignatoryCategory.BENEFIT_CLAIM)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.CASH_ADVANCE)
     total_recoverable = advance.total_recoverable
 
     # The OR Number/Date/Amount for the money physically returned are

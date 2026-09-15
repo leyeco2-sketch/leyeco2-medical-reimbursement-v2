@@ -6,7 +6,7 @@
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 
-<div class="print-sheet position-relative">
+<div class="print-sheet print-wide-preview position-relative">
 
   {% if advance.remaining_balance <= 0 %}
   <div class="audit-stamp audit-stamp-audited">
@@ -18,7 +18,7 @@
 
   <h4 class="text-center fw-bold mb-1">LIQUIDATION OF CASH ADVANCE</h4>
   <div class="text-center mb-1">
-    (Hospitalization Benefit) &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
+    Hospitalization Benefit &nbsp;|&nbsp; Control#: {{ advance.liquidation_number or '—' }} &nbsp;|&nbsp;
     Date: {{ printed_on.strftime('%m/%d/%y') }}
   </div>
   <table class="table table-bordered table-sm print-table mb-3">
@@ -27,12 +27,6 @@
       <td style="width:35%">{{ advance.requested_by or '—' }}</td>
       <th style="width:15%">CA Registered By</th>
       <td>{{ advance.prepared_by.full_name }} on {{ advance.prepared_at.strftime('%m/%d/%y') if advance.prepared_at else '' }}</td>
-    </tr>
-    <tr>
-      <th>CA Liquidated By</th>
-      <td colspan="3">
-        {% if advance.liquidated_by %}{{ advance.liquidated_by.full_name }} on {{ advance.liquidated_at.strftime('%m/%d/%y') if advance.liquidated_at else '' }}{% else %}—{% endif %}
-      </td>
     </tr>
   </table>
 

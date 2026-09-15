@@ -983,14 +983,31 @@ h3, h5.card-title {
      line instead of Bootstrap's default wrapping breaking it onto two.
      Tighter than .benefit-summary-table's own override since nowrap's
      natural (unwrapped) column widths need to still sum to the sheet's
-     width, not just look readable in isolation. */
+     width, not just look readable in isolation. This form prints portrait
+     (narrower usable width than a landscape sheet), so the margin for
+     error here is much tighter than .benefit-summary-table's own. */
   .liquidation-expenses-table th, .liquidation-expenses-table td {
     padding: .08rem .15rem;
-    font-size: 8px;
+    font-size: 7.5px;
     line-height: 1.15;
     white-space: nowrap;
   }
-  /* 8px/tight padding above is the floor -- shrinking further would be
+  /* Header cells: the second selector out-specifies the app-wide ".table >
+     thead th" rule (same (0,1,2) specificity, but that one comes first in
+     the file) -- without it, header cells keep that rule's 12px/.04em
+     letter-spacing regardless of the block above, and at portrait's
+     narrower column widths "NAME OF HOSPITAL" overflows straight into the
+     next header ("ADMISSION") instead of respecting its own column.
+     white-space: normal lets a two-word header ("NAME OF HOSPITAL") wrap
+     onto two lines instead, the same fix already used for
+     .benefit-summary-table's headers above. */
+  .liquidation-expenses-table th,
+  .liquidation-expenses-table > thead th {
+    font-size: 7.5px;
+    letter-spacing: 0;
+    white-space: normal;
+  }
+  /* 7.5px/tight padding above is the floor -- shrinking further would be
      unreadable. table-layout: fixed makes each <th>'s declared width
      (already set in the template) authoritative regardless of content, so
      a too-long Particulars/Name of Hospital value wraps onto a second line

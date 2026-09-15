@@ -142,12 +142,16 @@
     <tr>
       <td class="text-center">
         <br>
-        {% if current_user.role in ['admin', 'tax_compliance'] %}
-        <a class="signatory-name" href="{{ url_for('admin.settings') }}#sig-payroll-pane">{{ batch.generated_by.full_name }}</a><br>
+        {% if signatories.prepared_by_name %}
+          {% if current_user.role in ['admin', 'tax_compliance'] %}
+          <a class="signatory-name" href="{{ url_for('admin.settings') }}#sig-payroll-pane">{{ signatories.prepared_by_name }}</a>
+          {% else %}
+          <span class="signatory-name">{{ signatories.prepared_by_name }}</span>
+          {% endif %}
         {% else %}
-        <span class="signatory-name">{{ batch.generated_by.full_name }}</span><br>
-        {% endif %}
-        <span class="small">&nbsp;</span>
+        <span class="print-line-inline"></span>
+        {% endif %}<br>
+        <span class="small">{{ signatories.prepared_by_position or '&nbsp;'|safe }}</span>
       </td>
       <td class="text-center">
         <br>

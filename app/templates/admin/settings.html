@@ -80,6 +80,7 @@
               {{ form.hidden_tag() }}
               <input type="hidden" name="form_name" value="signatories">
               <input type="hidden" name="signatories_category" value="{{ category }}">
+              {% if category != 'cash_advance' %}
               <div class="mb-2">
                 {{ form.prepared_by_name.label(class="form-label") }}
                 {{ form.prepared_by_name(class="form-control text-uppercase") }}
@@ -109,6 +110,13 @@
                 {{ form.audited_by_position.label(class="form-label") }}
                 {{ form.audited_by_position(class="form-control text-uppercase") }}
               </div>
+              {% else %}
+              <p class="text-muted small">
+                The Liquidation Form's Requestor and Audited By columns print directly from the actual cash
+                advance record (who requested it, who confirmed its liquidation) -- only the third signatory
+                below is configured here.
+              </p>
+              {% endif %}
               {# This slot's printed label varies by category -- each one's
                  own print form(s) already call it something specific
                  instead of the field's default "Noted By" (payroll_print.html

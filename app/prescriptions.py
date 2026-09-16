@@ -15,6 +15,9 @@ otherwise be left to a human to get right by hand:
       normalized to a standard unit -- e.g. teaspoon -> ml)
     - blocking a new maintenance item whose period overlaps one already
       active for the same employee and the same medicine
+    - capping a maintenance medicine's total days across every prescription
+      for it within one benefit year at 90 days combined, not 90 days per
+      prescription (see maintenance_pool_days_used)
     - grossing up a purchase's net invoice amount into the tax-inclusive
       "Gross Benefit" this system's claims are entered in
     - recomputing an item's Max Limit when its dosage changes mid-period,
@@ -77,16 +80,100 @@ def effective_period_days(prescribed_period_days, is_maintenance):
     return min(prescribed_period_days, MAINTENANCE_CAP_DAYS) if is_maintenance else prescribed_period_days
 
 
-def compute_item_max(dosage_per_day, dosage_unit, prescribed_period_days, is_maintenance):
+def maintenance_pool_days_used(employee_id, particulars, year, exclude_item_id=None):
+    """Total days already granted, across this employee's OTHER
+    maintenance-medicine items for the SAME medicine (matched by
+    particulars, case-insensitive) issued within the same benefit year, out
+    of the shared 90-days/year pool a newly-registered item for that
+    medicine has to draw the rest of its own allowance from -- see
+    compute_item_max's pool_days_used parameter. Resets every year: only
+    prescriptions whose date_issued falls in `year` count.
+
+    A pre-existing item that predates this pool (maintenance_days_granted
+    is still None, e.g. registered before this feature shipped) falls back
+    to min(prescribed_period_days, 90) -- exactly what it would have been
+    granted under the old flat per-item cap, so old data doesn't suddenly
+    look like it granted 0 days."""
+    name = (particulars or "").strip().lower()
+    if not name:
+        return 0
+    query = (
+        PrescriptionItem.query.join(Prescription)
+        .filter(
+            Prescription.employee_id == employee_id,
+            PrescriptionItem.is_maintenance.is_(True),
+            db.func.lower(PrescriptionItem.particulars) == name,
+            db.extract("year", Prescription.date_issued) == year,
+        )
+    )
+    if exclude_item_id:
+        query = query.filter(PrescriptionItem.id != exclude_item_id)
+
+    total = 0
+    for item in query.all():
+        if item.maintenance_days_granted is not None:
+            total += item.maintenance_days_granted
+        elif item.prescribed_period_days:
+            total += min(item.prescribed_period_days, MAINTENANCE_CAP_DAYS)
+    return total
+
+
+def compute_item_max(dosage_per_day, dosage_unit, prescribed_period_days, is_maintenance, pool_days_used=0):
     """Max Limit = dosage_per_day x capped period, normalized to a standard
-    unit. Returns (max_quantity, max_quantity_unit) -- both None if there's
-    no dosage/period to compute from (a pure lab test)."""
+    unit. For a maintenance item, the period is capped not just at 90 days
+    flat but at whatever's left of the employee's shared 90-days/year pool
+    for that medicine (see maintenance_pool_days_used) -- a second or third
+    prescription for the same maintenance medicine this year only gets
+    whatever days remain, not another fresh 90. Returns (max_quantity,
+    max_quantity_unit, granted_days) -- granted_days is what was actually
+    used for this computation, for the caller to persist on
+    PrescriptionItem.maintenance_days_granted; all three are None if
+    there's no dosage/period to compute from (a pure lab test)."""
     if not dosage_per_day or not prescribed_period_days:
-        return None, None
-    days = effective_period_days(prescribed_period_days, is_maintenance)
+        return None, None, None
+    if is_maintenance:
+        remaining_pool = max(0, MAINTENANCE_CAP_DAYS - pool_days_used)
+        days = min(prescribed_period_days, remaining_pool)
+    else:
+        days = prescribed_period_days
     raw_max = dosage_per_day * days
     display_unit, converted_max = normalize_unit(dosage_unit, raw_max)
-    return converted_max, display_unit
+    return converted_max, display_unit, days
+
+
+def find_unutilized_item(employee_id, particulars):
+    """Returns the first EXISTING PrescriptionItem for this employee with
+    the SAME particulars (medicine/test name, case-insensitive) that still
+    has an unused balance (available_quantity > 0), or None. A pure lab
+    test with no dosage/period tracked (max_quantity stays None) never
+    matches here -- there's no balance concept for those.
+
+    Meant as a soft nudge, not a block: when a Preparer is about to
+    register a brand-new item for a medicine that already has leftover
+    balance sitting on an earlier prescription, they may have simply not
+    noticed it and meant to charge that one instead -- but a genuinely new
+    prescription for the same medicine (different dosage, new doctor
+    visit) is completely legitimate too, so the caller only flashes a
+    warning, same principle as find_overlapping_item and
+    maintenance_pool_days_used but softer (those two actually affect what
+    gets granted/blocked; this one only informs)."""
+    name = (particulars or "").strip().lower()
+    if not name:
+        return None
+    candidates = (
+        PrescriptionItem.query.join(Prescription)
+        .filter(
+            Prescription.employee_id == employee_id,
+            PrescriptionItem.max_quantity.isnot(None),
+            db.func.lower(PrescriptionItem.particulars) == name,
+        )
+        .all()
+    )
+    for item in candidates:
+        available = item.available_quantity
+        if available is not None and available > 0:
+            return item
+    return None
 
 
 def compute_gross_benefit(amount, discount, tax_rate):

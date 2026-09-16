@@ -75,6 +75,7 @@ ADDITIVE_COLUMNS = [
     ("payroll_batches", "cv_info_updated_at", "TIMESTAMP"),
     ("cash_advances", "liquidation_jv_updated_by_id", "INTEGER"),
     ("cash_advances", "liquidation_jv_updated_at", "TIMESTAMP"),
+    ("prescription_items", "maintenance_days_granted", "INTEGER"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

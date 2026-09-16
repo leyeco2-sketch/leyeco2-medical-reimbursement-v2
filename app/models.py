@@ -472,6 +472,17 @@ class PrescriptionItem(db.Model):
 
     max_quantity = db.Column(db.Numeric(12, 2), nullable=True)  # stored, in max_quantity_unit -- null = no limit tracked
     max_quantity_unit = db.Column(db.String(30), nullable=True)  # may differ from dosage_unit (unit conversion)
+    # Maintenance items only: how many of the employee's shared 90-days/year
+    # pool for THIS medicine (see app/prescriptions.py:maintenance_pool_days_used)
+    # were actually granted to this specific item -- distinct from
+    # prescribed_period_days (what the doctor wrote) once an earlier
+    # prescription for the same medicine, same year, already consumed part
+    # of the pool. Stored explicitly (rather than re-derived from
+    # prescribed_period_days) so a later item's pool lookup sums exactly
+    # what was granted, not what would be re-capped at a flat 90 again. None
+    # for a non-maintenance item, or one that predates this pool (falls back
+    # to min(prescribed_period_days, 90) in the pool lookup for those).
+    maintenance_days_granted = db.Column(db.Integer, nullable=True)
 
     prescription = db.relationship("Prescription", back_populates="items")
     charges = db.relationship("ClaimPrescriptionCharge", back_populates="prescription_item")

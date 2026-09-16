@@ -33,7 +33,8 @@ from app.tax import (
 )
 from app.form_numbering import assign_form_number, assign_batch_form_number, assign_liquidation_number
 from app.prescriptions import (
-    find_overlapping_item, compute_item_max, compute_gross_benefit, compute_total_gross_benefit,
+    find_overlapping_item, find_unutilized_item, maintenance_pool_days_used, compute_item_max,
+    compute_gross_benefit, compute_total_gross_benefit,
     assign_prescription_control_number, recompute_max_after_dosage_change, normalize_unit,
     correction_computation_breakdown,
 )
@@ -1204,6 +1205,7 @@ def new():
                         dosage_unit=row["dosage_unit"], prescribed_period_days=row["prescribed_period_days"],
                         is_maintenance=row["is_maintenance"], max_quantity=row["max_quantity"],
                         max_quantity_unit=row["max_quantity_unit"],
+                        maintenance_days_granted=row["maintenance_days_granted"],
                     )
                     db.session.add(item)
                     db.session.flush()  # assign item.id
@@ -1499,9 +1501,16 @@ def new():
                             except ValueError:
                                 inv_date = None
 
-                    computed_max, computed_max_unit = (None, None)
+                    computed_max, computed_max_unit, granted_days = (None, None, None)
                     if has_dosage_info:
-                        computed_max, computed_max_unit = compute_item_max(dosage_dec, unit, period_int, is_maintenance_row)
+                        pool_days_used = 0
+                        if is_maintenance_row:
+                            pool_days_used = maintenance_pool_days_used(
+                                employee.id, particulars, form.rx_date_issued.data.year,
+                            )
+                        computed_max, computed_max_unit, granted_days = compute_item_max(
+                            dosage_dec, unit, period_int, is_maintenance_row, pool_days_used,
+                        )
 
                         if is_maintenance_row:
                             overlap = find_overlapping_item(employee.id, particulars, form.rx_date_issued.data, period_int, True)
@@ -1517,6 +1526,28 @@ def new():
                                 )
                                 context = _build_workspace_context("new", claim_form_override=form)
                                 return render_template("claims/workspace.html", **context)
+                            if pool_days_used > 0:
+                                flash(
+                                    f"'{particulars}' is a maintenance medicine already registered for "
+                                    f"{employee.full_name} in {form.rx_date_issued.data.year} ({pool_days_used} day(s) "
+                                    f"already used from the shared 90-day/year pool for this medicine) -- this item "
+                                    f"was granted {granted_days or 0} of its {period_int} prescribed day(s).",
+                                    "warning",
+                                )
+
+                        # Soft nudge only -- doesn't block registering this as
+                        # a genuinely new item, just flags that an earlier
+                        # prescription for the same medicine still has
+                        # balance the Preparer may have simply not noticed.
+                        unutilized = find_unutilized_item(employee.id, particulars)
+                        if unutilized:
+                            flash(
+                                f"'{particulars}' still has an unutilized balance of "
+                                f"{unutilized.available_quantity} {unutilized.max_quantity_unit}(s) on prescription "
+                                f"{unutilized.prescription.control_number} for {employee.full_name} -- consider "
+                                "charging that existing item instead of registering a new one.",
+                                "warning",
+                            )
 
                     qty_dec = None
                     if has_dosage_info and not is_register_only:
@@ -1555,6 +1586,7 @@ def new():
                         "particulars": particulars, "dosage_per_day": dosage_dec, "dosage_unit": unit or None,
                         "prescribed_period_days": period_int, "is_maintenance": is_maintenance_row,
                         "max_quantity": computed_max, "max_quantity_unit": computed_max_unit,
+                        "maintenance_days_granted": granted_days if is_maintenance_row else None,
                         "quantity_claimed": qty_dec, "invoice_number": invoice_number,
                         "invoice_date": inv_date, "brand": brand_clean,
                         "amount": amount, "discount": discount, "gross_benefit": gross_benefit,
@@ -3193,18 +3225,46 @@ def add_prescription_item(prescription_id):
             )
             return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
 
-    max_quantity, max_quantity_unit = (None, None)
+    max_quantity, max_quantity_unit, granted_days = (None, None, None)
+    pool_days_used = 0
+    unutilized = None
     if has_dosage_info:
-        max_quantity, max_quantity_unit = compute_item_max(dosage_dec, unit, period_int, is_maintenance_row)
+        if is_maintenance_row:
+            pool_days_used = maintenance_pool_days_used(
+                prescription.employee_id, particulars, prescription.date_issued.year,
+            )
+        max_quantity, max_quantity_unit, granted_days = compute_item_max(
+            dosage_dec, unit, period_int, is_maintenance_row, pool_days_used,
+        )
+        # Soft nudge only -- checked before this new item exists, so it
+        # can't match itself.
+        unutilized = find_unutilized_item(prescription.employee_id, particulars)
 
     item = PrescriptionItem(
         prescription_id=prescription.id, particulars=particulars,
         dosage_per_day=dosage_dec, dosage_unit=unit or None,
         prescribed_period_days=period_int, is_maintenance=is_maintenance_row,
         max_quantity=max_quantity, max_quantity_unit=max_quantity_unit,
+        maintenance_days_granted=granted_days if is_maintenance_row else None,
     )
     db.session.add(item)
     db.session.commit()
+    if is_maintenance_row and pool_days_used > 0:
+        flash(
+            f"'{particulars}' is a maintenance medicine already registered for {prescription.employee.full_name} "
+            f"in {prescription.date_issued.year} ({pool_days_used} day(s) already used from the shared "
+            f"90-day/year pool for this medicine) -- this item was granted {granted_days or 0} of its "
+            f"{period_int} prescribed day(s).",
+            "warning",
+        )
+    if unutilized:
+        flash(
+            f"'{particulars}' still has an unutilized balance of {unutilized.available_quantity} "
+            f"{unutilized.max_quantity_unit}(s) on prescription {unutilized.prescription.control_number} for "
+            f"{prescription.employee.full_name} -- consider charging that existing item instead of registering "
+            "a new one.",
+            "warning",
+        )
     flash(f"'{particulars}' added to prescription {prescription.control_number or ''}.", "success")
     return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
 

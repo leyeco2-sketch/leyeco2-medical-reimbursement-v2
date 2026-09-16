@@ -796,8 +796,17 @@
           <button type="submit" class="btn btn-primary" id="payrollGenerateBtn" disabled><i class="bi bi-gear me-1"></i>Generate Payroll Batch</button>
         </div>
       </div>
-      <table class="table table-bordered bg-white">
-        <thead><tr><th style="width:3%"><input type="checkbox" id="payrollSelectAll" {{ '' if payroll_claims else 'disabled' }}></th><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Payable via Payroll</th><th>Audited By</th></tr></thead>
+      <table class="table table-bordered bg-white" id="payrollGenerateTable">
+        <thead>
+          <tr>
+            <th style="width:3%"><input type="checkbox" id="payrollSelectAll" {{ '' if payroll_claims else 'disabled' }}></th>
+            <th>Benefit<br><select class="form-select form-select-sm payroll-col-filter" data-col="1"><option value="">All</option></select></th>
+            <th>Control No.<br><select class="form-select form-select-sm payroll-col-filter" data-col="2"><option value="">All</option></select></th>
+            <th>Employee<br><select class="form-select form-select-sm payroll-col-filter" data-col="3"><option value="">All</option></select></th>
+            <th>Payable via Payroll<br><select class="form-select form-select-sm payroll-col-filter" data-col="4"><option value="">All</option></select></th>
+            <th>Audited By<br><select class="form-select form-select-sm payroll-col-filter" data-col="5"><option value="">All</option></select></th>
+          </tr>
+        </thead>
         <tbody>
         {% for c in payroll_claims %}
           <tr>
@@ -828,8 +837,17 @@
       {% for b in payroll_batches %}
         <tr>
           <td>{{ b.id }}</td>
-          <td>{{ b.period_label }}</td>
-          <td><span class="badge bg-secondary">{{ b.status }}</span></td>
+          <td>
+            {% if b.status != 'cancelled' and (current_user.role in ['payroll', 'admin', 'tax_compliance'] or current_user.has_capability('generate_payroll')) %}
+            <form method="post" action="{{ url_for('claims.update_payroll_batch_period', batch_id=b.id) }}" class="d-flex gap-1">
+              <input type="text" name="period_label" value="{{ b.period_label }}" class="form-control form-control-sm" style="min-width:140px;">
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="Save Period"><i class="bi bi-save"></i></button>
+            </form>
+            {% else %}
+            {{ b.period_label }}
+            {% endif %}
+          </td>
+          <td><span class="badge {{ 'bg-danger' if b.status == 'cancelled' else 'bg-success' if b.status == 'final' else 'bg-secondary' }}">{{ b.status }}</span></td>
           <td>{{ b.total_amount|money }}</td>
           <td>{{ b.generated_by.full_name }}</td>
           <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.payroll_detail', batch_id=b.id) }}">View</a></td>
@@ -2953,18 +2971,24 @@
   var selectAll = document.getElementById('payrollSelectAll');
   var generateBtn = document.getElementById('payrollGenerateBtn');
   var generateForm = document.getElementById('payrollGenerateForm');
+  var table = document.getElementById('payrollGenerateTable');
   if (!selectAll || !generateBtn) return;
 
   var checks = Array.prototype.slice.call(document.querySelectorAll('.payroll-claim-check'));
 
+  function visibleChecks() {
+    return checks.filter(function (c) { return c.closest('tr').style.display !== 'none'; });
+  }
+
   function refresh() {
     var checkedCount = checks.filter(function (c) { return c.checked; }).length;
     generateBtn.disabled = checkedCount === 0;
-    selectAll.checked = checkedCount > 0 && checkedCount === checks.length;
+    var visible = visibleChecks();
+    selectAll.checked = visible.length > 0 && visible.every(function (c) { return c.checked; });
   }
 
   selectAll.addEventListener('change', function () {
-    checks.forEach(function (c) { c.checked = selectAll.checked; });
+    visibleChecks().forEach(function (c) { c.checked = selectAll.checked; });
     refresh();
   });
 
@@ -2975,6 +2999,49 @@
       var checkedCount = checks.filter(function (c) { return c.checked; }).length;
       if (checkedCount === 0) e.preventDefault();
     });
+  }
+
+  // Per-column dropdown filters -- populated from whatever values are
+  // actually on the page (server-rendered, not re-fetched), so each
+  // dropdown only ever offers choices that exist right now.
+  if (table) {
+    var tbody = table.querySelector('tbody');
+    var filterSelects = Array.prototype.slice.call(table.querySelectorAll('.payroll-col-filter'));
+    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr')).filter(function (tr) {
+      return tr.children.length > 1; // excludes the "No audited claims..." placeholder row
+    });
+
+    filterSelects.forEach(function (select) {
+      var col = parseInt(select.dataset.col, 10);
+      var values = [];
+      rows.forEach(function (tr) {
+        var cell = tr.children[col];
+        var text = cell ? cell.textContent.trim() : '';
+        if (text && values.indexOf(text) === -1) values.push(text);
+      });
+      values.sort();
+      values.forEach(function (v) {
+        var opt = document.createElement('option');
+        opt.value = v;
+        opt.textContent = v;
+        select.appendChild(opt);
+      });
+      select.addEventListener('change', applyColumnFilters);
+    });
+
+    function applyColumnFilters() {
+      var active = filterSelects
+        .map(function (s) { return { col: parseInt(s.dataset.col, 10), value: s.value }; })
+        .filter(function (f) { return f.value; });
+      rows.forEach(function (tr) {
+        var match = active.every(function (f) {
+          var cell = tr.children[f.col];
+          return cell && cell.textContent.trim() === f.value;
+        });
+        tr.style.display = match ? '' : 'none';
+      });
+      refresh();
+    }
   }
 
   refresh();

@@ -2775,8 +2775,10 @@ def revert_payroll_batch(batch_id):
     approval undone, still Checker-confirmed) and out of the batch, in one
     action, instead of clicking Revert on each row in turn. Since every
     claim actually in the batch is removed, the batch itself always ends up
-    empty and is deleted -- unlike a single claim's revert, there's no
-    "recompute the remaining total" case here.
+    empty -- marked "cancelled" and kept (not deleted), so its ID/period/
+    original total stay on file as a record that it was generated and then
+    reverted, rather than silently vanishing from the Payroll Batches list
+    with no trace of why that number is missing.
 
     Same role gate as the single-claim revert's PAYROLL_GENERATED case
     (Audit/Payroll/Admin/TCO) -- Payroll is the one actually working the
@@ -2791,9 +2793,9 @@ def revert_payroll_batch(batch_id):
 
     claims = list(batch.claims)
     if not claims:
-        db.session.delete(batch)
+        batch.status = "cancelled"
         db.session.commit()
-        flash(f"Payroll Batch #{batch.id} was already empty and has been removed.", "success")
+        flash(f"Payroll Batch #{batch.id} was already empty and has been marked cancelled.", "success")
         return redirect(url_for("claims.index", tab="payroll"))
 
     reason = (request.form.get("reason") or "").strip()
@@ -2832,7 +2834,7 @@ def revert_payroll_batch(batch_id):
         claim.audited_by_id = None
         claim.audited_at = None
 
-    db.session.delete(batch)
+    batch.status = "cancelled"
 
     if other_vacated_batch_ids:
         db.session.flush()
@@ -2847,7 +2849,7 @@ def revert_payroll_batch(batch_id):
                     Decimal("0"),
                 )
             else:
-                db.session.delete(other_batch)
+                other_batch.status = "cancelled"
 
     db.session.commit()
     flash(f"Payroll Batch #{batch.id} reverted -- {len(claims)} claim(s) sent back to the Audit Queue.", "success")
@@ -4810,8 +4812,8 @@ def update_payroll_batch_cv_info(batch_id):
     batch = db.session.get(PayrollBatch, batch_id)
     if not batch:
         abort(404)
-    if batch.status == "draft":
-        flash("This batch hasn't been marked paid yet -- there's no disbursement to record.", "danger")
+    if batch.status != "final":
+        flash("This batch hasn't been marked paid -- there's no disbursement to record.", "danger")
         return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
 
     cv_number = (request.form.get("cv_number") or "").strip()
@@ -4839,6 +4841,31 @@ def update_payroll_batch_cv_info(batch_id):
     batch.cv_info_updated_at = datetime.utcnow()
     db.session.commit()
     flash("CV info saved.", "success")
+    return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+
+@claims_bp.route("/payroll/<int:batch_id>/period", methods=["POST"])
+@login_required
+@roles_required(
+    Role.PAYROLL.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value,
+    capabilities=[Capability.GENERATE_PAYROLL.value],
+)
+def update_payroll_batch_period(batch_id):
+    """Renames a batch's period label -- purely a display/grouping label
+    (see PayrollBatch.period_label), nothing is computed from it, so a typo
+    (e.g. "medical" instead of a real period like "September 2026") can be
+    fixed any time regardless of status, without needing to revert the
+    whole batch just to relabel it."""
+    batch = db.session.get(PayrollBatch, batch_id)
+    if not batch:
+        abort(404)
+    period_label = (request.form.get("period_label") or "").strip()
+    if not period_label:
+        flash("Period label cannot be blank.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    batch.period_label = period_label
+    db.session.commit()
+    flash("Period label updated.", "success")
     return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
 
 

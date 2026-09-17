@@ -345,7 +345,14 @@ def correction_computation_breakdown(correction):
     item = correction.prescription_item
     period_start = item.prescription.date_issued
     new_period = correction.new_prescribed_period_days if correction.new_prescribed_period_days is not None else item.prescribed_period_days
-    new_total_days = effective_period_days(new_period, item.is_maintenance) or 0
+    # Prefer this correction's OWN recorded new_is_maintenance, not the
+    # item's CURRENT one -- same reasoning as new_period above: if
+    # Maintenance was toggled again by a LATER correction, using the item's
+    # present-day value here would silently misrepresent an OLDER entry's
+    # own math. Falls back to the item's current value only for an entry
+    # logged before Maintenance became correctable here.
+    new_maintenance = correction.new_is_maintenance if correction.new_is_maintenance is not None else item.is_maintenance
+    new_total_days = effective_period_days(new_period, new_maintenance) or 0
     days_elapsed, days_remaining = elapsed_and_remaining_days(period_start, new_total_days, correction.effective_date)
 
     _, old_daily = normalize_unit(correction.old_dosage_unit, correction.old_dosage_per_day)

@@ -106,6 +106,12 @@ class PrescriptionDosageForm(FlaskForm):
     prescribed_period_days = IntegerField(
         "Medication Period (days)", validators=[DataRequired(), NumberRange(min=1)],
     )
+    is_maintenance = BooleanField(
+        "Maintenance Medicine",
+        description="Correcting this also re-evaluates the item's Max Limit under the new setting -- "
+                    "checking it applies the 90-day cap retroactively across the whole period, unchecking "
+                    "it removes that cap.",
+    )
     effective_date = DateField(
         "Effective Date", validators=[DataRequired()],
         description="The date the new dosage/period actually applies -- splits the period into the old "

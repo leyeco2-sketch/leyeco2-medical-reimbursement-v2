@@ -592,6 +592,14 @@ class PrescriptionCorrection(db.Model):
     old_prescribed_period_days = db.Column(db.Integer, nullable=True)
     new_prescribed_period_days = db.Column(db.Integer, nullable=True)
 
+    # Nullable for the same reason as old/new_prescribed_period_days above --
+    # entries logged before Maintenance became correctable here have
+    # neither. Correcting this re-evaluates the WHOLE period (elapsed and
+    # remaining alike) under the new setting, same principle as correcting
+    # the Medication Period itself (see recompute_max_after_dosage_change).
+    old_is_maintenance = db.Column(db.Boolean, nullable=True)
+    new_is_maintenance = db.Column(db.Boolean, nullable=True)
+
     old_max_quantity = db.Column(db.Numeric(12, 2), nullable=False)
     new_max_quantity = db.Column(db.Numeric(12, 2), nullable=False)
 

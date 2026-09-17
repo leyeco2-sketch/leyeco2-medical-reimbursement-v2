@@ -3118,6 +3118,13 @@ def update_prescription_dosage(item_id):
     if form.validate_on_submit():
         old_max = item.max_quantity
         old_period = item.prescribed_period_days
+        old_is_maintenance = item.is_maintenance
+        # recompute_max_after_dosage_change reads item.is_maintenance live
+        # (see effective_period_days there), so the new setting has to be
+        # on the object before calling it for the recompute to actually use
+        # it -- same reasoning as why prescribed_period_days is passed in
+        # rather than read from the (still-old) item.
+        item.is_maintenance = form.is_maintenance.data
         new_max, new_max_unit = recompute_max_after_dosage_change(
             item, form.dosage_per_day.data, form.dosage_unit.data.strip(),
             new_prescribed_period_days=form.prescribed_period_days.data,
@@ -3129,6 +3136,7 @@ def update_prescription_dosage(item_id):
             old_dosage_per_day=item.dosage_per_day, old_dosage_unit=item.dosage_unit,
             new_dosage_per_day=form.dosage_per_day.data, new_dosage_unit=form.dosage_unit.data.strip(),
             old_prescribed_period_days=old_period, new_prescribed_period_days=form.prescribed_period_days.data,
+            old_is_maintenance=old_is_maintenance, new_is_maintenance=form.is_maintenance.data,
             old_max_quantity=old_max or 0, new_max_quantity=new_max,
             effective_date=form.effective_date.data,
             reason=form.reason.data.strip(), corrected_by_id=current_user.id,
@@ -3140,9 +3148,13 @@ def update_prescription_dosage(item_id):
         item.max_quantity_unit = new_max_unit
 
         db.session.commit()
+        maintenance_note = ""
+        if old_is_maintenance != form.is_maintenance.data:
+            maintenance_note = f" Marked as {'maintenance' if form.is_maintenance.data else 'non-maintenance'}."
         flash(
             f"Dosage updated for {item.prescription.control_number} -- {item.particulars}, effective "
-            f"{form.effective_date.data.strftime('%Y-%m-%d')}. Max Limit adjusted to {new_max} {new_max_unit}(s).",
+            f"{form.effective_date.data.strftime('%Y-%m-%d')}. Max Limit adjusted to {new_max} {new_max_unit}(s)."
+            f"{maintenance_note}",
             "success",
         )
         return redirect(url_for("employees.detail", employee_id=item.prescription.employee_id))

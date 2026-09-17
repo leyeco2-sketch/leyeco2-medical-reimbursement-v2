@@ -51,8 +51,8 @@
             <tr>
               <td>{{ corr.corrected_at.strftime('%Y-%m-%d') if corr.corrected_at else '' }}</td>
               <td>{{ corr.effective_date.strftime('%Y-%m-%d') if corr.effective_date else '—' }}</td>
-              <td>{{ corr.old_dosage_per_day }} {{ corr.old_dosage_unit }}(s)/day{% if corr.old_prescribed_period_days %}, {{ corr.old_prescribed_period_days }}d{% endif %}</td>
-              <td>{{ corr.new_dosage_per_day }} {{ corr.new_dosage_unit }}(s)/day{% if corr.new_prescribed_period_days %}, {{ corr.new_prescribed_period_days }}d{% endif %}</td>
+              <td>{{ corr.old_dosage_per_day }} {{ corr.old_dosage_unit }}(s)/day{% if corr.old_prescribed_period_days %}, {{ corr.old_prescribed_period_days }}d{% endif %}{% if corr.old_is_maintenance is not none %}, {{ 'maintenance' if corr.old_is_maintenance else 'non-maintenance' }}{% endif %}</td>
+              <td>{{ corr.new_dosage_per_day }} {{ corr.new_dosage_unit }}(s)/day{% if corr.new_prescribed_period_days %}, {{ corr.new_prescribed_period_days }}d{% endif %}{% if corr.new_is_maintenance is not none %}, {{ 'maintenance' if corr.new_is_maintenance else 'non-maintenance' }}{% endif %}</td>
               <td>{{ '%.2f'|format(corr.old_max_quantity) }}</td>
               <td>{{ '%.2f'|format(corr.new_max_quantity) }}</td>
               <td class="text-nowrap">
@@ -110,10 +110,14 @@
           <div class="mb-2">
             {{ form.prescribed_period_days.label(class="form-label") }}
             {{ form.prescribed_period_days(class="form-control") }}
-            {% if item.is_maintenance %}
-            <div class="form-text">Maintenance item -- still capped at 90 days regardless of what's entered here.</div>
-            {% endif %}
+            <div class="form-text">Capped at 90 days if Maintenance Medicine (below) is checked, regardless of what's entered here.</div>
             {% for e in form.prescribed_period_days.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-2 form-check">
+            {{ form.is_maintenance(class="form-check-input") }}
+            {{ form.is_maintenance.label(class="form-check-label") }}
+            <div class="form-text">{{ form.is_maintenance.description }}</div>
+            {% for e in form.is_maintenance.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
           </div>
           <div class="mb-2">
             {{ form.effective_date.label(class="form-label") }}

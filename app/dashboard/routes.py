@@ -6,7 +6,7 @@ from flask_login import login_required, current_user
 
 from app.models import (
     Claim, BenefitType, ClaimStatus, CashAdvance, CashAdvanceStatus, Role, BenefitConfig,
-    BenefitAdjustment, AdjustmentStatus, User,
+    BenefitAdjustment, AdjustmentStatus, User, PayrollBatch,
 )
 from app.tax import ledger_summary_for_employee, detect_all_adjustment_gaps
 from app.utils import current_year
@@ -130,6 +130,35 @@ def index():
         if closed_claims else None
     )
 
+    # Same "filing to paid" idea as avg_processing_days above, but for a
+    # payroll batch's own Mark Paid step (generated_at -> paid_at). Filtered
+    # by the same reporting year as everything else on this page, keyed off
+    # generated_at (when the clock started) so a batch generated late one
+    # year but paid early the next still counts toward the year it began
+    # in. Broken down per Cashier below (who actually marked it paid),
+    # folded into the same Average Days per Reviewer table as an extra
+    # column rather than its own separate card.
+    payroll_batches = PayrollBatch.query.filter(
+        PayrollBatch.generated_at >= datetime(year, 1, 1),
+        PayrollBatch.generated_at < datetime(year + 1, 1, 1),
+        PayrollBatch.status == "final",
+    ).all()
+    paid_batches = [b for b in payroll_batches if b.generated_at and b.paid_at]
+
+    cash_advances = CashAdvance.query.filter(
+        CashAdvance.prepared_at >= datetime(year, 1, 1),
+        CashAdvance.prepared_at < datetime(year + 1, 1, 1),
+        CashAdvance.status == CashAdvanceStatus.LIQUIDATED.value,
+    ).all()
+    liquidated_advances = [a for a in cash_advances if a.prepared_at and a.liquidated_at]
+    avg_liquidation_turnaround_days = (
+        round(
+            sum(max(0, (a.liquidated_at - a.prepared_at).days) for a in liquidated_advances)
+            / len(liquidated_advances), 1,
+        )
+        if liquidated_advances else None
+    )
+
     # Keyed by id (not the User object) and resolved via one bulk query
     # below -- avoids an extra query per distinct reviewer (there's no
     # eager-loading on this claims query) and sidesteps relying on ORM
@@ -148,7 +177,37 @@ def index():
             entry[0] += max(0, (c.audited_at - start).days)
             entry[1] += 1
 
-    reviewer_ids = set(checker_totals) | set(auditor_totals)
+    payroll_totals = defaultdict(lambda: [0, 0])  # paid_by user id -> [total_days, count]
+    for b in paid_batches:
+        entry = payroll_totals[b.paid_by_id]
+        entry[0] += max(0, (b.paid_at - b.generated_at).days)
+        entry[1] += 1
+
+    # Preparer resubmission turnaround: for each return -> resubmit round
+    # trip logged in a claim's own correction history (return_to_preparer
+    # writes a status correction to "returned", resubmit_claim writes one
+    # FROM "returned"), the gap between the two is how long the Preparer
+    # sat on it before fixing and resending. Paired up in claim-history
+    # order (claim.corrections is already ordered by corrected_at) rather
+    # than reading Claim.returned_at directly, since that single field only
+    # ever holds the MOST RECENT return -- a claim returned/resubmitted
+    # more than once, or reverted after resubmission, would misattribute
+    # or drop earlier round trips if read that way instead.
+    resubmit_totals = defaultdict(lambda: [0, 0])  # resubmitter user id -> [total_days, count]
+    for c in claims:
+        pending_return_at = None
+        for corr in c.corrections:
+            if corr.field_changed != "status":
+                continue
+            if corr.new_value == ClaimStatus.RETURNED.value:
+                pending_return_at = corr.corrected_at
+            elif corr.old_value == ClaimStatus.RETURNED.value and pending_return_at:
+                entry = resubmit_totals[corr.corrected_by_id]
+                entry[0] += max(0, (corr.corrected_at - pending_return_at).days)
+                entry[1] += 1
+                pending_return_at = None
+
+    reviewer_ids = set(checker_totals) | set(auditor_totals) | set(payroll_totals) | set(resubmit_totals)
     reviewers_by_id = {u.id: u for u in User.query.filter(User.id.in_(reviewer_ids)).all()} if reviewer_ids else {}
 
     reviewer_processing_stats = []
@@ -158,12 +217,18 @@ def index():
             continue  # shouldn't happen (deleting a reviewer is blocked while they have checked/audited claims), but skip rather than crash on a stale reference
         checker_entry = checker_totals.get(user_id)
         auditor_entry = auditor_totals.get(user_id)
+        payroll_entry = payroll_totals.get(user_id)
+        resubmit_entry = resubmit_totals.get(user_id)
         reviewer_processing_stats.append({
             "user": user,
+            "payroll_avg_days": round(payroll_entry[0] / payroll_entry[1], 1) if payroll_entry else None,
+            "payroll_count": payroll_entry[1] if payroll_entry else 0,
             "checker_avg_days": round(checker_entry[0] / checker_entry[1], 1) if checker_entry else None,
             "checker_count": checker_entry[1] if checker_entry else 0,
             "auditor_avg_days": round(auditor_entry[0] / auditor_entry[1], 1) if auditor_entry else None,
             "auditor_count": auditor_entry[1] if auditor_entry else 0,
+            "resubmit_avg_days": round(resubmit_entry[0] / resubmit_entry[1], 1) if resubmit_entry else None,
+            "resubmit_count": resubmit_entry[1] if resubmit_entry else 0,
         })
     reviewer_processing_stats.sort(key=lambda row: row["user"].full_name)
 
@@ -294,5 +359,7 @@ def index():
         returned_claims=returned_claims,
         avg_processing_days=avg_processing_days,
         closed_claims_count=len(closed_claims),
+        avg_liquidation_turnaround_days=avg_liquidation_turnaround_days,
+        liquidated_advances_count=len(liquidated_advances),
         reviewer_processing_stats=reviewer_processing_stats,
     )

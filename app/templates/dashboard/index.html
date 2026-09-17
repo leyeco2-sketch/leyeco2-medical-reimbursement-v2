@@ -60,7 +60,7 @@
 <h5 class="fw-bold"><i class="bi bi-bell-fill me-2" style="color: var(--brand-gold);"></i>Needs Attention</h5>
 <div class="row g-3 mb-4">
   {% if 'checker_queue_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='checker') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.checker_queue_count > 0 }}">
         <div class="card-body text-center">
@@ -72,7 +72,7 @@
   </div>
   {% endif %}
   {% if 'audit_queue_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='audit') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.audit_queue_count > 0 }}">
         <div class="card-body text-center">
@@ -84,7 +84,7 @@
   </div>
   {% endif %}
   {% if 'payroll_ready_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='payroll') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.payroll_ready_count > 0 }}">
         <div class="card-body text-center">
@@ -96,7 +96,7 @@
   </div>
   {% endif %}
   {% if 'returned_for_revision_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='returned') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.returned_for_revision_count > 0 }}">
         <div class="card-body text-center">
@@ -108,7 +108,7 @@
   </div>
   {% endif %}
   {% if 'pending_liquidation_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='cash_advances') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.pending_liquidation_count > 0 }}">
         <div class="card-body text-center">
@@ -120,7 +120,7 @@
   </div>
   {% endif %}
   {% if 'adjustment_gaps_count' in needs_attention %}
-  <div class="col-md-3 col-sm-6">
+  <div class="col-lg-2 col-md-4 col-sm-6">
     <a class="text-decoration-none" href="{{ url_for('claims.index', tab='adjustments') }}">
       <div class="card kpi-card h-100 {{ 'kpi-attention' if needs_attention.adjustment_gaps_count > 0 }}">
         <div class="card-body text-center">
@@ -140,9 +140,9 @@
 </div>
 {% endif %}
 
-<!-- Charts -->
+<!-- Charts + processing time -->
 <div class="row g-3 mb-4">
-  <div class="col-lg-6">
+  <div class="col-lg-6 col-md-6">
     <div class="card h-100">
       <div class="card-body">
         <h6 class="fw-bold mb-3">Claims by Status</h6>
@@ -170,7 +170,7 @@
       </div>
     </div>
   </div>
-  <div class="col-lg-6">
+  <div class="col-lg-6 col-md-6">
     <div class="card h-100">
       <div class="card-body">
         <h6 class="fw-bold mb-3">Benefit Category Breakdown ({{ year }})</h6>
@@ -188,12 +188,8 @@
       </div>
     </div>
   </div>
-</div>
-
-<!-- Processing time -->
-<div class="row g-3 mb-4">
-  <div class="col-lg-4">
-    <div class="card h-100">
+  <div class="col-lg-4 col-md-6 d-flex flex-column gap-3">
+    <div class="card">
       <div class="card-body d-flex flex-column justify-content-center text-center">
         <div class="text-muted small text-uppercase fw-semibold mb-1">Average Processing Time</div>
         <div class="fs-2 kpi-figure">
@@ -202,16 +198,25 @@
         <div class="text-muted small">filing to paid &mdash; {{ closed_claims_count }} claim{{ 's' if closed_claims_count != 1 }} closed in {{ year }}</div>
       </div>
     </div>
+    <div class="card flex-grow-1">
+      <div class="card-body d-flex flex-column justify-content-center text-center">
+        <div class="text-muted small text-uppercase fw-semibold mb-1">Average Cash Advance Liquidation Turnaround</div>
+        <div class="fs-2 kpi-figure">
+          {% if avg_liquidation_turnaround_days is not none %}{{ avg_liquidation_turnaround_days }} <span class="fs-6 text-muted fw-normal">day{{ 's' if avg_liquidation_turnaround_days != 1 }}</span>{% else %}—{% endif %}
+        </div>
+        <div class="text-muted small">CV registered to liquidation confirmed &mdash; {{ liquidated_advances_count }} CV{{ 's' if liquidated_advances_count != 1 }} liquidated in {{ year }}</div>
+      </div>
+    </div>
   </div>
-  <div class="col-lg-8">
+  <div class="col-lg-8 col-md-12">
     <div class="card h-100">
       <div class="card-body">
         <h6 class="fw-bold mb-1">Average Days per Reviewer ({{ year }})</h6>
-        <p class="text-muted small mb-3">How long a claim typically sits with each Checker before they check it, and with each Auditor before they audit it.</p>
+        <p class="text-muted small mb-3">How long a claim typically sits with each Checker before they check it, with each Auditor before they audit it, how long a payroll batch typically sits with each Cashier before they mark it paid, and how long a disapproved claim typically sits with each Preparer before they resubmit it.</p>
         {% if reviewer_processing_stats %}
         <div class="table-responsive">
         <table class="table table-sm table-bordered mb-0">
-          <thead><tr><th>Reviewer</th><th class="text-end">As Checker</th><th class="text-end">As Audit</th></tr></thead>
+          <thead><tr><th>Reviewer</th><th class="text-end">As Checker</th><th class="text-end">As Audit</th><th class="text-end">Payroll Turnaround</th><th class="text-end">Resubmission Turnaround</th></tr></thead>
           <tbody>
           {% for row in reviewer_processing_stats %}
           <tr>
@@ -222,13 +227,19 @@
             <td class="text-end">
               {% if row.auditor_avg_days is not none %}{{ row.auditor_avg_days }} day{{ 's' if row.auditor_avg_days != 1 }} <span class="text-muted small">({{ row.auditor_count }} claim{{ 's' if row.auditor_count != 1 }})</span>{% else %}<span class="text-muted">—</span>{% endif %}
             </td>
+            <td class="text-end">
+              {% if row.payroll_avg_days is not none %}{{ row.payroll_avg_days }} day{{ 's' if row.payroll_avg_days != 1 }} <span class="text-muted small">({{ row.payroll_count }} batch{{ 'es' if row.payroll_count != 1 }})</span>{% else %}<span class="text-muted">—</span>{% endif %}
+            </td>
+            <td class="text-end">
+              {% if row.resubmit_avg_days is not none %}{{ row.resubmit_avg_days }} day{{ 's' if row.resubmit_avg_days != 1 }} <span class="text-muted small">({{ row.resubmit_count }} claim{{ 's' if row.resubmit_count != 1 }})</span>{% else %}<span class="text-muted">—</span>{% endif %}
+            </td>
           </tr>
           {% endfor %}
           </tbody>
         </table>
         </div>
         {% else %}
-        <p class="text-muted small mb-0">No claims checked or audited in {{ year }} yet.</p>
+        <p class="text-muted small mb-0">No claims checked/audited/resubmitted or payroll batches paid in {{ year }} yet.</p>
         {% endif %}
       </div>
     </div>

@@ -39,7 +39,7 @@
   </div>
   <hr>
 
-  {% set rx = claim.prescription_charges[0].prescription_item.prescription if claim.prescription_charges else None %}
+  {% set rx_list = claim.prescription_charges|map(attribute='prescription_item.prescription')|unique(attribute='id')|list if claim.prescription_charges else [] %}
   <div class="row">
     <div class="col-6">
       <h6 class="fw-bold">EMPLOYEE INFORMATION</h6>
@@ -52,9 +52,12 @@
     <div class="col-6">
       <h6 class="fw-bold">PRESCRIPTION INFORMATION</h6>
       <table class="table table-bordered table-sm print-table">
-        <tr><th style="width:40%">Control No.</th><td>{{ rx.control_number if rx else '' }}</td></tr>
-        <tr><th>Doctor's Name</th><td>{{ rx.doctor_name if rx else '' }}</td></tr>
-        <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx and rx.date_issued else '' }}</td></tr>
+        <tr><th style="width:40%">Control No.</th><th>Doctor's Name</th><th>Date Issued</th></tr>
+        {% for rx in rx_list %}
+        <tr><td>{{ rx.control_number }}</td><td>{{ rx.doctor_name }}</td><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
+        {% else %}
+        <tr><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+        {% endfor %}
       </table>
     </div>
   </div>
@@ -64,6 +67,7 @@
   {% if claim.prescription_charges %}
   <table class="table table-bordered table-sm print-table text-end">
     <tr>
+      <th class="text-start">Prescription #</th>
       <th class="text-start">Particulars</th>
       <th>Dosage/Day</th>
       <th>Period</th>
@@ -79,6 +83,7 @@
     {% for charge in claim.prescription_charges %}
     {% set item = charge.prescription_item %}
     <tr>
+      <td class="text-start">{{ item.prescription.control_number }}</td>
       <td class="text-start">{{ item.particulars }}</td>
       <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
       <td>{{ (item.prescribed_period_days ~ ' days') if item.prescribed_period_days else '—' }}</td>
@@ -103,7 +108,7 @@
     {% set total_discount = claim.prescription_charges|sum(attribute='discount') %}
     {% set total_net = total_amount - total_discount %}
     <tr class="fw-bold table-active">
-      <td class="text-start" colspan="8">TOTAL</td>
+      <td class="text-start" colspan="9">TOTAL</td>
       <td>{{ total_amount|money }}</td>
       <td>{{ total_discount|money }}</td>
       <td>{{ total_net|money }}</td>
@@ -146,7 +151,7 @@
     <div class="col-6">
       <h6 class="fw-bold">SUPPORTING DOCUMENTS</h6>
       <p class="mb-1">
-        <input type="checkbox" disabled {{ 'checked' if rx and rx.document_filename }}> Doctor's Prescription (scan/photo) on file<br>
+        <input type="checkbox" disabled {{ 'checked' if rx_list|selectattr('document_filename')|list }}> Doctor's Prescription (scan/photo) on file{% if rx_list|length > 1 %} ({{ rx_list|selectattr('document_filename')|list|length }} of {{ rx_list|length }} prescriptions){% endif %}<br>
         <input type="checkbox" disabled {{ 'checked' if claim.has_supporting_invoice }}> Invoice<br>
         <input type="checkbox" disabled {{ 'checked' if claim.has_other_documents }}> Others: <span class="print-line-inline">{{ (claim.other_documents_description or '') if claim.has_other_documents else '' }}</span>
       </p>

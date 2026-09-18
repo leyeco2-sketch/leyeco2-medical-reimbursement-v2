@@ -143,11 +143,12 @@
         <div class="card-body">
           <h6 class="fw-bold mb-2"><i class="bi bi-file-earmark-medical me-1"></i>Doctor's Prescription</h6>
           {% if claim.prescription_charges %}
-          {% set rx = claim.prescription_charges[0].prescription_item.prescription %}
+          {% set rx_list = claim.prescription_charges|map(attribute='prescription_item.prescription')|unique(attribute='id')|list %}
           <table class="table table-sm mb-2">
-            <tr><th style="width:35%">Control No.</th><td>{{ rx.control_number or '—' }}</td></tr>
-            <tr><th>Doctor's Name</th><td>{{ rx.doctor_name }}</td></tr>
-            <tr><th>Date Issued</th><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
+            <tr><th style="width:35%">Control No.</th><th>Doctor's Name</th><th>Date Issued</th></tr>
+            {% for rx in rx_list %}
+            <tr><td>{{ rx.control_number or '—' }}</td><td>{{ rx.doctor_name }}</td><td>{{ rx.date_issued.strftime('%Y-%m-%d') if rx.date_issued else '' }}</td></tr>
+            {% endfor %}
           </table>
           <p class="text-muted small">
             Particulars/Dosage/Period/Maintenance/Quantity belong to the medicine's shared Prescription Registry
@@ -158,7 +159,7 @@
           <table class="table table-sm table-bordered mb-2">
             <thead>
               <tr>
-                <th>Particulars</th><th>Dosage/Day</th><th>Period</th><th>Maint.?</th>
+                <th>Prescription #</th><th>Particulars</th><th>Dosage/Day</th><th>Period</th><th>Maint.?</th>
                 <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
                 <th style="width:11%">Invoice No.</th><th style="width:11%">Invoice Date</th><th style="width:9%">Brand</th>
                 <th style="width:9%" class="text-end">Amount</th><th style="width:9%" class="text-end">Discount</th>
@@ -168,6 +169,7 @@
             {% for charge in claim.prescription_charges %}
             {% set item = charge.prescription_item %}
             <tr>
+              <td class="text-muted small">{{ item.prescription.control_number }}</td>
               <td>{{ item.particulars }}</td>
               <td>{{ (item.dosage_per_day ~ ' ' ~ item.dosage_unit ~ '(s)') if item.dosage_per_day is not none else '—' }}</td>
               <td class="small">{{ item.prescribed_period_days ~ ' days' if item.prescribed_period_days else '—' }}</td>

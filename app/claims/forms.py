@@ -82,10 +82,10 @@ class ClaimForm(FlaskForm):
         "Amount Actually Reimbursed", validators=[Optional(), NumberRange(min=0)], places=2,
     )
 
-    # Doctor's prescription (Medical claims only). "Is Prescription new?" /
-    # "Charge to: <control number>" and every per-medicine table row (new or
-    # existing) are parsed from raw request data in claims/routes.py --
-    # rx_is_new_prescription, rx_existing_control_number, rx_item_particulars[],
+    # Doctor's prescription (Medical claims only). Every per-medicine table
+    # row -- new items being registered, or existing items (from any number
+    # of the employee's prior prescriptions) being charged -- is parsed from
+    # raw request data in claims/routes.py: rx_item_particulars[],
     # rx_item_dosage_per_day[], rx_existing_item_ids[], etc -- since the row
     # count is dynamic and dosage/period/maintenance are per medicine, not
     # per prescription. Only the header fields below (doctor + date, shared

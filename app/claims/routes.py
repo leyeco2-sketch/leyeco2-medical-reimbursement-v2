@@ -713,6 +713,13 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
                         "max_quantity": str(item.max_quantity) if item.max_quantity is not None else None,
                         "max_quantity_unit": item.max_quantity_unit or "",
                         "available_quantity": str(item.available_quantity) if item.available_quantity is not None else None,
+                        # A no-cap item (plain lab test/consultation fee, no
+                        # dosage tracking) has no available_quantity to fall
+                        # to zero once used -- this is what lets the New
+                        # Claim form's item picker tell "already claimed
+                        # once, a one-off service" apart from "never
+                        # charged yet, still worth offering" for those.
+                        "has_active_charge": any(not c.claim.is_cancelled for c in item.charges),
                     }
                     for item in rx.items
                 ],
@@ -776,8 +783,6 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             # WTForms fields -- without this they'd be silently wiped on
             # re-render, forcing everything already typed to be retyped
             # just to fix the one field that actually failed validation.
-            context["sticky_rx_is_new"] = request.form.get("rx_is_new_prescription", "yes")
-            context["sticky_rx_existing_control_number"] = request.form.get("rx_existing_control_number", "")
             context["sticky_rx_items"] = _sticky_rows(request.form, {
                 "particulars": "rx_item_particulars", "dosage_per_day": "rx_item_dosage_per_day",
                 "dosage_unit": "rx_item_dosage_unit", "prescribed_period_days": "rx_item_prescribed_period_days",
@@ -1218,23 +1223,6 @@ def new():
                         })
                 return prescription
 
-            rx_is_new = request.form.get("rx_is_new_prescription", "yes") != "no"
-            existing_control_number = (request.form.get("rx_existing_control_number") or "").strip()
-            existing_prescription = None
-
-            if not rx_is_new:
-                if not existing_control_number:
-                    flash("Select which prescription control number to charge.", "danger")
-                    context = _build_workspace_context("new", claim_form_override=form)
-                    return render_template("claims/workspace.html", **context)
-                existing_prescription = Prescription.query.filter_by(
-                    control_number=existing_control_number, employee_id=employee.id
-                ).first()
-                if not existing_prescription:
-                    flash(f"No prescription with control number {existing_control_number} found for {employee.full_name}.", "danger")
-                    context = _build_workspace_context("new", claim_form_override=form)
-                    return render_template("claims/workspace.html", **context)
-
             existing_item_ids = request.form.getlist("rx_existing_item_ids")
             existing_quantities = request.form.getlist("rx_existing_quantities")
             existing_invoice_numbers = request.form.getlist("rx_existing_invoice_number")
@@ -1248,6 +1236,17 @@ def new():
             # the actual discount, the same way it already is for new items.
             existing_discounts = request.form.getlist("rx_existing_discount")
 
+            # The same item can now appear across several rows -- multiple
+            # receipts for the same medicine in one claim (e.g. bought 10
+            # tablets on one date, 10 more on another, both against the same
+            # 30-tablet Max Limit) -- so item.available_quantity (a snapshot
+            # of what's already committed to the database) can't be checked
+            # against each row in isolation anymore; it has to be checked
+            # against the RUNNING total charged so far in this submission,
+            # or two rows could each individually pass while together
+            # over-claiming past the cap.
+            qty_charged_so_far_by_item = {}
+
             for raw_id, raw_qty, inv_no, inv_date_raw, brand, amt_raw, disc_raw in zip(
                 existing_item_ids, existing_quantities, existing_invoice_numbers,
                 existing_invoice_dates, existing_brands, existing_amounts, existing_discounts
@@ -1258,10 +1257,6 @@ def new():
                 item = db.session.get(PrescriptionItem, int(raw_id))
                 if not item or item.prescription.employee_id != employee.id:
                     flash("Select a valid prescription item for this employee.", "danger")
-                    context = _build_workspace_context("new", claim_form_override=form)
-                    return render_template("claims/workspace.html", **context)
-                if existing_prescription and item.prescription_id != existing_prescription.id:
-                    flash("Existing items charged must all belong to the selected prescription control number.", "danger")
                     context = _build_workspace_context("new", claim_form_override=form)
                     return render_template("claims/workspace.html", **context)
 
@@ -1320,14 +1315,20 @@ def new():
                         qty = None
                     if qty is not None and not qty.is_finite():
                         qty = None
-                    if not qty or qty <= 0 or qty > item.available_quantity:
+                    already_charged_this_submission = qty_charged_so_far_by_item.get(item.id, Decimal("0"))
+                    remaining_for_this_row = item.available_quantity - already_charged_this_submission
+                    if not qty or qty <= 0 or qty > remaining_for_this_row:
                         flash(
-                            f"Only {item.available_quantity} {item.max_quantity_unit}(s) remain available on "
-                            f"{item.prescription.control_number} -- {item.particulars}; {raw_qty or '0'} was requested.",
+                            f"Only {remaining_for_this_row} {item.max_quantity_unit}(s) remain available on "
+                            f"{item.prescription.control_number} -- {item.particulars}"
+                            + (f" (after {already_charged_this_submission} already charged to it earlier in this claim)"
+                               if already_charged_this_submission else "")
+                            + f"; {raw_qty or '0'} was requested.",
                             "danger",
                         )
                         context = _build_workspace_context("new", claim_form_override=form)
                         return render_template("claims/workspace.html", **context)
+                    qty_charged_so_far_by_item[item.id] = already_charged_this_submission + qty
 
                 inv_date = None
                 if (inv_date_raw or "").strip():
@@ -1369,7 +1370,7 @@ def new():
             new_brands = request.form.getlist("rx_item_brand")
             new_amounts = request.form.getlist("rx_item_amount")
             new_discounts = request.form.getlist("rx_item_discount")
-            has_new_item_rows = rx_is_new and any((p or "").strip() for p in particulars_list)
+            has_new_item_rows = any((p or "").strip() for p in particulars_list)
 
             if not rx_charges and not has_new_item_rows:
                 flash(

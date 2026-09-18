@@ -189,43 +189,32 @@
                   </div>
                 </div>
 
-                <div class="row g-2 mb-2 align-items-end">
-                  <div class="col-md-4">
-                    <label class="form-label d-block">Is Prescription New?</label>
-                    <div class="form-check form-check-inline">
-                      <input class="form-check-input" type="radio" name="rx_is_new_prescription" id="rxIsNewYes" value="yes" checked>
-                      <label class="form-check-label" for="rxIsNewYes">Yes</label>
+                <div id="rxExistingItemsSection">
+                  <h6 class="small text-uppercase text-muted fw-bold">Charge Existing Prescription Items</h6>
+                  <p class="text-muted small mb-2">
+                    Pick an item already on file for this employee (from any of their prescriptions) and add it
+                    below -- pick the same medicine again to add another receipt against it (e.g. two separate
+                    purchases against the same Max Limit). Consultation fees/lab tests already charged once, and
+                    medicines with nothing left under their cap, aren't offered again.
+                  </p>
+                  <div class="row g-2 mb-2 align-items-end">
+                    <div class="col-md-10">
+                      <label class="form-label" for="rxExistingItemPicker">Item to Charge</label>
+                      <select class="form-select" id="rxExistingItemPicker">
+                        <option value="">-- Select an employee first --</option>
+                      </select>
                     </div>
-                    <div class="form-check form-check-inline">
-                      <input class="form-check-input" type="radio" name="rx_is_new_prescription" id="rxIsNewNo" value="no">
-                      <label class="form-check-label" for="rxIsNewNo">No</label>
+                    <div class="col-md-2">
+                      <button type="button" class="btn btn-outline-secondary w-100" id="addExistingItemBtn">
+                        <i class="bi bi-plus-lg"></i> Add
+                      </button>
                     </div>
                   </div>
-                  <div class="col-md-8" id="rxChargeToGroup" style="display:none;">
-                    <label class="form-label">Charge to: Prescription Control Number</label>
-                    <select class="form-select" id="rxExistingControlNumberSelect" name="rx_existing_control_number">
-                      <option value="">-- Select a control number --</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div id="rxNewHeaderGroup" class="row g-2 mb-2">
-                  <div class="col-md-6">
-                    {{ new_claim_form.rx_doctor_name.label(class="form-label") }}
-                    {{ new_claim_form.rx_doctor_name(class="form-control", list="doctorNameSuggestions") }}
-                  </div>
-                  <div class="col-md-6">
-                    {{ new_claim_form.rx_date_issued.label(class="form-label") }}
-                    {{ new_claim_form.rx_date_issued(class="form-control") }}
-                  </div>
-                </div>
-
-                <div id="rxExistingItemsSection" style="display:none;">
-                  <h6 class="small text-uppercase text-muted fw-bold">Items on This Prescription</h6>
                   <div class="table-responsive mb-1">
                     <table class="table table-bordered bg-white table-sm" id="rxExistingItemsTable">
                       <thead>
                         <tr>
+                          <th>Prescription #</th>
                           <th>Particulars</th>
                           <th>Dosage/Day</th>
                           <th>Unit</th>
@@ -240,6 +229,7 @@
                           <th>Supplier VAT-Registered?</th>
                           <th>Senior/PWD Discount</th>
                           <th>Discount</th>
+                          <th></th>
                         </tr>
                       </thead>
                       <tbody id="rxExistingItemsTableBody"></tbody>
@@ -263,7 +253,22 @@
                 </div>
 
                 <div id="rxNewItemsSection">
-                  <h6 class="small text-uppercase text-muted fw-bold">Medicines / Lab Tests</h6>
+                  <h6 class="small text-uppercase text-muted fw-bold">Register New Prescription Items</h6>
+                  <p class="text-muted small mb-2">
+                    Only needed if this claim also introduces medicines/tests not yet on file -- leave every row
+                    below blank if you're only charging existing items above. Doctor's Name and Date Issued are
+                    required only once a row here is filled in.
+                  </p>
+                  <div id="rxNewHeaderGroup" class="row g-2 mb-2">
+                    <div class="col-md-6">
+                      {{ new_claim_form.rx_doctor_name.label(class="form-label") }}
+                      {{ new_claim_form.rx_doctor_name(class="form-control", list="doctorNameSuggestions") }}
+                    </div>
+                    <div class="col-md-6">
+                      {{ new_claim_form.rx_date_issued.label(class="form-label") }}
+                      {{ new_claim_form.rx_date_issued(class="form-control") }}
+                    </div>
+                  </div>
                   <div class="table-responsive mb-1">
                     <table class="table table-bordered bg-white table-sm" id="rxItemsTable">
                       <thead>
@@ -367,8 +372,6 @@
                repopulates the dynamic medicine/lab-test, existing-prescription-charge, and
                hospital Table of Claims rows from what was actually submitted, so a rejected
                claim doesn't have to be retyped from scratch just to fix the one bad field. #}
-            <script type="application/json" id="stickyRxIsNewData">{{ sticky_rx_is_new|default('')|tojson }}</script>
-            <script type="application/json" id="stickyRxExistingControlNumberData">{{ sticky_rx_existing_control_number|default('')|tojson }}</script>
             <script type="application/json" id="stickyRxItemsData">{{ sticky_rx_items|default([])|tojson }}</script>
             <script type="application/json" id="stickyRxExistingItemsData">{{ sticky_rx_existing_items|default([])|tojson }}</script>
             <script type="application/json" id="stickyHospitalItemsData">{{ sticky_hospital_items|default([])|tojson }}</script>
@@ -1700,13 +1703,8 @@
   // charge-to-existing-control-number), plus a live Gross Benefit total.
   // ============================================================
   var employeeSelect = document.getElementById('employee_id');
-  var rxIsNewYes = document.getElementById('rxIsNewYes');
-  var rxIsNewNo = document.getElementById('rxIsNewNo');
-  var rxChargeToGroup = document.getElementById('rxChargeToGroup');
-  var rxNewHeaderGroup = document.getElementById('rxNewHeaderGroup');
-  var rxExistingItemsSection = document.getElementById('rxExistingItemsSection');
-  var rxNewItemsSection = document.getElementById('rxNewItemsSection');
-  var rxExistingControlNumberSelect = document.getElementById('rxExistingControlNumberSelect');
+  var rxExistingItemPicker = document.getElementById('rxExistingItemPicker');
+  var addExistingItemBtn = document.getElementById('addExistingItemBtn');
   var rxExistingItemsTableBody = document.getElementById('rxExistingItemsTableBody');
   var rxItemsTableBody = document.getElementById('rxItemsTableBody');
   var addRxItemRowBtn = document.getElementById('addRxItemRowBtn');
@@ -2405,14 +2403,7 @@
   // then split jointly against ceiling and pool.
   function recomputeRxTotal() {
     if (!rxTotalDisplay || !medicalFields) return;
-    var total = 0;
-    if (rxExistingItemsSection && rxExistingItemsSection.style.display !== 'none') {
-      total += recomputeExistingItemsTotal();
-    }
-    if (rxNewItemsSection && rxNewItemsSection.style.display !== 'none') {
-      total += recomputeNewItemsTotals();
-    }
-    total = round2(total);
+    var total = round2(recomputeExistingItemsTotal() + recomputeNewItemsTotals());
     rxTotalDisplay.textContent = formatMoney(total);
 
     var rate = currentEmployeeTaxRate();
@@ -2454,46 +2445,87 @@
     if (el && val !== undefined && val !== null) el.value = val;
   }
 
-  function applyRxChargeMode() {
-    var isNew = !rxIsNewNo || !rxIsNewNo.checked;
-    if (rxChargeToGroup) rxChargeToGroup.style.display = isNew ? 'none' : '';
-    if (rxNewHeaderGroup) rxNewHeaderGroup.style.display = isNew ? '' : 'none';
-    if (rxNewItemsSection) rxNewItemsSection.style.display = isNew ? '' : 'none';
-    if (rxExistingItemsSection) rxExistingItemsSection.style.display = isNew ? 'none' : '';
-    recomputeRxTotal();
-  }
-  if (rxIsNewYes) rxIsNewYes.addEventListener('change', applyRxChargeMode);
-  if (rxIsNewNo) rxIsNewNo.addEventListener('change', applyRxChargeMode);
-
-  function refreshControlNumberOptions() {
-    if (!rxExistingControlNumberSelect) return;
+  // Populates the "Item to Charge" picker with every chargeable item across
+  // every prescription on file for the selected employee (not just one --
+  // charging across several of an employee's prescriptions in the same
+  // claim is exactly what this picker exists to allow), and clears out
+  // whatever was already charged for the previous employee. Two kinds of
+  // item are left off the picker on purpose: a capped item (a medicine)
+  // with nothing left under its Max Limit, and an uncapped item (a plain
+  // lab test/consultation fee, no dosage tracking so no balance to exhaust)
+  // that's already been charged once before -- a one-off service, not
+  // something to offer again. Everything else stays pickable more than
+  // once, since charging the same medicine via two separate receipts in
+  // one claim is exactly the point.
+  function refreshExistingItemPicker() {
+    if (!rxExistingItemPicker) return;
     var employeeId = employeeSelect ? parseInt(employeeSelect.value, 10) : NaN;
     var matches = employeePrescriptions.filter(function (rx) { return rx.employee_id === employeeId; });
-    rxExistingControlNumberSelect.innerHTML = '';
-    var placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = matches.length ? '-- Select a control number --' : '-- No prescriptions on file for this employee --';
-    rxExistingControlNumberSelect.appendChild(placeholder);
-    matches.forEach(function (rx) {
-      var opt = document.createElement('option');
-      opt.value = rx.control_number;
-      opt.textContent = rx.control_number + ' -- Dr. ' + rx.doctor_name + ' (' + rx.date_issued + ')';
-      opt.dataset.items = JSON.stringify(rx.items);
-      rxExistingControlNumberSelect.appendChild(opt);
-    });
     rxExistingItemsTableBody.innerHTML = '';
     if (rxExistingItemsDiscountTotalInput) rxExistingItemsDiscountTotalInput.value = '0.00';
+    var eligible = [];
+    matches.forEach(function (rx) {
+      rx.items.forEach(function (item) {
+        var availableQty = parseFloat(item.available_quantity);
+        var isFullyUtilized = item.max_quantity !== null && !isNaN(availableQty) && availableQty <= 0;
+        if (isFullyUtilized) return;
+        if (item.max_quantity === null && item.has_active_charge) return;
+        eligible.push({ item: item, rx: rx });
+      });
+    });
+    rxExistingItemPicker.innerHTML = '';
+    var placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = eligible.length ? '-- Select an item to charge --' : '-- No chargeable items on file for this employee --';
+    rxExistingItemPicker.appendChild(placeholder);
+    eligible.forEach(function (pair, idx) {
+      var opt = document.createElement('option');
+      opt.value = String(idx);
+      var limitText = pair.item.max_quantity === null
+        ? 'No limit'
+        : ('Avail: ' + pair.item.available_quantity + ' ' + pair.item.max_quantity_unit + '(s)');
+      opt.textContent = pair.rx.control_number + ' -- ' + pair.item.particulars + ' (' + limitText + ')';
+      opt.dataset.item = JSON.stringify(pair.item);
+      opt.dataset.rx = JSON.stringify(pair.rx);
+      rxExistingItemPicker.appendChild(opt);
+    });
     recomputeRxTotal();
   }
-  if (employeeSelect) employeeSelect.addEventListener('change', function () {
-    refreshControlNumberOptions();
-    recomputeRxTotal();
-  });
+  if (employeeSelect) employeeSelect.addEventListener('change', function () { refreshExistingItemPicker(); });
+
+  // Appends one row to the existing-items table for whatever's currently
+  // selected in the picker -- picking the same item again (after adding it
+  // once) adds a second, independent row/receipt for it, same as clicking
+  // "Add Medicine / Test" repeatedly on the new-items table below.
+  function addExistingItemRowFromPicker(prefill) {
+    if (!rxExistingItemPicker) return;
+    var opt = rxExistingItemPicker.selectedOptions[0];
+    if (!opt || !opt.dataset.item) return;
+    var item = JSON.parse(opt.dataset.item);
+    var rx = JSON.parse(opt.dataset.rx);
+    rxExistingItemsTableBody.appendChild(buildExistingItemRow(item, rx, prefill));
+    redistributeExistingDiscount();
+  }
+  if (addExistingItemBtn) addExistingItemBtn.addEventListener('click', function () { addExistingItemRowFromPicker(); });
+
+  // Looks up an item (plus its owning prescription) by id across every
+  // prescription on file, regardless of employee -- used only to restore
+  // sticky rows on a validation-failure re-render, where the item is
+  // already known to belong to the employee actually being charged.
+  function findItemAndRxById(itemId) {
+    for (var i = 0; i < employeePrescriptions.length; i++) {
+      var rx = employeePrescriptions[i];
+      for (var j = 0; j < rx.items.length; j++) {
+        if (String(rx.items[j].id) === String(itemId)) return { item: rx.items[j], rx: rx };
+      }
+    }
+    return null;
+  }
 
   // prefill (optional): the matching sticky_rx_existing_items row dict from
   // a validation-failure re-render (matched by item.id), same convention as
   // addRxItemRow's own prefill.
-  function buildExistingItemRow(item, prefill) {
+  function buildExistingItemRow(item, rx, prefill) {
     var row = document.createElement('tr');
     var dosage = item.dosage_per_day ? item.dosage_per_day : '—';
     var unit = item.dosage_unit ? (item.dosage_unit + '(s)') : '—';
@@ -2512,6 +2544,7 @@
          + (isFullyUtilized ? '<br><span class="badge text-bg-secondary">Fully Utilized</span>' : ''));
     if (isFullyUtilized) row.className = 'table-secondary';
     row.innerHTML =
+      '<td class="text-muted small">' + rx.control_number + '<br>Dr. ' + rx.doctor_name + '<br>' + rx.date_issued + '</td>' +
       '<td>' + item.particulars + '<input type="hidden" name="rx_existing_item_ids" value="' + item.id + '"></td>' +
       '<td>' + dosage + '</td>' +
       '<td>' + unit + '</td>' +
@@ -2534,7 +2567,9 @@
       '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-amount rx-amount-input rx-money-input" name="rx_existing_amount"' + (isFullyUtilized ? ' readonly title="Fully utilized -- nothing left to charge on this item."' : '') + '></td>' +
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-vat" name="rx_existing_supplier_vat_registered" value="yes"' + (isFullyUtilized ? ' disabled' : '') + ' title="Check if this item\'s supplier/pharmacy is VAT-registered (its official receipt shows a VATable Sales / VAT Amount breakdown). Only changes the math when Senior/PWD Discount is also checked -- a VAT-registered supplier makes the purchase VAT-exempt for the Senior/PWD, so the 20% discount is computed on the VAT-exclusive price instead of the invoiced amount."></td>' +
       '<td class="text-center"><input type="checkbox" class="form-check-input rx-row-scpwd" name="rx_existing_is_senior_pwd" value="yes"' + (isFullyUtilized ? ' disabled' : '') + ' title="Applies the statutory 20% Senior Citizen / PWD discount (RA 9994 / RA 10754) to this item and auto-fills the Discount cell -- uncheck to enter a discount manually instead."></td>' +
-      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"' + (isFullyUtilized ? ' readonly' : '') + '></td>';
+      '<td><input type="text" inputmode="decimal" class="form-control form-control-sm rx-row-discount rx-amount-input rx-money-input" name="rx_existing_discount" value="0.00"' + (isFullyUtilized ? ' readonly' : '') + '></td>' +
+      '<td><button type="button" class="btn btn-sm btn-outline-danger rx-remove-row"><i class="bi bi-x-lg"></i></button></td>';
+    row.querySelector('.rx-remove-row').addEventListener('click', function () { row.remove(); redistributeExistingDiscount(); });
     if (prefill && !isFullyUtilized) {
       setValue(row.querySelector('[name="rx_existing_invoice_number"]'), prefill.invoice_number);
       setValue(row.querySelector('[name="rx_existing_invoice_date"]'), prefill.invoice_date);
@@ -2544,29 +2579,6 @@
       setValue(row.querySelector('[name="rx_existing_discount"]'), prefill.discount || '0.00');
     }
     return row;
-  }
-
-  // prefillById (optional): sticky_rx_existing_items rows keyed by their own
-  // item_id, matched against each item on the now-selected prescription --
-  // used on a validation-failure re-render so switching to the sticky
-  // control number restores what was actually submitted per item instead
-  // of blank rows (see the init block below).
-  function populateExistingItemsFromSelection(prefillById) {
-    rxExistingItemsTableBody.innerHTML = '';
-    if (rxExistingItemsDiscountTotalInput) rxExistingItemsDiscountTotalInput.value = '0.00';
-    var opt = rxExistingControlNumberSelect.selectedOptions[0];
-    if (!opt || !opt.dataset.items) { recomputeRxTotal(); return; }
-    var items = [];
-    try { items = JSON.parse(opt.dataset.items) || []; } catch (e) { items = []; }
-    items.forEach(function (item) {
-      var prefill = prefillById ? prefillById[String(item.id)] : null;
-      rxExistingItemsTableBody.appendChild(buildExistingItemRow(item, prefill));
-    });
-    recomputeRxTotal();
-  }
-
-  if (rxExistingControlNumberSelect) {
-    rxExistingControlNumberSelect.addEventListener('change', function () { populateExistingItemsFromSelection(); });
   }
 
   // prefill (optional): a sticky_rx_items row dict from a validation-failure
@@ -2727,18 +2739,12 @@
       if (!el) return fallback;
       try { return JSON.parse(el.textContent); } catch (e) { return fallback; }
     }
-    var stickyRxIsNew = readStickyJson('stickyRxIsNewData', '');
-    var stickyRxExistingControlNumber = readStickyJson('stickyRxExistingControlNumberData', '');
     var stickyRxItems = readStickyJson('stickyRxItemsData', []) || [];
     var stickyRxExistingItems = readStickyJson('stickyRxExistingItemsData', []) || [];
     // A row only counts as "actually entered" if it has real content -- the
     // one all-blank starter row a fresh page load always carries shouldn't
     // count as something to restore.
     var meaningfulRxItems = stickyRxItems.filter(function (r) { return ((r.particulars || '') + '').trim() !== ''; });
-
-    if (stickyRxIsNew === 'no' && rxIsNewNo) rxIsNewNo.checked = true;
-    applyRxChargeMode();
-    refreshControlNumberOptions();
 
     if (meaningfulRxItems.length) {
       meaningfulRxItems.forEach(function (row) { addRxItemRow(row); });
@@ -2747,12 +2753,16 @@
       addRxItemRow();  // start with one blank medicine/test row so the table isn't empty
     }
 
-    if (stickyRxExistingControlNumber && rxExistingControlNumberSelect) {
-      rxExistingControlNumberSelect.value = stickyRxExistingControlNumber;
-      var existingPrefillById = {};
-      stickyRxExistingItems.forEach(function (r) { if (r.item_id) existingPrefillById[String(r.item_id)] = r; });
-      populateExistingItemsFromSelection(existingPrefillById);
-    }
+    refreshExistingItemPicker();
+    // Restored directly from the sticky rows themselves (not deduped by
+    // item id) so two receipts submitted for the same item come back as
+    // two rows, exactly as they were typed.
+    stickyRxExistingItems.forEach(function (r) {
+      if (!r.item_id) return;
+      var found = findItemAndRxById(r.item_id);
+      if (found) rxExistingItemsTableBody.appendChild(buildExistingItemRow(found.item, found.rx, r));
+    });
+    recomputeRxTotal();
 
     medicalFields.addEventListener('input', function (e) {
       var target = e.target;

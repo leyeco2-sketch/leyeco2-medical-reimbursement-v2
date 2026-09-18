@@ -2492,6 +2492,7 @@
     recomputeRxTotal();
   }
   if (employeeSelect) employeeSelect.addEventListener('change', function () { refreshExistingItemPicker(); });
+  if (employeeSelect) employeeSelect.addEventListener('change', function () { refreshAllNewItemRowMaxBenefits(); });
 
   // Appends one row to the existing-items table for whatever's currently
   // selected in the picker -- picking the same item again (after adding it
@@ -2632,9 +2633,9 @@
     tablespoon: ['ml', 15], tbsp: ['ml', 15]
   };
   var RX_MAINTENANCE_CAP_DAYS = 90;
-  function computeMaxBenefit(dosagePerDay, unit, periodDays, isMaintenance) {
+  function computeMaxBenefit(dosagePerDay, unit, periodDays, isMaintenance, poolDaysUsed) {
     if (!dosagePerDay || !periodDays) return null;
-    var days = isMaintenance ? Math.min(periodDays, RX_MAINTENANCE_CAP_DAYS) : periodDays;
+    var days = isMaintenance ? Math.min(periodDays, Math.max(0, RX_MAINTENANCE_CAP_DAYS - (poolDaysUsed || 0))) : periodDays;
     var raw = dosagePerDay * days;
     var key = (unit || '').trim().toLowerCase();
     var displayUnit = unit;
@@ -2644,6 +2645,33 @@
       value = raw * RX_UNIT_CONVERSIONS[key][1];
     }
     return { value: Math.round(value * 100) / 100, unit: displayUnit };
+  }
+  // Mirrors maintenance_pool_days_used() in app/prescriptions.py: total days
+  // already granted this year to OTHER maintenance items for this employee
+  // under the exact same particulars text (case-insensitive) -- a legacy
+  // item that predates maintenance_days_granted (still null) falls back to
+  // min(prescribed_period_days, 90), same as the server does. Only an exact
+  // text match links two items as "the same medicine" -- a differently
+  // worded name for what's really the same drug won't be found here either,
+  // same limitation the server-side computation has.
+  function maintenancePoolDaysUsedClient(employeeId, particulars, year) {
+    var name = (particulars || '').trim().toLowerCase();
+    if (!name || !year || isNaN(employeeId)) return 0;
+    var total = 0;
+    employeePrescriptions.forEach(function (rx) {
+      if (rx.employee_id !== employeeId || !rx.date_issued) return;
+      if (parseInt(rx.date_issued.slice(0, 4), 10) !== year) return;
+      rx.items.forEach(function (item) {
+        if (!item.is_maintenance) return;
+        if ((item.particulars || '').trim().toLowerCase() !== name) return;
+        var granted = item.maintenance_days_granted;
+        granted = (granted === null || granted === undefined || granted === '')
+          ? Math.min(parseInt(item.prescribed_period_days, 10) || 0, RX_MAINTENANCE_CAP_DAYS)
+          : parseFloat(granted);
+        total += granted;
+      });
+    });
+    return total;
   }
   // Qty Claimed never accepts more than the item's Maximum Benefit (new
   // items) or remaining Available balance (existing items) -- the "max"
@@ -2665,12 +2693,23 @@
     var cell = row.querySelector('.rx-max-benefit-cell');
     var qtyInput = row.querySelector('.rx-qty-input');
     if (!cell) return;
+    var particulars = row.querySelector('[name="rx_item_particulars"]').value;
     var dosage = parseFloat(row.querySelector('[name="rx_item_dosage_per_day"]').value) || 0;
     var unit = row.querySelector('[name="rx_item_dosage_unit"]').value;
     var period = parseInt(row.querySelector('[name="rx_item_prescribed_period_days"]').value, 10) || 0;
     var isMaint = row.querySelector('[name="rx_item_is_maintenance"]').value === 'yes';
-    var result = computeMaxBenefit(dosage, unit, period, isMaint);
-    cell.textContent = result ? (result.value + ' ' + (result.unit || '') + '(s)') : '—';
+    var poolDaysUsed = 0;
+    if (isMaint) {
+      var rxDateEl = document.getElementById('rx_date_issued');
+      var employeeId = employeeSelect ? parseInt(employeeSelect.value, 10) : NaN;
+      var year = rxDateEl && rxDateEl.value ? parseInt(rxDateEl.value.slice(0, 4), 10) : NaN;
+      if (!isNaN(year)) poolDaysUsed = maintenancePoolDaysUsedClient(employeeId, particulars, year);
+    }
+    var result = computeMaxBenefit(dosage, unit, period, isMaint, poolDaysUsed);
+    cell.innerHTML = result
+      ? (result.value + ' ' + (result.unit || '') + '(s)'
+         + (poolDaysUsed > 0 ? '<br><span class="small text-muted">(' + poolDaysUsed + 'd already used this year for this medicine)</span>' : ''))
+      : '—';
     if (qtyInput) {
       if (result) {
         qtyInput.max = result.value;
@@ -2681,6 +2720,10 @@
         qtyInput.removeAttribute('title');
       }
     }
+  }
+  function refreshAllNewItemRowMaxBenefits() {
+    if (!rxItemsTableBody) return;
+    Array.prototype.forEach.call(rxItemsTableBody.rows, function (row) { updateRowMaxBenefit(row); });
   }
 
   // Columns aren't drag-resizable (that broke the layout), and every field
@@ -2799,8 +2842,15 @@
       }
       var rxItemRow = target.closest ? target.closest('#rxItemsTableBody tr') : null;
       if (rxItemRow && (target.name === 'rx_item_dosage_per_day' || target.name === 'rx_item_dosage_unit'
-          || target.name === 'rx_item_prescribed_period_days')) {
+          || target.name === 'rx_item_prescribed_period_days' || target.name === 'rx_item_particulars')) {
         updateRowMaxBenefit(rxItemRow);
+      }
+      // The shared Date Prescription Issued field decides which year's
+      // maintenance pool every new-item row draws from -- typing/changing
+      // it re-checks the pool for every row already on the table, not just
+      // the one being edited.
+      if (target.id === 'rx_date_issued') {
+        refreshAllNewItemRowMaxBenefits();
       }
       autoSizeInput(target);
     });
@@ -2836,6 +2886,9 @@
       if (e.target.name === 'rx_item_is_maintenance') {
         var row = e.target.closest('tr');
         if (row) updateRowMaxBenefit(row);
+      }
+      if (e.target.id === 'rx_date_issued') {
+        refreshAllNewItemRowMaxBenefits();
       }
     });
     medicalFields.addEventListener('focusin', function (e) {

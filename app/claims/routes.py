@@ -720,6 +720,12 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
                         # once, a one-off service" apart from "never
                         # charged yet, still worth offering" for those.
                         "has_active_charge": any(not c.claim.is_cancelled for c in item.charges),
+                        # Lets the New Claim form mirror maintenance_pool_days_used()
+                        # client-side, so a new maintenance-medicine row's live
+                        # Maximum Benefit preview already reflects days used by an
+                        # existing item for the same medicine this year, instead of
+                        # only finding out once it's actually submitted.
+                        "maintenance_days_granted": item.maintenance_days_granted,
                     }
                     for item in rx.items
                 ],

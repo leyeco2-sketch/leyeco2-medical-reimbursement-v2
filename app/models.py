@@ -432,6 +432,14 @@ class Prescription(db.Model):
         cascade="all, delete-orphan", order_by="PrescriptionItem.id",
     )
 
+    @property
+    def has_active_charge(self):
+        """True if any item on this prescription has a charge on a
+        non-cancelled claim -- gates whether it can be permanently deleted
+        (see claims.delete_prescription) and whether that action is even
+        offered in the Employee Ledger."""
+        return any(not c.claim.is_cancelled for item in self.items for c in item.charges)
+
     def __repr__(self):
         return f"<Prescription {self.id} employee={self.employee_id} issued={self.date_issued}>"
 

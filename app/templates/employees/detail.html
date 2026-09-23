@@ -328,6 +328,14 @@
         <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#rxItems{{ rx.id }}">
           <i class="bi bi-pencil-square"></i> Edit Prescription
         </button>
+        {% if current_user.role in ['admin', 'tax_compliance'] and not rx.has_active_charge %}
+        <form method="post" action="{{ url_for('claims.delete_prescription', prescription_id=rx.id) }}" id="deleteRxForm{{ rx.id }}" class="d-inline">
+          <button class="btn btn-sm btn-outline-danger" type="button"
+                  onclick="if (confirm('Permanently delete prescription {{ rx.control_number }} and all {{ items|length }} of its item(s)? None have an active charge on file, so this is safe, but it cannot be undone.')) { document.getElementById('deleteRxForm{{ rx.id }}').submit(); }">
+            <i class="bi bi-trash-fill"></i> Delete
+          </button>
+        </form>
+        {% endif %}
       </td>
     </tr>
     <tr class="collapse" id="rxItems{{ rx.id }}">

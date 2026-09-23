@@ -3290,6 +3290,44 @@ def add_prescription_item(prescription_id):
     return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
 
 
+@claims_bp.route("/prescriptions/<int:prescription_id>/delete", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def delete_prescription(prescription_id):
+    """Permanently deletes a Prescription and every item on it -- only
+    allowed when none of its items have an ACTIVE charge (one on a claim
+    that isn't cancelled). An item can still carry a charge from an
+    already-cancelled claim; that charge is deleted right along with
+    everything else here, since a cancelled claim's own figures never
+    depend on its charge rows still existing (see Claim.is_cancelled use
+    throughout app/tax.py and app/prescriptions.py) -- exactly the
+    "claim was cancelled but its prescription got left behind" case this
+    exists to clean up. For correcting a still-live prescription, use
+    Update Dosage instead; this is for removing one that should never
+    have stuck around."""
+    prescription = db.session.get(Prescription, prescription_id)
+    if not prescription:
+        flash("Prescription not found.", "danger")
+        return redirect(url_for("employees.index"))
+
+    if prescription.has_active_charge:
+        flash(
+            f"{prescription.control_number} can't be deleted -- one of its items still has an active charge "
+            "on a non-cancelled claim. Cancel or correct that claim first.",
+            "danger",
+        )
+        return redirect(url_for("employees.detail", employee_id=prescription.employee_id))
+
+    employee_id = prescription.employee_id
+    control_number = prescription.control_number
+    for item in prescription.items:
+        ClaimPrescriptionCharge.query.filter_by(prescription_item_id=item.id).delete()
+    db.session.delete(prescription)  # cascades to its items, and each item's own dosage-change history
+    db.session.commit()
+    flash(f"Prescription {control_number} permanently deleted (no active charges were on file for it).", "success")
+    return redirect(url_for("employees.detail", employee_id=employee_id))
+
+
 @claims_bp.route("/prescription-corrections/<int:correction_id>/delete", methods=["POST"])
 @login_required
 def delete_prescription_correction(correction_id):

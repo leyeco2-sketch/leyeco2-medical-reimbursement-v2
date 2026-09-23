@@ -3630,7 +3630,7 @@ def checker_review(claim_id):
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
             changes = changes + row_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
-            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
                 flash(error, "danger")
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
@@ -3780,7 +3780,7 @@ def audit_review(claim_id):
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
             changes = changes + row_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
-            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
                 flash(error, "danger")
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
@@ -4387,25 +4387,41 @@ def _apply_optical_dental_charge_corrections(claim, corrected_by_id, reason):
     return [("optical_dental_table_of_claims", old_total, total)], None
 
 
-def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
+def _apply_medical_charge_corrections(claim, corrected_by_id, reason, allow_removal=False):
     """Corrects the Invoice No./Date, Brand, Amount, Discount, and Quantity
     Claimed on each of claim's EXISTING ClaimPrescriptionCharge rows,
-    matched by charge id, from Admin Edit/Checker/Audit's Doctor's
-    Prescription table. Never adds or removes a charge row, and never
-    touches the underlying PrescriptionItem's own
-    particulars/dosage/period/maintenance flag -- those are shared across
-    every claim that has ever charged (or will ever charge) this same item,
-    so correcting them here would silently ripple into other claims'
-    figures. Quantity Claimed itself lives on the charge, not the item, so
-    it's safe to correct per-claim here -- Max/Availed/Available (all
-    PrescriptionItem properties computed live from every active charge's
-    quantity_claimed) simply reflect the new figure the next time they're
-    read, no separate recompute step needed. A dosage/period correction
-    still goes through claims.update_prescription_dosage instead (Employee
-    Ledger's Prescription Registry), which is built specifically to handle
-    that shared-item correction safely with its own audit trail.
+    matched by charge id, from Admin Edit/Checker/Audit/Resubmit's Doctor's
+    Prescription table -- and, when allow_removal is True and the reviewer
+    used a row's "x" button before submitting, deletes that charge outright
+    (it simply won't be among the submitted rx_charge_id values). Gated to
+    Admin Edit/Checker/Audit specifically (not Resubmit -- see their
+    respective call sites): those three are independent reviewers striking
+    something they've judged invalid, not the Preparer editing their own
+    claim, and Resubmit's template has no "x" button to begin with, so
+    allow_removal=False there is just defense in depth against a tampered
+    submission rather than something a normal user would ever hit.
 
-    Recomputes claim.amount_claimed as the sum of the corrected charges'
+    Never ADDS a charge row -- only correcting or, where allowed, striking
+    an existing one -- and never touches the underlying PrescriptionItem's
+    own particulars/dosage/period/maintenance
+    flag -- those are shared across every claim that has ever charged (or
+    will ever charge) this same item, so correcting them here would
+    silently ripple into other claims' figures. Quantity Claimed itself
+    lives on the charge, not the item, so it's safe to correct (or remove)
+    per-claim here -- Max/Availed/Available (all PrescriptionItem
+    properties computed live from every active charge's quantity_claimed)
+    simply reflect the new figure the next time they're read, freeing up
+    whatever a struck charge had drawn on the item's Max Limit for a future
+    claim. A dosage/period correction still goes through
+    claims.update_prescription_dosage instead (Employee Ledger's
+    Prescription Registry), which is built specifically to handle that
+    shared-item correction safely with its own audit trail.
+
+    A claim must keep at least one prescription charge -- striking the last
+    one is refused; cancel the whole claim instead if every item on it
+    turned out invalid.
+
+    Recomputes claim.amount_claimed as the sum of the surviving charges'
     gross_benefit -- same reasoning as the Hospital equivalent: Admin Edit's
     top-level Amount Claimed field is a hidden input for Medical claims
     specifically so this is always what actually decides the claim's
@@ -4422,6 +4438,7 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     quantities = request.form.getlist("rx_charge_quantity_claimed")
 
     charges_by_id = {c.id: c for c in claim.prescription_charges}
+    seen_ids = set()
     updates = []
     any_change = False
 
@@ -4430,11 +4447,12 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
     ):
         charge_id_raw = (charge_id_raw or "").strip()
         if not charge_id_raw.isdigit() or int(charge_id_raw) not in charges_by_id:
-            # Every row this form renders carries its own charge's id (rows
-            # can't be added/removed here) -- an unmatched id means the
-            # submission doesn't match what's on file, so fail loudly rather
-            # than silently dropping that row's edits.
+            # Every row this form renders carries its own charge's id -- an
+            # unmatched id means the submission doesn't match what's on
+            # file, so fail loudly rather than silently dropping that row's
+            # edits.
             return None, "Could not match one of the prescription charge rows to this claim -- reload the page and try again."
+        seen_ids.add(int(charge_id_raw))
         charge = charges_by_id[int(charge_id_raw)]
         item = charge.prescription_item
 
@@ -4504,8 +4522,23 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
 
         updates.append((charge, new_invoice_number, inv_date, new_brand, amount, discount, new_gross, quantity_claimed))
 
-    if not updates:
+    removed_charges = [c for cid, c in charges_by_id.items() if cid not in seen_ids]
+
+    if removed_charges and not allow_removal:
+        # Same mismatch error as an unrecognized id above -- from
+        # Resubmit's own template, this can only happen via a tampered
+        # submission, since it never renders a way to drop a row.
+        return None, "Could not match one of the prescription charge rows to this claim -- reload the page and try again."
+
+    if not updates and not removed_charges:
         return None, "No prescription charges found to correct."
+    if not updates and removed_charges:
+        return None, (
+            "A Medical claim must keep at least one prescription item charged -- cancel the whole claim "
+            "instead if every item on it turned out invalid."
+        )
+    if removed_charges:
+        any_change = True
     if not any_change:
         return [], None
 
@@ -4522,6 +4555,16 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason):
         charge.discount = discount
         charge.gross_benefit = new_gross
         charge.quantity_claimed = quantity_claimed
+
+    for charge in removed_charges:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="prescription_charge_removed",
+            old_value=f"{charge.prescription_item.particulars} -- amount {charge.amount}, "
+                      f"prescription {charge.prescription_item.prescription.control_number}",
+            new_value="removed",
+            reason=reason, corrected_by_id=corrected_by_id,
+        ))
+        db.session.delete(charge)
 
     # Grossed up from the SUM of every charge's (amount - discount) once --
     # see compute_total_gross_benefit -- not from summing each charge's own
@@ -4699,7 +4742,7 @@ def admin_edit(claim_id):
                 return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
             changes = changes + ca_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
-            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
+            row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
                 flash(error, "danger")
                 return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)

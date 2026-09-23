@@ -172,6 +172,7 @@
                 <th class="text-end">Qty Claimed</th><th class="text-end">Max/Availed/Available</th>
                 <th style="width:11%">Invoice No.</th><th style="width:11%">Invoice Date</th><th style="width:9%">Brand</th>
                 <th style="width:9%" class="text-end">Amount</th><th style="width:9%" class="text-end">Discount</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -204,6 +205,12 @@
               <td><input type="text" class="form-control form-control-sm" name="rx_charge_brand" value="{{ charge.brand or '' }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end admin-rx-amount-input" name="rx_charge_amount" value="{{ charge.amount }}"></td>
               <td><input type="text" inputmode="decimal" class="form-control form-control-sm text-end" name="rx_charge_discount" value="{{ charge.discount }}"></td>
+              <td>
+                <button type="button" class="btn btn-sm btn-outline-danger"
+                        onclick="if (confirm('Remove {{ item.particulars|e }} ({{ item.prescription.control_number }}) from this claim? It stays on the employee\'s Prescription Registry -- only the charge on THIS claim is struck. Takes effect once this correction is saved.')) { this.closest('tr').remove(); }">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </td>
             </tr>
             {% endfor %}
             </tbody>

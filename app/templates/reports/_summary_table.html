@@ -6,7 +6,7 @@
 <p class="text-muted small">
   Every employee on file gets a row, whether or not they claimed anything this year -- a row of dashes just means
   no activity. Each benefit is its own column group. Claimed / Remaining Balance / Tax are the whole-{{ year }}-to-date
-  snapshot (same figures as the Employee Ledger; Ceiling is a fixed policy amount, shown once in the column
+  snapshot ({% if scope == 'unpaid' %}counting UNPAID claims only -- not yet paid, not cancelled -- with Remaining Balance being what's left after paid AND unpaid claims are both counted, same as the Employee Ledger{% else %}counting PAID claims only, so a claim still in Checker/Audit/Payroll isn't in these figures and isn't yet deducted from Remaining Balance{% endif %}; Ceiling is a fixed policy amount, shown once in the column
   header rather than repeated per row). Medical Allowance has no ceiling of its own, so it carries no Remaining
   Balance column.
 </p>

@@ -13,6 +13,7 @@
 
   <h4 class="text-center fw-bold mb-1">BENEFIT ACTIVITY REPORT</h4>
   <div class="text-center mb-2">
+    <strong>Claims Included:</strong> {{ scope_label }} &nbsp;&nbsp;&nbsp;
     <strong>Benefit Year:</strong> {{ year }} &nbsp;&nbsp;&nbsp;
     <strong>Period:</strong> {{ month_names[month - 1] }} {{ year }} &nbsp;&nbsp;&nbsp;
     <strong>Date Printed:</strong> {{ moment_now if moment_now else '' }}

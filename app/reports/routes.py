@@ -13,7 +13,6 @@ from app.models import (
 )
 from app.utils import roles_required, current_year
 from app.audit_trail import build_audit_trail
-from app.tax import ledger_summary_for_employee
 
 reports_bp = Blueprint("reports", __name__, url_prefix="/reports")
 
@@ -36,6 +35,23 @@ PERIOD_METRICS = ("month_benefit", "month_tax", "ytd_benefit", "ytd_tax")
 # per-type Remaining Balance -- see the Section 1 tables below.
 SHARED_GROUP_TYPES = ("medical", "hospital", "hmo_premium")
 
+# A claim counts as paid once Payroll (or a Cash Advance liquidation, for a
+# Hospital claim) has settled it -- CLOSED is the status a paid claim moves
+# on to after Admin's final review, so it's still a paid claim.
+PAID_CLAIM_STATUSES = (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value)
+
+SCOPE_LABELS = {"paid": "Paid Claims Only", "unpaid": "Unpaid Claims Only"}
+
+
+def _in_scope(claim, scope):
+    """Whether a NON-cancelled claim belongs to the paid or unpaid side of
+    the report. Unpaid is everything not yet paid and not cancelled --
+    Submitted, Checked, Audited, Payroll Generated, and Returned (sent back
+    to the Preparer, still pending) -- so paid + unpaid always adds back up
+    to every live claim."""
+    is_paid = claim.status in PAID_CLAIM_STATUSES
+    return is_paid if scope == "paid" else not is_paid
+
 
 def _parse_date(value):
     if not value:
@@ -46,7 +62,60 @@ def _parse_date(value):
         return None
 
 
-def _build_employee_benefit_matrix(year, month):
+def _scoped_ledger_by_type(employee, year, config, scope):
+    """The per-benefit-type figures (count, ceiling_consumed, tax,
+    available) for ONE side of the report -- "paid" or "unpaid" -- built
+    straight from each claim's own frozen tax_snapshot, the same figures
+    the Employee Ledger sums (ledger_summary_for_employee), just split by
+    whether the claim has been paid yet. Deliberately computed here rather
+    than by adding a filter to that function -- it feeds the Employee
+    Ledger, where every non-cancelled claim has to keep counting.
+
+    Remaining Balance ("available") differs by side: on the PAID side it's
+    the ceiling less what's actually been paid; on the UNPAID side it's the
+    ceiling less EVERYTHING committed (paid and unpaid together) -- i.e. what
+    the Employee Ledger shows as still available once pending claims are
+    counted, which is the figure that's actually useful next to them."""
+    active = [c for c in employee.claims if c.status != ClaimStatus.CANCELLED.value and not c.is_chargeable_to_office]
+    in_scope = [c for c in active if _in_scope(c, scope)]
+    used_claims = in_scope if scope == "paid" else active
+
+    def consumed(snap):
+        return snap.get("ceiling_consumed", snap.get("allowable_claim", 0.0))
+
+    by_type = {bt.value: {"count": 0, "ceiling_consumed": 0.0, "tax": 0.0, "available": None} for bt in BenefitType}
+    for c in in_scope:
+        if c.reporting_year != year:
+            continue
+        snap = c.tax_snapshot or {}
+        row = by_type[c.benefit_type]
+        row["count"] += 1
+        row["ceiling_consumed"] += consumed(snap)
+        row["tax"] += snap.get("tax_amount", 0.0)
+
+    used = {BenefitType.OPTICAL.value: 0.0, BenefitType.DENTAL.value: 0.0, "shared": 0.0}
+    for c in used_claims:
+        if c.effective_ceiling_year != year:
+            continue
+        group = "shared" if c.benefit_type in SHARED_GROUP_TYPES else c.benefit_type
+        if group in used:
+            used[group] += consumed(c.tax_snapshot or {})
+
+    ceilings = {
+        BenefitType.OPTICAL.value: (BenefitType.OPTICAL.value, float(config.optical_ceiling)),
+        BenefitType.DENTAL.value: (BenefitType.DENTAL.value, float(config.dental_ceiling)),
+    }
+    shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling)
+    for bt_value, row in by_type.items():
+        if bt_value in ceilings:
+            group, ceiling = ceilings[bt_value]
+            row["available"] = max(ceiling - used[group], 0.0)
+        elif bt_value in SHARED_GROUP_TYPES:
+            row["available"] = max(shared_ceiling - used["shared"], 0.0)
+    return by_type
+
+
+def _build_employee_benefit_matrix(year, month, scope="paid"):
     """Pivoted version of the benefit summary: one row per employee, with
     every benefit type getting its own column group -- rather than one row
     per (employee, benefit type). Every type is always a column, whether or
@@ -54,14 +123,19 @@ def _build_employee_benefit_matrix(year, month):
     already applied to employee rows below (a zero-activity employee still
     gets a row of dashes rather than being left off entirely).
 
-    Claimed/Remaining Balance/Tax are the whole-year snapshot (same figures
-    as the Employee Ledger, via ledger_summary_for_employee's frozen
-    per-claim tax_snapshot data); Ceiling is constant per benefit type/year
+    Claimed/Remaining Balance/Tax are the whole-year snapshot (the Employee
+    Ledger's own figures, from each claim's frozen tax_snapshot, split by
+    paid/unpaid -- see _scoped_ledger_by_type); Ceiling is constant per benefit type/year
     (a policy figure, not employee-specific) so it's returned once per
     active type rather than repeated on every row. Month/Year-to-Date
     figures are summed straight from each claim's own frozen tax_snapshot,
     filtered by the calendar month it was actually filed in (prepared_at) --
     'To Date' means January through the selected month, inclusive.
+
+    scope ("paid", the default, or "unpaid") restricts every figure -- the
+    snapshot AND the month/year-to-date columns -- to claims on that side of
+    payment (see PAID_CLAIM_STATUSES / _in_scope); cancelled claims are never
+    included either way.
 
     Returns (active_types, employee_rows, grand_total, config, shared_ceiling):
     - active_types: ordered list of {value, label, ceiling} dicts, in the
@@ -111,11 +185,11 @@ def _build_employee_benefit_matrix(year, month):
     employee_rows = []
 
     for employee in employees:
-        summary = ledger_summary_for_employee(employee, year, config)
-        by_type_summary = summary["by_type"]
+        by_type_summary = _scoped_ledger_by_type(employee, year, config, scope)
         year_claims = [
             c for c in employee.claims
             if c.reporting_year == year and c.status != ClaimStatus.CANCELLED.value and c.prepared_at
+            and _in_scope(c, scope)
         ]
 
         employee_by_type = {}
@@ -339,19 +413,35 @@ def _report_year_month():
     return year, month
 
 
+def _report_scope():
+    """'paid' (the default -- Benefit Summary/Activity count only paid
+    claims) or 'unpaid' (via ?scope=unpaid -- the Paid & Unpaid Claims
+    Report's second section)."""
+    return "unpaid" if request.args.get("scope") == "unpaid" else "paid"
+
+
 REPORT_TYPES = {
     "summary": "Benefit Summary Report",
     "activity": "Benefit Activity Report",
+    "all": "Paid & Unpaid Claims Report",
     "adjustments": "Adjustments & Excess Benefit Claims Report",
 }
 REPORT_TYPE_DESCRIPTIONS = {
     "summary": (
-        "One row per employee, one column group per benefit type actually used that year -- claimed amount, "
-        "remaining balance, and tax. A year-end balance sheet, not an activity log."
+        "PAID claims only. One row per employee, one column group per benefit type actually used that year -- "
+        "claimed amount, remaining balance (the ceiling less what's been paid), and tax. A year-end balance "
+        "sheet, not an activity log."
     ),
     "activity": (
-        "The selected month's and year-to-date totals, combined across every benefit type, one row per employee -- "
-        "this month's transactions plus a running year-to-date total."
+        "PAID claims only. The selected month's and year-to-date totals, combined across every benefit type, "
+        "one row per employee -- this month's transactions plus a running year-to-date total."
+    ),
+    "all": (
+        "Paid and unpaid benefits presented separately. PAID = claims Payroll (or a Cash Advance liquidation) has "
+        "settled; UNPAID = every claim still moving through Submitted, Checker, Audit, Payroll, or sent back to the "
+        "Preparer. Each side gets its own per-type claimed/balance/tax snapshot and month/year-to-date totals, so "
+        "the two can be printed or exported on their own. On the Unpaid side, Remaining Balance is what's left "
+        "after paid AND unpaid claims are both counted, same as the Employee Ledger."
     ),
     "adjustments": (
         "Every claim that posted more than its ceiling allowed for the year, tagged Reimbursed / Tax-Corrected / "
@@ -364,16 +454,30 @@ REPORT_TYPE_DESCRIPTIONS = {
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary():
+    return _render_benefit_hub("summary")
+
+
+@reports_bp.route("/paid-and-unpaid")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def paid_and_unpaid():
+    """Sidebar entry point for the Paid & Unpaid Claims Report -- the same
+    Reports hub as employee_benefit_summary, just defaulting its Report
+    selector to that report instead of Benefit Summary."""
+    return _render_benefit_hub("all")
+
+
+def _render_benefit_hub(default_report_type):
     """Doubles as the Reports hub: a Report Type selector lets Preparer/
-    Audit/Payroll/Admin/TCO switch between the three benefit reports
+    Audit/Payroll/Admin/TCO switch between the benefit reports
     without leaving this page, generating whichever one's selected into
-    the Report Preview below -- Year (and, for Activity only, Month) drive
-    it the same way each report's own standalone page always has.
+    the Report Preview below -- Year (and, for Activity/Paid & Unpaid, Month)
+    drive it the same way each report's own standalone page always has.
     Adjustments & Excess stays Admin/TCO-only regardless of what's
     requested here, same restriction as its own direct route."""
     year, month = _report_year_month()
     is_admin_or_tco = current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
-    report_type = request.args.get("report_type", "summary")
+    report_type = request.args.get("report_type", default_report_type)
     if report_type not in REPORT_TYPES or (report_type == "adjustments" and not is_admin_or_tco):
         report_type = "summary"
 
@@ -390,11 +494,36 @@ def employee_benefit_summary():
             adjustments=adjustments, adjustment_totals=adjustment_totals,
         )
     else:
-        active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
-        context.update(
-            active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
-            shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
-        )
+        if report_type == "all":
+            active_types, paid_rows, paid_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month, "paid")
+            _t, unpaid_rows, unpaid_total, _c, _s = _build_employee_benefit_matrix(year, month, "unpaid")
+            sections = []
+            for scope, rows, total in (("paid", paid_rows, paid_total), ("unpaid", unpaid_rows, unpaid_total)):
+                overall = total.get("_overall", {})
+                sections.append({
+                    "scope": scope, "label": SCOPE_LABELS[scope], "employee_rows": rows, "grand_total": total,
+                    "claim_count": sum(v["claim_count"] for r in rows for v in r["by_type"].values()),
+                    "claimed": overall.get("claimed", 0.0), "tax": overall.get("tax", 0.0),
+                })
+            context.update(
+                active_types=active_types, config=config, shared_ceiling=shared_ceiling,
+                shared_group_types=SHARED_GROUP_TYPES, sections=sections,
+                combined={
+                    "claim_count": sum(sec["claim_count"] for sec in sections),
+                    "claimed": sum(sec["claimed"] for sec in sections),
+                    "tax": sum(sec["tax"] for sec in sections),
+                },
+            )
+        else:
+            scope = "paid"
+            active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(
+                year, month, scope,
+            )
+            context.update(
+                active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
+                shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
+                scope=scope, scope_label=SCOPE_LABELS[scope],
+            )
     return render_template("reports/employee_benefit_summary.html", **context)
 
 
@@ -403,13 +532,17 @@ def employee_benefit_summary():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary_print():
     year, month = _report_year_month()
-    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    scope = _report_scope()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(
+        year, month, scope,
+    )
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
     return render_template(
         "reports/employee_benefit_summary_print.html",
         active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
         shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
         year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+        scope=scope, scope_label=SCOPE_LABELS[scope],
     )
 
 
@@ -422,11 +555,15 @@ def employee_benefit_activity():
     combined, one row per employee, as its own focused report rather than a
     second table stacked under the by-type snapshot."""
     year, month = _report_year_month()
-    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    scope = _report_scope()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(
+        year, month, scope,
+    )
     return render_template(
         "reports/employee_benefit_activity.html",
         employee_rows=employee_rows, grand_total=grand_total, config=config,
         year=year, month=month, month_names=MONTH_NAMES,
+        scope=scope, scope_label=SCOPE_LABELS[scope],
     )
 
 
@@ -435,12 +572,16 @@ def employee_benefit_activity():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_activity_print():
     year, month = _report_year_month()
-    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    scope = _report_scope()
+    active_types, employee_rows, grand_total, config, shared_ceiling = _build_employee_benefit_matrix(
+        year, month, scope,
+    )
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
     return render_template(
         "reports/employee_benefit_activity_print.html",
         employee_rows=employee_rows, grand_total=grand_total, config=config,
         year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+        scope=scope, scope_label=SCOPE_LABELS[scope],
     )
 
 
@@ -449,7 +590,10 @@ def employee_benefit_activity_print():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_activity_csv():
     year, month = _report_year_month()
-    _active_types, employee_rows, grand_total, _config, _shared_ceiling = _build_employee_benefit_matrix(year, month)
+    scope = _report_scope()
+    _active_types, employee_rows, grand_total, _config, _shared_ceiling = _build_employee_benefit_matrix(
+        year, month, scope,
+    )
     month_label = MONTH_NAMES[month - 1]
 
     buffer = io.StringIO()
@@ -474,7 +618,7 @@ def employee_benefit_activity_csv():
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=employee_benefit_activity_{year}_{month:02d}.csv"},
+        headers={"Content-Disposition": f"attachment; filename=employee_benefit_activity_{year}_{month:02d}_{scope}.csv"},
     )
 
 
@@ -483,7 +627,10 @@ def employee_benefit_activity_csv():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary_csv():
     year, month = _report_year_month()
-    active_types, employee_rows, grand_total, _config, shared_ceiling = _build_employee_benefit_matrix(year, month)
+    scope = _report_scope()
+    active_types, employee_rows, grand_total, _config, shared_ceiling = _build_employee_benefit_matrix(
+        year, month, scope,
+    )
     month_label = MONTH_NAMES[month - 1]
 
     buffer = io.StringIO()
@@ -565,7 +712,7 @@ def employee_benefit_summary_csv():
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=employee_benefit_summary_{year}_{month:02d}.csv"},
+        headers={"Content-Disposition": f"attachment; filename=employee_benefit_summary_{year}_{month:02d}_{scope}.csv"},
     )
 
 

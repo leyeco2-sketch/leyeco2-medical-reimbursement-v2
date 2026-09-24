@@ -5,10 +5,12 @@
   <h3 class="fw-bold"><i class="bi bi-bar-chart-fill me-2"></i>{{ report_types[report_type] }}</h3>
   <div>
     {% if report_type == 'summary' %}
-    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month) }}" target="_blank">
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month, scope=scope) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month, scope=scope) }}"><i class="bi bi-download"></i> Export CSV</a>
+    {% elif report_type == 'all' %}
+    {# Paid and Unpaid each have their own Printable Form/CSV, right beside their section below #}
     {% elif report_type == 'activity' %}
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
@@ -29,6 +31,7 @@
     <select name="report_type" id="reportTypeSelect" class="form-select form-select-sm" style="width:auto">
       <option value="summary" {{ 'selected' if report_type == 'summary' else '' }}>Benefit Summary Report</option>
       <option value="activity" {{ 'selected' if report_type == 'activity' else '' }}>Benefit Activity Report</option>
+      <option value="all" {{ 'selected' if report_type == 'all' else '' }}>Paid &amp; Unpaid Claims Report</option>
       {% if is_admin_or_tco %}
       <option value="adjustments" {{ 'selected' if report_type == 'adjustments' else '' }}>Adjustments &amp; Excess Benefit Claims Report</option>
       {% endif %}
@@ -38,7 +41,7 @@
     <label class="form-label mb-0">Year</label>
     <input type="number" name="year" class="form-control form-control-sm" style="width:110px" value="{{ year }}">
   </div>
-  <div class="col-auto" id="monthFieldCol" style="{{ 'display:none;' if report_type != 'activity' else '' }}">
+  <div class="col-auto" id="monthFieldCol" style="{{ 'display:none;' if report_type not in ('activity', 'all') else '' }}">
     <label class="form-label mb-0">Month</label>
     <select name="month" class="form-select form-select-sm" style="width:auto">
       {% for m in month_names %}
@@ -58,11 +61,59 @@
   {% elif report_type == 'activity' %}
   For the per-type claimed/balance/tax snapshot, switch Report above to Benefit Summary.
   {% endif %}
+  {% if report_type in ('summary', 'activity') %}
+  To see unpaid claims too, switch Report above to Paid &amp; Unpaid Claims.
+  {% endif %}
 </p>
 
 <div id="reportPreview">
 {% if report_type == 'activity' %}
 {% include "reports/_activity_table.html" %}
+{% elif report_type == 'all' %}
+{% if not config %}
+<div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
+{% else %}
+<table class="table table-bordered table-sm bg-white mb-2" style="max-width:640px">
+  <thead>
+    <tr class="text-center"><th class="text-start">{{ year }} at a glance</th><th>Claims</th><th>Total Benefit Claimed</th><th>Total Tax</th></tr>
+  </thead>
+  <tbody>
+  {% for sec in sections %}
+    <tr>
+      <th class="text-start">{{ 'Paid' if sec.scope == 'paid' else 'Unpaid' }}</th>
+      <td class="text-end">{{ sec.claim_count }}</td>
+      <td class="text-end">{{ sec.claimed|money }}</td>
+      <td class="text-end">{{ sec.tax|money }}</td>
+    </tr>
+  {% endfor %}
+    <tr class="table-active fw-bold">
+      <th class="text-start">Total (Paid + Unpaid)</th>
+      <td class="text-end">{{ combined.claim_count }}</td>
+      <td class="text-end">{{ combined.claimed|money }}</td>
+      <td class="text-end">{{ combined.tax|money }}</td>
+    </tr>
+  </tbody>
+</table>
+{% for sec in sections %}
+{% with employee_rows=sec.employee_rows, grand_total=sec.grand_total, scope=sec.scope %}
+<div class="d-flex justify-content-between align-items-center border-bottom border-2 pb-1 mt-4 mb-2">
+  <h4 class="fw-bold mb-0">
+    <span class="badge {{ 'bg-success' if sec.scope == 'paid' else 'bg-warning text-dark' }} me-2">{{ 'PAID' if sec.scope == 'paid' else 'UNPAID' }}</span>{{ 'Paid Benefits' if sec.scope == 'paid' else 'Unpaid Benefits' }}
+  </h4>
+  <div>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month, scope=sec.scope) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month, scope=sec.scope) }}"><i class="bi bi-download"></i> Export CSV</a>
+  </div>
+</div>
+<h6 class="fw-bold">Annual Claimed / Balance / Tax Snapshot</h6>
+{% include "reports/_summary_table.html" %}
+<h6 class="fw-bold mt-3">{{ month_names[month - 1] }} and Year-to-Date Activity</h6>
+{% include "reports/_activity_table.html" %}
+{% endwith %}
+{% endfor %}
+{% endif %}
 {% elif report_type == 'adjustments' %}
 {% include "reports/_adjustments_table.html" %}
 {% else %}
@@ -78,7 +129,7 @@
   var monthFieldCol = document.getElementById('monthFieldCol');
   if (!reportTypeSelect || !monthFieldCol) return;
   reportTypeSelect.addEventListener('change', function () {
-    monthFieldCol.style.display = reportTypeSelect.value === 'activity' ? '' : 'none';
+    monthFieldCol.style.display = (reportTypeSelect.value === 'activity' || reportTypeSelect.value === 'all') ? '' : 'none';
   });
 })();
 </script>

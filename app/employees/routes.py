@@ -280,6 +280,55 @@ def _apply_adjustments_to_ledger(ledger, adjustments):
             sg_bucket["net_adjusted"] = round(sg_bucket["net_adjusted"] + net_delta, 2)
 
 
+def _money(value):
+    return f"{value:,.2f}" if value is not None else ""
+
+
+def _medicine_search_data(prescription_groups):
+    """One plain dict per prescription item (with every charge ever made
+    against it) for the Prescription Registry's Search Medicine box, which
+    filters and groups them client-side by medicine name. Available/Fully
+    Claimed come straight from PrescriptionItem (charges on a cancelled
+    claim never count, same as everywhere else); cancelled claims' charges
+    are still listed in the history, flagged by their claim status, so the
+    full trail is visible. Only display strings/URLs -- the page builds its
+    markup with textContent, never innerHTML."""
+    data = []
+    for rx, items in prescription_groups:
+        for item in items:
+            charges = []
+            for charge in sorted(item.charges, key=lambda c: (c.claim.prepared_at or datetime.min, c.id), reverse=True):
+                claim = charge.claim
+                charges.append({
+                    "claim_url": url_for("claims.detail", claim_id=claim.id),
+                    "form_number": claim.form_number or f"#{claim.id}",
+                    "status": claim.status,
+                    "filed": claim.prepared_at.strftime("%Y-%m-%d") if claim.prepared_at else "",
+                    "invoice_number": charge.invoice_number or "",
+                    "invoice_date": charge.invoice_date.strftime("%Y-%m-%d") if charge.invoice_date else "",
+                    "brand": charge.brand or "",
+                    "quantity": str(charge.quantity_claimed) if charge.quantity_claimed is not None else "",
+                    "amount": _money(charge.amount),
+                })
+            available = item.available_quantity
+            data.append({
+                "particulars": item.particulars,
+                "control_number": rx.control_number or "",
+                "date_issued": rx.date_issued.strftime("%Y-%m-%d") if rx.date_issued else "",
+                "dosage": (f"{item.dosage_per_day} {item.dosage_unit}(s)/day" if item.dosage_per_day is not None else ""),
+                "period": (f"{item.prescribed_period_days} days" if item.prescribed_period_days else ""),
+                "is_maintenance": bool(item.is_maintenance),
+                "unit": item.max_quantity_unit or "",
+                "max_quantity": _money(item.max_quantity),
+                "availed": _money(item.availed_quantity),
+                "available": _money(available),
+                "has_limit": item.max_quantity is not None,
+                "fully_claimed": item.max_quantity is not None and available is not None and available <= 0,
+                "charges": charges,
+            })
+    return data
+
+
 @employees_bp.route("/<int:employee_id>")
 @login_required
 def detail(employee_id):
@@ -322,6 +371,7 @@ def detail(employee_id):
         .all()
     )
     prescription_groups = [(rx, rx.items) for rx in prescriptions if rx.items]
+    medicine_search_data = _medicine_search_data(prescription_groups)
     can_delete = not any(_employee_history_counts(employee, prescriptions=prescriptions))
 
     # Scoped to whatever claims are already showing in Claim History above
@@ -376,6 +426,7 @@ def detail(employee_id):
         history=history,
         config=config,
         prescription_groups=prescription_groups,
+        medicine_search_data=medicine_search_data,
         can_delete=can_delete,
         office_charged_claims=office_charged_claims,
         adjustments=adjustments,

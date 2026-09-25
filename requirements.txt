@@ -1,5 +1,10 @@
 Flask==3.0.3
 Flask-SQLAlchemy==3.1.1
+# Pinned below 2.1: SQLAlchemy 2.1 makes a bare postgresql:// URL load the
+# psycopg (v3) driver instead of psycopg2, which crashed every Vercel function
+# at startup the first time a fresh build resolved it. Flask-SQLAlchemy 3.1.1
+# leaves SQLAlchemy unpinned, so it has to be pinned here.
+SQLAlchemy==2.0.51
 Flask-Login==0.6.3
 Flask-WTF==1.2.1
 Flask-Migrate==4.0.7

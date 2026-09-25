@@ -4,6 +4,21 @@ BASE_DIR = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
 INSTANCE_DIR = os.path.join(BASE_DIR, "instance")
 
 
+def _database_url():
+    """DATABASE_URL, with a bare postgres:// / postgresql:// URL rewritten to
+    name the psycopg2 driver explicitly. SQLAlchemy 2.1 changed what a bare
+    postgresql:// means -- from psycopg2 to psycopg (v3), which isn't
+    installed here -- so the first Vercel build to resolve 2.1 crashed every
+    function at startup (ModuleNotFoundError: psycopg) while builds made
+    before it kept working. Spelling the driver out keeps the app on
+    psycopg2 whichever SQLAlchemy version gets installed."""
+    url = os.environ.get("DATABASE_URL", f"sqlite:///{os.path.join(INSTANCE_DIR, 'reimbursement.db')}")
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg2://" + url[len(prefix):]
+    return url
+
+
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-key-change-me")
     # Authorizes the one-time /auth/setup page that creates the database
@@ -11,9 +26,7 @@ class Config:
     # app/auth/routes.py). Unset locally on purpose -- local dev already has
     # a database and doesn't need this route to do anything.
     SETUP_TOKEN = os.environ.get("SETUP_TOKEN")
-    SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "DATABASE_URL", f"sqlite:///{os.path.join(INSTANCE_DIR, 'reimbursement.db')}"
-    )
+    SQLALCHEMY_DATABASE_URI = _database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Neon (and serverless Postgres generally) suspends idle connections --
     # and, on autoscaling tiers, the whole compute instance -- on its own

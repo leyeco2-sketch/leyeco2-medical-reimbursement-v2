@@ -1,0 +1,49 @@
+{# The "Claims to Include" box on the Benefit Summary / Benefit Activity reports: one row per benefit
+   (plus an All Benefits row that ticks a whole column), one checkbox column for Unpaid claims and one
+   for Paid claims. Submitted with the surrounding filter form as selection=1&paid=<benefit>&unpaid=<benefit>...
+   -- see _report_selection in app/reports/routes.py. Needs: benefit_options, selection. #}
+<input type="hidden" name="selection" value="1">
+<label class="form-label mb-0 d-block">Claims to Include</label>
+<table class="table table-sm table-bordered bg-white mb-0 claim-selection-table" style="width:auto">
+  <thead>
+    <tr class="text-center">
+      <th class="text-start">Benefit</th>
+      <th>Unpaid</th>
+      <th>Paid</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr class="table-active fw-bold">
+      <td>All Benefits</td>
+      <td class="text-center"><input type="checkbox" class="form-check-input" id="selAllUnpaid" aria-label="All benefits, Unpaid claims"></td>
+      <td class="text-center"><input type="checkbox" class="form-check-input" id="selAllPaid" aria-label="All benefits, Paid claims"></td>
+    </tr>
+    {% for opt in benefit_options %}
+    <tr>
+      <td>{{ opt.label }}</td>
+      <td class="text-center"><input type="checkbox" class="form-check-input sel-unpaid" name="unpaid" value="{{ opt.value }}" {{ 'checked' if selection[opt.value]['unpaid'] else '' }} aria-label="{{ opt.label }}, Unpaid claims"></td>
+      <td class="text-center"><input type="checkbox" class="form-check-input sel-paid" name="paid" value="{{ opt.value }}" {{ 'checked' if selection[opt.value]['paid'] else '' }} aria-label="{{ opt.label }}, Paid claims"></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<script>
+(function () {
+  ['Paid', 'Unpaid'].forEach(function (side) {
+    var master = document.getElementById('selAll' + side);
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('.sel-' + side.toLowerCase()));
+    if (!master || !boxes.length) return;
+    function sync() {
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      master.checked = n === boxes.length;
+      master.indeterminate = n > 0 && n < boxes.length;
+    }
+    master.addEventListener('change', function () {
+      boxes.forEach(function (b) { b.checked = master.checked; });
+      sync();
+    });
+    boxes.forEach(function (b) { b.addEventListener('change', sync); });
+    sync();
+  });
+})();
+</script>

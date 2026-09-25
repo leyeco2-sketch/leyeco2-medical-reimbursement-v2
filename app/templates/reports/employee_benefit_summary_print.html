@@ -3,7 +3,7 @@
 
 {% block content %}
 <div class="no-print d-flex justify-content-between align-items-center mb-3">
-  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary', year=year, month=month) }}"><i class="bi bi-arrow-left"></i> Back to Report</a>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary', year=year, month=month, **sel_params) }}"><i class="bi bi-arrow-left"></i> Back to Report</a>
   <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
 </div>
 

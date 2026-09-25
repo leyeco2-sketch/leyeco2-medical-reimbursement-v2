@@ -4,15 +4,15 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="fw-bold"><i class="bi bi-graph-up me-2"></i>Benefit Activity Report</h3>
   <div>
-    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month, scope=scope) }}" target="_blank">
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month, **sel_params) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month, scope=scope) }}"><i class="bi bi-download"></i> Export CSV</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month, **sel_params) }}"><i class="bi bi-download"></i> Export CSV</a>
   </div>
 </div>
 <p class="text-muted small mb-2">
   <strong>{{ scope_label }}.</strong> The selected month's and year-to-date totals, combined across every benefit type -- for the per-type
-  claimed/balance/tax snapshot, see the <a href="{{ url_for('reports.employee_benefit_summary', year=year, month=month) }}">Benefit Summary Report</a>.
+  claimed/balance/tax snapshot, see the <a href="{{ url_for('reports.employee_benefit_summary', year=year, month=month, **sel_params) }}">Benefit Summary Report</a>.
 </p>
 
 <form method="get" class="row g-2 align-items-end mb-3">
@@ -27,6 +27,9 @@
       <option value="{{ loop.index }}" {{ 'selected' if loop.index == month else '' }}>{{ m }}</option>
       {% endfor %}
     </select>
+  </div>
+  <div class="col-12">
+    {% include "reports/_claim_selection.html" %}
   </div>
   <div class="col-auto">
     <button type="submit" class="btn btn-primary btn-sm">Filter</button>

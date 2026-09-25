@@ -5,17 +5,17 @@
   <h3 class="fw-bold"><i class="bi bi-bar-chart-fill me-2"></i>{{ report_types[report_type] }}</h3>
   <div>
     {% if report_type == 'summary' %}
-    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month, scope=scope) }}" target="_blank">
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month, **sel_params) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month, scope=scope) }}"><i class="bi bi-download"></i> Export CSV</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month, **sel_params) }}"><i class="bi bi-download"></i> Export CSV</a>
     {% elif report_type == 'all' %}
     {# Paid and Unpaid each have their own Printable Form/CSV, right beside their section below #}
     {% elif report_type == 'activity' %}
-    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month) }}" target="_blank">
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_activity_print', year=year, month=month, **sel_params) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month) }}"><i class="bi bi-download"></i> Export CSV</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_activity_csv', year=year, month=month, **sel_params) }}"><i class="bi bi-download"></i> Export CSV</a>
     {% else %}
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.adjustments_and_excess_print', year=year) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
@@ -49,6 +49,9 @@
       {% endfor %}
     </select>
   </div>
+  <div class="col-12" id="claimSelectionCol" style="{{ 'display:none;' if report_type not in ('summary', 'activity') else '' }}">
+    {% include "reports/_claim_selection.html" %}
+  </div>
   <div class="col-auto">
     <button type="submit" class="btn btn-primary btn-sm">Generate</button>
   </div>
@@ -56,13 +59,17 @@
 
 <p class="text-muted small mb-3">
   <strong>Report Description:</strong> {{ report_description }}
+  {% if report_type in ('summary', 'activity') %}
+  <br><strong>Claims Included:</strong> {{ scope_label }}{% if scope_label == 'No claims selected' %} -- tick Unpaid and/or Paid for at least one benefit above, then Generate.{% endif %}
+  {% endif %}
   {% if report_type == 'summary' %}
   For month/year-to-date activity, switch Report above to Benefit Activity.
   {% elif report_type == 'activity' %}
   For the per-type claimed/balance/tax snapshot, switch Report above to Benefit Summary.
   {% endif %}
   {% if report_type in ('summary', 'activity') %}
-  To see unpaid claims too, switch Report above to Paid &amp; Unpaid Claims.
+  To include unpaid claims, tick Unpaid in Claims to Include above; to see paid and unpaid presented separately,
+  switch Report to Paid &amp; Unpaid Claims.
   {% endif %}
 </p>
 
@@ -95,7 +102,7 @@
   </tbody>
 </table>
 {% for sec in sections %}
-{% with employee_rows=sec.employee_rows, grand_total=sec.grand_total, scope=sec.scope %}
+{% with employee_rows=sec.employee_rows, grand_total=sec.grand_total, has_unpaid=(sec.scope == 'unpaid'), scope_label=sec.label %}
 <div class="d-flex justify-content-between align-items-center border-bottom border-2 pb-1 mt-4 mb-2">
   <h4 class="fw-bold mb-0">
     <span class="badge {{ 'bg-success' if sec.scope == 'paid' else 'bg-warning text-dark' }} me-2">{{ 'PAID' if sec.scope == 'paid' else 'UNPAID' }}</span>{{ 'Paid Benefits' if sec.scope == 'paid' else 'Unpaid Benefits' }}
@@ -130,6 +137,8 @@
   if (!reportTypeSelect || !monthFieldCol) return;
   reportTypeSelect.addEventListener('change', function () {
     monthFieldCol.style.display = (reportTypeSelect.value === 'activity' || reportTypeSelect.value === 'all') ? '' : 'none';
+    var selectionCol = document.getElementById('claimSelectionCol');
+    if (selectionCol) selectionCol.style.display = (reportTypeSelect.value === 'summary' || reportTypeSelect.value === 'activity') ? '' : 'none';
   });
 })();
 </script>

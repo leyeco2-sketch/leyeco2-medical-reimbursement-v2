@@ -441,17 +441,4 @@
 {% endif %}
 {% endblock %}
 
-{% block scripts %}
-<script>
-function submitWithReason(formId, inputId, confirmMessage) {
-  var reason = prompt('Reason (required):');
-  if (reason === null) return false;
-  reason = reason.trim();
-  if (!reason) { alert('A reason is required.'); return false; }
-  if (!confirm(confirmMessage)) return false;
-  document.getElementById(inputId).value = reason;
-  document.getElementById(formId).submit();
-  return false;
-}
-</script>
-{% endblock %}
+{# submitWithReason() is defined once, globally, in base.html #}

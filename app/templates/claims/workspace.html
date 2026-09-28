@@ -1275,6 +1275,16 @@
     {% macro pending_adjustment_table(group, nature, form_id, select_all_id, count_id, btn_id, check_class) %}
     <h6 class="fw-bold text-uppercase text-muted small mt-4">Pending Adjustment Entries -- {{ nature }}</h6>
     {% if group %}
+    {# The batch-select form closes right after its own Period Label/Generate
+       button -- it does NOT wrap the table below. Each row's checkbox still
+       submits with it via its own form="{{ form_id }}" attribute (see the
+       checkbox below), and each row's Dismiss button owns a genuinely
+       separate <form>. Both deliberately avoid nesting a <form> inside this
+       one: a browser's HTML parser silently DROPS an inner <form> start tag
+       (its children still render, just not wrapped by it), so
+       document.getElementById() can't find it later and submitWithReason()
+       fails with no visible sign anything went wrong -- exactly what was
+       nesting the per-row Dismiss form inside this one used to cause. #}
     <form method="post" action="{{ url_for('claims.generate_adjustment_batch') }}" id="{{ form_id }}">
       <div class="row g-2 align-items-end mb-2">
         <div class="col-auto">
@@ -1287,6 +1297,7 @@
           </button>
         </div>
       </div>
+    </form>
       <table class="table table-bordered bg-white">
         <thead><tr>
           <th style="width:3%"><input type="checkbox" id="{{ select_all_id }}"></th>
@@ -1316,7 +1327,6 @@
         {% endfor %}
         </tbody>
       </table>
-    </form>
     {% else %}
     <p class="text-muted small">No {{ nature|lower }} entries pending batching.</p>
     {% endif %}
@@ -1328,6 +1338,9 @@
     <h6 class="fw-bold text-uppercase text-muted small mt-4">Tax Corrections (Recorded)</h6>
     {% if tax_correction_entries %}
     <p class="text-muted small">No cash impact -- kept here purely as a reference for correcting the employee's withholding-tax remittance. Nothing to pay or recover, so these never appear in an Adjustment Payroll. Group several together below to print/review as one Tax Correction Summary, e.g. for the same BIR remittance period.</p>
+    {# Same reasoning as pending_adjustment_table above -- this form closes
+       before the table, not after it, so the Dismiss/Close forms below
+       aren't nested inside it. #}
     <form method="post" action="{{ url_for('claims.generate_tax_correction_batch') }}" id="taxCorrectionBatchForm">
       <div class="row g-2 align-items-end mb-2">
         <div class="col-auto">
@@ -1340,6 +1353,7 @@
           </button>
         </div>
       </div>
+    </form>
       <table class="table table-bordered bg-white">
         <thead><tr>
           <th style="width:3%"><input type="checkbox" id="taxCorrectionSelectAll"></th>
@@ -1384,7 +1398,6 @@
         {% endfor %}
         </tbody>
       </table>
-    </form>
     {% else %}
     <p class="text-muted small">No tax corrections recorded.</p>
     {% endif %}
@@ -3143,16 +3156,7 @@
 
 {% if detected_gaps is defined %}
 <script>
-function submitWithReason(formId, inputId, confirmMessage) {
-  var reason = prompt('Reason (required):');
-  if (reason === null) return false;
-  reason = reason.trim();
-  if (!reason) { alert('A reason is required.'); return false; }
-  if (!confirm(confirmMessage)) return false;
-  document.getElementById(inputId).value = reason;
-  document.getElementById(formId).submit();
-  return false;
-}
+// submitWithReason() is defined once, globally, in base.html
 function wireAdjustmentSelection(selectAllId, generateBtnId, countLabelId, checkClass) {
   var selectAll = document.getElementById(selectAllId);
   var generateBtn = document.getElementById(generateBtnId);

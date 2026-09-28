@@ -277,6 +277,91 @@
 {% endif %}
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+{# Shared "type a reason, then confirm" dialog for every destructive/reversal
+   action in the app (dismiss an adjustment, revert a claim, delete a
+   correction, ...) -- see submitWithReason() below. Defined once here,
+   globally, instead of per-page: a real in-page modal, not window.prompt()/
+   confirm(), which some browsers silently suppress after repeated use on
+   the same page (the "Prevent this page from creating additional dialogs"
+   checkbox) with no visible sign anything happened -- exactly the "I typed
+   the reason, clicked OK, and nothing happened" failure mode this replaces. #}
+<div class="modal fade" id="reasonModal" tabindex="-1" aria-labelledby="reasonModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="reasonModalLabel">Confirm</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p id="reasonModalMessage" class="mb-3"></p>
+        <label for="reasonModalInput" class="form-label fw-bold">Reason (required)</label>
+        <textarea class="form-control" id="reasonModalInput" rows="3"></textarea>
+        <div class="text-danger small mt-1 d-none" id="reasonModalError">A reason is required.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger fw-bold" id="reasonModalConfirmBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+// formId/inputId/confirmMessage: same call signature every page already
+// uses (onclick="submitWithReason('someForm','someReasonField','Message?')"),
+// so nothing at any call site needs to change.
+function submitWithReason(formId, inputId, confirmMessage) {
+  var modalEl = document.getElementById('reasonModal');
+  var messageEl = document.getElementById('reasonModalMessage');
+  var input = document.getElementById('reasonModalInput');
+  var error = document.getElementById('reasonModalError');
+  var confirmBtn = document.getElementById('reasonModalConfirmBtn');
+  if (!modalEl || !messageEl || !input || !error || !confirmBtn || typeof bootstrap === 'undefined') {
+    // Defensive fallback only -- every page that extends base.html has all of
+    // the above, so this should never actually run.
+    var reason = window.prompt('Reason (required):');
+    if (reason === null) return false;
+    reason = reason.trim();
+    if (!reason) { window.alert('A reason is required.'); return false; }
+    if (!window.confirm(confirmMessage)) return false;
+    document.getElementById(inputId).value = reason;
+    document.getElementById(formId).submit();
+    return false;
+  }
+
+  messageEl.textContent = confirmMessage;
+  input.value = '';
+  error.classList.add('d-none');
+  input.classList.remove('is-invalid');
+
+  // Re-bound on every call (not addEventListener'd once) so repeated use of
+  // this one shared modal across many rows on the same page -- e.g. every
+  // "Dismiss" button in a table -- always confirms the row that was actually
+  // clicked, never a stale formId/inputId from an earlier click.
+  var freshConfirmBtn = confirmBtn.cloneNode(true);
+  confirmBtn.parentNode.replaceChild(freshConfirmBtn, confirmBtn);
+  freshConfirmBtn.addEventListener('click', function () {
+    var reason = input.value.trim();
+    if (!reason) {
+      error.classList.remove('d-none');
+      input.classList.add('is-invalid');
+      input.focus();
+      return;
+    }
+    document.getElementById(inputId).value = reason;
+    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+    document.getElementById(formId).submit();
+  });
+
+  var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+  modalEl.addEventListener('shown.bs.modal', function focusOnce() {
+    modalEl.removeEventListener('shown.bs.modal', focusOnce);
+    input.focus();
+  });
+  modal.show();
+  return false;
+}
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

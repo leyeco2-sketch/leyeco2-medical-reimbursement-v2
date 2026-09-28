@@ -224,8 +224,16 @@ def _apply_adjustments_to_ledger(ledger, adjustments):
     ledger_summary_for_employee's frozen figures, as '..._adjusted' keys
     added alongside (never replacing) the originals -- see app/tax.py's
     freeze policy for why the underlying figures themselves stay untouched.
-    Ceiling/Available deliberately keep reading the untouched frozen chain:
-    these deltas are for display only and never change ceiling consumption.
+
+    available_adjusted (top-level, alongside the existing top-level
+    ceiling/available) DOES move, unlike tax_adjusted/net_adjusted:
+    Ceiling minus this year's adjusted Net+Tax, i.e. a posted adjustment IS
+    treated as having actually consumed (or freed up) ceiling room, on top
+    of whatever the claim's own frozen figures already consumed. Only a
+    CURRENT-year-bucket claim's delta counts -- a prior-year-charged claim's
+    adjustment affects an EARLIER year's ceiling, not this row's, matching
+    how Ceiling/Available already only reflect this year's own consumption.
+    None wherever ceiling itself is None (Medical Allowance has none).
 
     adjustments must be the same list already scoped to this employee/year
     (see detail() below) -- a cancelled entry is skipped here same as it's
@@ -251,6 +259,13 @@ def _apply_adjustments_to_ledger(ledger, adjustments):
         sg_bucket = ledger["shared_group_totals"][bucket_name]
         sg_bucket["tax_adjusted"] = sg_bucket["tax"]
         sg_bucket["net_adjusted"] = sg_bucket["net"]
+
+    # Running total of this-year ceiling consumption ADDED by adjustments
+    # (net delta + tax delta together, i.e. the full gross swing) -- kept
+    # apart from tax_adjusted/net_adjusted above since only a CURRENT-year
+    # claim's delta belongs here (see available_adjusted below).
+    ceiling_deltas = {value: 0.0 for value in ledger["by_type"]}
+    sg_ceiling_delta = 0.0
 
     latest_by_claim = {}
     for a in adjustments:
@@ -278,6 +293,17 @@ def _apply_adjustments_to_ledger(ledger, adjustments):
             sg_bucket = ledger["shared_group_totals"][bucket_name]
             sg_bucket["tax_adjusted"] = round(sg_bucket["tax_adjusted"] + tax_delta, 2)
             sg_bucket["net_adjusted"] = round(sg_bucket["net_adjusted"] + net_delta, 2)
+        if bucket_name == "current_year":
+            ceiling_deltas[claim.benefit_type] += tax_delta + net_delta
+            if claim.benefit_type in SHARED_GROUP:
+                sg_ceiling_delta += tax_delta + net_delta
+
+    for value, row in ledger["by_type"].items():
+        row["available_adjusted"] = (
+            round(row["available"] - ceiling_deltas[value], 2) if row["available"] is not None else None
+        )
+    sg = ledger["shared_group_totals"]
+    sg["available_adjusted"] = round(sg["available"] - sg_ceiling_delta, 2) if sg["available"] is not None else None
 
 
 def _money(value):
@@ -409,8 +435,10 @@ def detail(employee_id):
     # net-of-tax transform exists for them elsewhere in the app either.
     shared_available_net_of_tax = None
     if ledger:
+        sg = ledger["shared_group_totals"]
+        shared_available_gross = sg.get("available_adjusted", sg["available"])
         shared_available_net_of_tax = _net_of_tax_available(
-            ledger["shared_group_totals"]["available"],
+            shared_available_gross,
             ledger["summary"]["deminimis_pool_remaining"],
             employee.tax_rate,
         )

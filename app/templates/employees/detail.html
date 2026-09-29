@@ -140,7 +140,25 @@
     <th>Available</th>
     <th>Available<br><span class="fw-normal small">(Net of Tax)</span></th>
     <th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>
-  </tr></thead>
+  </tr>
+  <tr class="table-light text-muted small text-center fst-italic">
+    <td>a</td>
+    <td>b</td>
+    <td>c</td>
+    <td>d = ( c &times; Employee tax rate )</td>
+    <td>e = ( c &minus; d )</td>
+    {% if can_view_adjustments %}
+    <td>f</td>
+    <td>g</td>
+    <td>h = ( e &minus; f )</td>
+    <td>i = ( d &minus; g )</td>
+    {% endif %}
+    <td>j</td>
+    <td>k = ( j &minus; h &minus; i )</td>
+    <td>l = ( m &divide; (1 + Employee tax rate) )</td>
+    <td>m</td>
+  </tr>
+  </thead>
   <tbody>
   {% for value, row in ledger.by_type.items() %}
     {% if value not in ['medical', 'hospital', 'hmo_premium'] %}

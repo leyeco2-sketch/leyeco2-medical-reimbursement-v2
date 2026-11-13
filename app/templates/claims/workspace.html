@@ -50,41 +50,56 @@
 <div class="tab-content" id="claimsTabContent">
 
   <div class="tab-pane fade {{ 'show active' if active_tab == 'all' else '' }}" id="all-pane" role="tabpanel">
-    <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
-      <div class="d-flex flex-wrap gap-2 align-items-center">
-        <span class="text-muted me-1">Benefit Type:</span>
-        <a class="btn btn-sm {{ 'btn-primary' if not selected_benefit_type else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all') }}">All Types</a>
+    {% set bt_icons = {'medical_allowance': 'bi-cash-coin', 'optical': 'bi-eyeglasses', 'dental': 'bi-emoji-smile-fill',
+                       'medical': 'bi-capsule', 'hospital': 'bi-hospital', 'hmo_premium': 'bi-shield-plus'} %}
+    {% set status_styles = {'paid': 'text-bg-success', 'closed': 'text-bg-success', 'cancelled': 'text-bg-danger',
+                            'returned': 'text-bg-danger', 'mixed': 'bg-warning text-dark', 'payroll_generated': 'text-bg-primary',
+                            'audited': 'text-bg-info', 'checked': 'text-bg-info', 'submitted': 'text-bg-secondary'} %}
+    <div class="ws-toolbar mb-3">
+      <div class="ws-filters" role="group" aria-label="Benefit type">
+        <a class="ws-filter {{ 'active' if not selected_benefit_type }}" href="{{ url_for('claims.index', tab='all') }}">
+          <i class="bi bi-grid-3x3-gap-fill"></i>All Types</a>
         {% for value, label in benefit_type_choices %}
-        <a class="btn btn-sm {{ 'btn-primary' if selected_benefit_type == value else 'btn-outline-primary' }}" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">{{ label }}</a>
+        <a class="ws-filter {{ 'active' if selected_benefit_type == value }}" href="{{ url_for('claims.index', tab='all', benefit_type=value) }}">
+          <i class="bi {{ bt_icons.get(value, 'bi-file-earmark') }}"></i>{{ label }}</a>
         {% endfor %}
       </div>
       {% if claims %}
-      <div class="input-group" style="max-width: 400px;">
-        <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+      <div class="input-group ws-search">
+        <span class="input-group-text"><i class="bi bi-search"></i></span>
         <input type="text" id="allClaimsSearch" class="form-control" placeholder="Search employee, control no., status...">
       </div>
       {% endif %}
     </div>
-    <table class="table table-bordered bg-white">
-      <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Processing Days</th><th>Prepared By</th><th></th></tr></thead>
+    {% if claims %}<div class="small text-muted mb-2">{{ claims|length }} claim{{ '' if claims|length == 1 else 's' }}{% if selected_benefit_type %} &middot; filtered by type{% endif %}</div>{% endif %}
+    <div class="table-responsive ledger-table-wrap">
+    <table class="table table-sm table-hover align-middle mb-0 ledger-table ws-table">
+      <thead><tr>
+        <th>Benefit</th><th>Control No.</th><th>Employee</th><th>Benefit Year</th>
+        <th class="text-end">Amount Filed</th><th class="text-end">Net Reimbursed</th>
+        <th>Status</th><th class="text-center">Processing</th><th>Prepared By</th><th></th>
+      </tr></thead>
       <tbody id="allClaimsTableBody">
       {% for c in claims %}
-        <tr>
-          <td>{{ c.benefit_label }}{% if c.is_group and c.spans_multiple_employees %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
-          <td>{{ c.form_number or '—' }}</td>
+        <tr class="{{ 'ledger-cancelled' if c.status == 'cancelled' else '' }}">
+          <td class="text-nowrap">
+            <span class="ws-type-icon"><i class="bi {{ bt_icons.get(c.first.benefit_type, 'bi-file-earmark') }}"></i></span>{{ c.benefit_label }}
+            {% if c.is_group and c.spans_multiple_employees %}<span class="badge rounded-pill text-bg-info ms-1" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}
+          </td>
+          <td class="text-nowrap fw-semibold">{{ c.form_number or '—' }}</td>
           <td>{{ c.employee_display }}</td>
-          <td>{{ c.claim_year }}
-            {% if c.is_prior_year_charge %}<span class="badge bg-warning text-dark" title="Filed in {{ c.reporting_year }} against {{ c.claim_year }}'s ceiling/pool">Prior Year</span>{% endif %}
+          <td class="text-nowrap">{{ c.claim_year }}
+            {% if c.is_prior_year_charge %}<span class="badge rounded-pill bg-warning text-dark" title="Filed in {{ c.reporting_year }} against {{ c.claim_year }}'s ceiling/pool">Prior Year</span>{% endif %}
           </td>
-          <td>{{ c.amount_claimed|money }}</td>
-          <td>{{ c.net_reimbursable|money }}</td>
-          <td>
-            <span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status_label }}</span>
-            {% if c.stage_days is not none %}<div class="small text-muted">{% if c.stage_days == 0 %}Today{% else %}{{ c.stage_days }} day{{ 's' if c.stage_days != 1 }}{% endif %}</div>{% endif %}
+          <td class="text-end">{{ c.amount_claimed|money }}</td>
+          <td class="text-end fw-semibold">{{ c.net_reimbursable|money }}</td>
+          <td class="text-nowrap">
+            <span class="badge rounded-pill {{ status_styles.get(c.status, 'text-bg-secondary') }}">{{ c.status_label }}</span>
+            {% if c.stage_days is not none %}<div class="small text-muted mt-1">{% if c.stage_days == 0 %}since today{% else %}{{ c.stage_days }} day{{ 's' if c.stage_days != 1 }} at this stage{% endif %}</div>{% endif %}
           </td>
-          <td>{% if c.processing_days is none %}—{% elif c.processing_days == 0 %}Today{% else %}{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}{% endif %}</td>
-          <td>{{ c.prepared_by.full_name }}</td>
-          <td>
+          <td class="text-center text-nowrap">{% if c.processing_days is none %}<span class="text-muted">—</span>{% elif c.processing_days == 0 %}Today{% else %}<span class="ws-days {{ 'ws-days-long' if c.processing_days > 30 and c.status not in ('paid', 'closed', 'cancelled') else '' }}">{{ c.processing_days }} day{{ 's' if c.processing_days != 1 }}</span>{% endif %}</td>
+          <td class="small text-muted">{{ c.prepared_by.full_name }}</td>
+          <td class="text-end">
             {% if c.is_recurring_batch %}
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.recurring_benefit_batch_result', ids=c.ids_csv) }}">View</a>
             {% else %}
@@ -93,11 +108,12 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="10" class="text-muted text-center">{% if selected_benefit_type %}No claims of this type yet.{% else %}No claims yet.{% endif %}</td></tr>
+        <tr><td colspan="10" class="text-muted text-center py-4">{% if selected_benefit_type %}No claims of this type yet.{% else %}No claims yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
-    <p id="allClaimsNoMatch" class="text-muted text-center" style="display:none;">No claims match your search.</p>
+    </div>
+    <p id="allClaimsNoMatch" class="text-muted text-center mt-3" style="display:none;">No claims match your search.</p>
   </div>
 
   {% if new_claim_form %}
@@ -598,61 +614,92 @@
                 This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
               </div>
-              <h6 class="fw-bold mb-3" id="batchHeading"><i class="bi bi-cash-stack me-1"></i>Batch Entry</h6>
-              <p class="text-muted small">Medical Allowance and HMO Premium are recurring allowances paid to many employees at once, so both use this same payroll-style batch screen.</p>
-              <div class="row mb-2 align-items-end">
-                <div class="col-md-3">
-                  <label class="form-label">Claim Year</label>
-                  <input type="number" name="claim_year" id="batchClaimYear" class="form-control" value="{{ new_claim_form.claim_year.data }}">
-                </div>
-                <div class="col-md-3">
-                  <label class="form-label">CBA Year</label>
-                  <input type="text" name="cba_year" id="batchCbaYear" class="form-control" placeholder="e.g. 2024-2026">
-                </div>
-                <div class="col-md-3">
-                  <label class="form-label">Default Amount (&#8369;)</label>
-                  <input type="number" step="0.01" min="0" id="batchDefaultAmount" class="form-control" placeholder="e.g. 2000.00">
-                </div>
-                <div class="col-md-3">
-                  <button type="button" id="applyDefaultAmountBtn" class="btn btn-outline-secondary w-100">Apply to Checked</button>
-                </div>
-              </div>
-              <div class="form-text mb-2">
-                Select employees below, then set the Default Amount and click "Apply to Checked" to fill it into every
-                checked row at once. Each row's amount stays editable if a particular employee needs a different figure.
-                Non-Taxable Benefit, Taxable Benefit, Tax, and Net Pay are computed per employee against the shared
-                de-minimis pool once submitted, and shown on the confirmation page.
-              </div>
+              <h5 class="fw-bold mb-1" id="batchHeading"><i class="bi bi-cash-stack me-1"></i>Batch Entry</h5>
+              <p class="text-muted small mb-3">Medical Allowance and HMO Premium are recurring allowances paid to many employees at once, so both use this same payroll-style batch screen.</p>
 
-              <div class="mb-2">
-                <div class="input-group" style="max-width: 400px;">
-                  <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
-                  <input type="text" id="batchEmployeeSearch" class="form-control" placeholder="Search employee...">
+              <div class="ws-step">
+                <div class="ws-step-title"><span class="ws-step-num">1</span>Batch details</div>
+                <div class="row g-3">
+                  <div class="col-sm-6">
+                    <label class="form-label" for="batchClaimYear">Claim Year</label>
+                    <input type="number" name="claim_year" id="batchClaimYear" class="form-control" value="{{ new_claim_form.claim_year.data }}">
+                  </div>
+                  <div class="col-sm-6">
+                    <label class="form-label" for="batchCbaYear">CBA Year</label>
+                    <input type="text" name="cba_year" id="batchCbaYear" class="form-control" placeholder="e.g. 2024-2026">
+                  </div>
                 </div>
               </div>
 
-              <table class="table table-bordered bg-white">
-                <thead>
-                  <tr>
-                    <th style="width:3%"><input type="checkbox" id="batchSelectAll"></th>
-                    <th>Employee Name</th>
-                    <th style="width:25%">Benefit Amount (&#8369;)</th>
-                  </tr>
-                </thead>
-                <tbody id="batchEmployeeTableBody">
-                {% for e in all_employees %}
-                  <tr>
-                    <td><input type="checkbox" class="batch-emp-check" name="selected_employee_ids" value="{{ e.id }}"></td>
-                    <td>{{ e.full_name }} <span class="text-muted small">({{ e.department }})</span></td>
-                    <td><input type="number" step="0.01" min="0" class="form-control form-control-sm batch-emp-amount" name="amount_{{ e.id }}"></td>
-                  </tr>
-                {% else %}
-                  <tr><td colspan="3" class="text-muted text-center">No employees enrolled.</td></tr>
-                {% endfor %}
-                </tbody>
-              </table>
+              <div class="ws-step">
+                <div class="ws-step-title"><span class="ws-step-num">2</span>Default amount <span class="fw-normal text-muted small ms-1">(optional)</span></div>
+                <div class="row g-2 align-items-end">
+                  <div class="col-sm-6">
+                    <label class="form-label" for="batchDefaultAmount">Default Amount</label>
+                    <div class="input-group">
+                      <span class="input-group-text">&#8369;</span>
+                      <input type="number" step="0.01" min="0" id="batchDefaultAmount" class="form-control text-end" placeholder="2,000.00">
+                    </div>
+                  </div>
+                  <div class="col-sm-6">
+                    <button type="button" id="applyDefaultAmountBtn" class="btn btn-outline-primary w-100"><i class="bi bi-arrow-down-square me-1"></i>Apply to Checked</button>
+                  </div>
+                </div>
+                <div class="form-text">
+                  Tick employees below, then click <strong>Apply to Checked</strong> to fill this amount into every ticked row.
+                  Each amount stays editable. Non-taxable benefit, taxable benefit, tax and net pay are computed per employee
+                  against the de minimis pool when you submit, and shown on the confirmation page.
+                </div>
+              </div>
 
-              <button class="btn btn-primary w-100 mt-2" type="submit" id="batchSubmitBtn"><i class="bi bi-send-check me-1"></i>Submit Batch</button>
+              <div class="ws-step mb-0">
+                <div class="ws-step-title"><span class="ws-step-num">3</span>Employees and amounts</div>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <div class="input-group ws-search">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input type="text" id="batchEmployeeSearch" class="form-control" placeholder="Search employee or department...">
+                  </div>
+                  <div class="ws-batch-summary" id="batchSummary" aria-live="polite">
+                    <span><strong id="batchSelectedCount">0</strong> selected</span>
+                    <span class="text-muted">&middot;</span>
+                    <span>Total <strong id="batchTotalAmount">&#8369;0.00</strong></span>
+                  </div>
+                </div>
+
+                <div class="ledger-table-wrap ws-batch-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 ledger-table ws-batch-table">
+                  <thead>
+                    <tr>
+                      <th style="width:3rem" class="text-center"><input type="checkbox" class="form-check-input" id="batchSelectAll" title="Select all"></th>
+                      <th>Employee</th>
+                      <th>Department</th>
+                      <th style="width:14rem" class="text-end">Benefit Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody id="batchEmployeeTableBody">
+                  {% for e in all_employees %}
+                    <tr>
+                      <td class="text-center"><input type="checkbox" class="form-check-input batch-emp-check" name="selected_employee_ids" value="{{ e.id }}" id="batchEmp{{ e.id }}"></td>
+                      <td><label class="mb-0 w-100" for="batchEmp{{ e.id }}">{{ e.full_name }}</label></td>
+                      <td><span class="ws-dept">{{ e.department }}</span></td>
+                      <td>
+                        <div class="input-group input-group-sm">
+                          <span class="input-group-text">&#8369;</span>
+                          <input type="number" step="0.01" min="0" class="form-control text-end batch-emp-amount" name="amount_{{ e.id }}" aria-label="Benefit amount for {{ e.full_name }}">
+                        </div>
+                      </td>
+                    </tr>
+                  {% else %}
+                    <tr><td colspan="4" class="text-muted text-center py-4">No employees enrolled.</td></tr>
+                  {% endfor %}
+                  </tbody>
+                </table>
+                </div>
+              </div>
+
+              <div class="ws-submit-bar">
+                <button class="btn btn-primary w-100 btn-lg" type="submit" id="batchSubmitBtn"><i class="bi bi-send-check me-1"></i>Submit Batch</button>
+              </div>
             </div>
           </div>
         </form>
@@ -2956,6 +3003,28 @@
         }
       });
     });
+    // Live "N selected · Total" summary and highlight on ticked rows --
+    // display only, the submitted form is unchanged. Runs after the
+    // handlers above (registered later), so it sees amounts they fill in.
+    var selectedCountEl = document.getElementById('batchSelectedCount');
+    var totalAmountEl = document.getElementById('batchTotalAmount');
+    function refreshBatchSummary() {
+      var count = 0, total = 0;
+      empChecks.forEach(function (check) {
+        var row = check.closest('tr');
+        row.classList.toggle('ws-row-selected', check.checked);
+        if (check.checked) {
+          count++;
+          total += parseFloat(rowAmountInput(check).value) || 0;
+        }
+      });
+      if (selectedCountEl) selectedCountEl.textContent = count;
+      if (totalAmountEl) totalAmountEl.textContent = '\u20B1' + total.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    batchForm.addEventListener('change', refreshBatchSummary);
+    batchForm.addEventListener('input', refreshBatchSummary);
+    applyDefaultBtn.addEventListener('click', refreshBatchSummary);
+    refreshBatchSummary();
   }
 })();
 </script>

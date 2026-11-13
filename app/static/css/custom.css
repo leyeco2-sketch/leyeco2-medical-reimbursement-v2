@@ -1155,3 +1155,53 @@ h3, h5.card-title {
   background: #fffaf0 !important; color: var(--brand-gold-deep); font-style: italic;
   font-size: .74rem; text-transform: none; letter-spacing: 0; font-weight: 500; white-space: normal;
 }
+
+/* ======================================================================
+   Claims Workspace -- benefit-type filter, claims list, batch entry
+   (app/templates/claims/workspace.html). Tables reuse .ledger-table.
+   ====================================================================== */
+.ws-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; }
+.ws-filters { display: flex; flex-wrap: wrap; gap: .4rem; }
+.ws-filter {
+  display: inline-flex; align-items: center; gap: .35rem;
+  padding: .35rem .8rem; border-radius: 2rem; font-size: .85rem; font-weight: 600;
+  color: var(--brand-navy); background: #fff; border: 1px solid var(--border); text-decoration: none;
+  transition: background-color .15s, border-color .15s;
+}
+.ws-filter:hover { background: var(--brand-navy-tint); border-color: var(--brand-navy-tint); color: var(--brand-navy); }
+.ws-filter.active { background: var(--brand-navy); border-color: var(--brand-navy); color: #fff; }
+.ws-search { max-width: 360px; }
+.ws-search .input-group-text { background: #fff; color: var(--text-muted); }
+.ws-type-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; margin-right: .5rem; border-radius: .5rem;
+  background: var(--brand-navy-tint); color: var(--brand-navy); font-size: .85rem;
+}
+.ws-days-long { color: #b45309; font-weight: 600; }
+.ws-table td { padding-top: .6rem; padding-bottom: .6rem; }
+
+.ws-step {
+  border: 1px solid var(--border); border-radius: .75rem; padding: 1rem 1.1rem; margin-bottom: 1rem; background: #fbfcfe;
+}
+.ws-step-title { font-weight: 700; color: var(--brand-navy); margin-bottom: .75rem; display: flex; align-items: center; }
+.ws-step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.6rem; height: 1.6rem; margin-right: .55rem; border-radius: 50%;
+  background: var(--brand-navy); color: #fff; font-size: .8rem; font-weight: 700;
+}
+.ws-batch-summary {
+  display: flex; gap: .45rem; align-items: center; font-size: .9rem;
+  background: var(--brand-navy-tint); color: var(--brand-navy); border-radius: 2rem; padding: .35rem .9rem;
+}
+.ws-batch-scroll { max-height: 60vh; overflow-y: auto; }
+.ws-batch-scroll thead th { position: sticky; top: 0; z-index: 2; }
+.ws-batch-table label { cursor: pointer; }
+.ws-batch-table tr.ws-row-selected > td { background: #fff8e6; }
+.ws-dept {
+  display: inline-block; padding: .1rem .5rem; border-radius: .4rem; font-size: .75rem; font-weight: 600;
+  background: #eef1f6; color: #4a5563;
+}
+.ws-submit-bar {
+  position: sticky; bottom: 0; z-index: 3; margin: 1rem -1rem -1rem; padding: .75rem 1rem;
+  background: rgba(255, 255, 255, .95); border-top: 1px solid var(--border); border-radius: 0 0 .5rem .5rem;
+}

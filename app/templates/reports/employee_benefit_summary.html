@@ -65,7 +65,7 @@
   {% if report_type == 'summary' %}
   For month/year-to-date activity, switch Report above to Benefit Activity.
   {% elif report_type == 'activity' %}
-  For the per-type claimed/balance/tax snapshot, switch Report above to Benefit Summary.
+  For the per-type claimed/tax snapshot, switch Report above to Benefit Summary.
   {% endif %}
   {% if report_type in ('summary', 'activity') %}
   To include unpaid claims, tick Unpaid in Claims to Include above; to see paid and unpaid presented separately,
@@ -114,7 +114,7 @@
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.employee_benefit_summary_csv', year=year, month=month, scope=sec.scope) }}"><i class="bi bi-download"></i> Export CSV</a>
   </div>
 </div>
-<h6 class="fw-bold">Annual Claimed / Balance / Tax Snapshot</h6>
+<h6 class="fw-bold">Annual Claimed / Tax Snapshot</h6>
 {% include "reports/_summary_table.html" %}
 <h6 class="fw-bold mt-3">{{ month_names[month - 1] }} and Year-to-Date Activity</h6>
 {% include "reports/_activity_table.html" %}

@@ -281,7 +281,16 @@ def _build_employee_benefit_matrix(year, month, selection):
 
             employee_by_type[bt.value] = {
                 "claim_count": type_row["count"],
-                "claimed": type_row["ceiling_consumed"],
+                # Medical, Hospital and HMO Premium are presented net of
+                # tax: their tax is computed on top of the claim and charged
+                # to the shared ceiling with it, so ceiling_consumed is
+                # claim + tax -- take the tax back out. Optical/Dental/
+                # Medical Allowance have tax extracted from the claim, so
+                # theirs stays the tax-inclusive amount claimed.
+                "claimed": (
+                    round(type_row["ceiling_consumed"] - type_row["tax"], 2)
+                    if bt.value in SHARED_GROUP_TYPES else type_row["ceiling_consumed"]
+                ),
                 "remaining_balance": type_row["available"],
                 "tax": type_row["tax"],
                 "month_benefit": month_benefit,
@@ -504,8 +513,8 @@ REPORT_TYPES = {
 }
 REPORT_TYPE_DESCRIPTIONS = {
     "summary": (
-        "One row per employee, one column group per benefit type actually used that year -- claimed amount, "
-        "remaining balance, and tax. A year-end balance sheet, not an activity log. Paid claims only by default; "
+        "One row per employee, one column group per benefit type actually used that year -- claimed amount "
+        "and tax (Medical, Hospital and HMO Premium net of tax). A year-end balance sheet, not an activity log. Paid claims only by default; "
         "tick Unpaid and/or Paid per benefit in the Claims to Include box to change what's counted."
     ),
     "activity": (
@@ -516,9 +525,8 @@ REPORT_TYPE_DESCRIPTIONS = {
     "all": (
         "Paid and unpaid benefits presented separately. PAID = claims Payroll (or a Cash Advance liquidation) has "
         "settled; UNPAID = every claim still moving through Submitted, Checker, Audit, Payroll, or sent back to the "
-        "Preparer. Each side gets its own per-type claimed/balance/tax snapshot and month/year-to-date totals, so "
-        "the two can be printed or exported on their own. On the Unpaid side, Remaining Balance is what's left "
-        "after paid AND unpaid claims are both counted, same as the Employee Ledger."
+        "Preparer. Each side gets its own per-type claimed/tax snapshot and month/year-to-date totals, so "
+        "the two can be printed or exported on their own."
     ),
     "adjustments": (
         "Every claim that posted more than its ceiling allowed for the year, tagged Reimbursed / Tax-Corrected / "
@@ -727,18 +735,16 @@ def employee_benefit_summary_csv():
             # Remaining Balance isn't independently meaningful, so this
             # trio gets Benefit/Tax only; the shared ceiling and combined
             # totals are appended once after the whole type loop instead.
-            header.append(f"{t['label']} - Benefit")
+            header.append(f"{t['label']} - Benefit (Net of Tax)")
             header.append(f"{t['label']} - Tax")
             continue
         ceiling_note = f" (Ceiling {t['ceiling']})" if t["ceiling"] is not None else " (No Ceiling)"
         base = t["label"] + ceiling_note
         header.append(f"{base} - Claimed")
-        if t["ceiling"] is not None:
-            header.append(f"{base} - Remaining Balance")
         header.append(f"{base} - Tax")
     if shared_ceiling is not None:
         header += [
-            "Total Medical and Hospital Reimbursement and HMO Premium - Benefit",
+            "Total Medical and Hospital Reimbursement and HMO Premium - Benefit (Net of Tax)",
             "Total Ceiling", "Total Tax",
         ]
     header += [
@@ -757,13 +763,9 @@ def employee_benefit_summary_csv():
                 continue
             if not m:
                 line.append("")
-                if t["ceiling"] is not None:
-                    line.append("")
                 line.append("")
                 continue
             line.append(m["claimed"])
-            if t["ceiling"] is not None:
-                line.append(m["remaining_balance"] if m["remaining_balance"] is not None else "")
             line.append(m["tax"])
         if shared_ceiling is not None:
             sg = row["shared_group"]
@@ -780,8 +782,6 @@ def employee_benefit_summary_csv():
             total_line.append(gt.get("tax", 0))
             continue
         total_line.append(gt.get("claimed", 0))
-        if t["ceiling"] is not None:
-            total_line.append("")
         total_line.append(gt.get("tax", 0))
     if shared_ceiling is not None:
         sg_total = grand_total.get("_shared_group", {})

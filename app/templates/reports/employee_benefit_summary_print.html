@@ -24,12 +24,12 @@
   <p class="text-muted">No claims on file for {{ year }}.</p>
   {% else %}
 
-  <h6 class="fw-bold mb-1">ANNUAL CLAIMED / BALANCE / TAX SNAPSHOT</h6>
+  <h6 class="fw-bold mb-1">ANNUAL CLAIMED / TAX SNAPSHOT</h6>
   {% set employee_col_width = 15 %}
   {% set data_col_count = namespace(value=2) %}
   {# starts at 2 for the trailing Total Benefit Claimed/Tax columns #}
   {% for t in active_types %}
-    {% set data_col_count.value = data_col_count.value + (2 if t.value in shared_group_types else (2 if t.ceiling is none else 3)) %}
+    {% set data_col_count.value = data_col_count.value + (2 if t.value in shared_group_types else 2) %}
   {% endfor %}
   {% if shared_ceiling is not none %}
     {% set data_col_count.value = data_col_count.value + 3 %}
@@ -50,7 +50,7 @@
           {% if t.value in shared_group_types %}
           <th colspan="2">{{ t.label }}</th>
           {% else %}
-          <th colspan="{{ 2 if t.ceiling is none else 3 }}">{{ t.label }}{{ ' (Ceiling ' ~ (t.ceiling|money) ~ ')' if t.ceiling is not none else ' (No Ceiling)' }}</th>
+          <th colspan="2">{{ t.label }}{{ ' (Ceiling ' ~ (t.ceiling|money) ~ ')' if t.ceiling is not none else ' (No Ceiling)' }}</th>
           {% endif %}
         {% endfor %}
         {% if shared_ceiling is not none %}
@@ -61,13 +61,13 @@
       <tr class="text-center">
         {% for t in active_types %}
           {% if t.value in shared_group_types %}
-          <th>Benefit</th><th>Tax</th>
+          <th>Benefit<br><span class="fw-normal">(Net of Tax)</span></th><th>Tax</th>
           {% else %}
-          <th>Claimed</th>{% if t.ceiling is not none %}<th>Balance</th>{% endif %}<th>Tax</th>
+          <th>Claimed</th><th>Tax</th>
           {% endif %}
         {% endfor %}
         {% if shared_ceiling is not none %}
-        <th>Benefit</th><th>Ceiling</th><th>Tax</th>
+        <th>Benefit<br><span class="fw-normal">(Net of Tax)</span></th><th>Ceiling</th><th>Tax</th>
         {% endif %}
         <th>Benefit Claimed</th><th>Tax</th>
       </tr>
@@ -93,11 +93,9 @@
             {% endif %}
           {% elif m %}
           <td class="text-end">{{ m.claimed|money }}</td>
-          {% if t.ceiling is not none %}<td class="text-end">{{ m.remaining_balance|money if m.remaining_balance is not none else '—' }}</td>{% endif %}
           <td class="text-end">{{ m.tax|money }}</td>
           {% else %}
           <td class="text-center text-muted">—</td>
-          {% if t.ceiling is not none %}<td class="text-center text-muted">—</td>{% endif %}
           <td class="text-center text-muted">—</td>
           {% endif %}
         {% endfor %}
@@ -124,7 +122,6 @@
           <td class="text-end">{{ gt.tax|default(0)|money }}</td>
           {% else %}
           <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
-          {% if t.ceiling is not none %}<td></td>{% endif %}
           <td class="text-end">{{ gt.tax|default(0)|money }}</td>
           {% endif %}
         {% endfor %}

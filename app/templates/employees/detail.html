@@ -1,42 +1,55 @@
 {% extends "base.html" %}
 {% block title %}{{ employee.full_name }} - Ledger{% endblock %}
 {% block content %}
+{# ---- Ledger display helpers -------------------------------------------
+   amt(): a money cell, right-aligned; zero shows as a soft dash so the
+   figures that matter stand out. adjusted_cell / adjustment_cell keep the
+   original-vs-corrected highlighting (blue when a booked adjustment changes
+   the figure on file). #}
+{% macro amt(value, cls='') -%}
+  {%- if value is none -%}<span class="text-muted">&mdash;</span>
+  {%- elif value == 0 -%}<span class="ledger-zero">&ndash;</span>
+  {%- else -%}<span class="{{ cls }}">{{ value|money }}</span>{%- endif -%}
+{%- endmacro %}
 {% macro adjusted_cell(bucket, field) %}
   {%- set original = bucket[field] -%}
   {%- set adjusted = bucket[field ~ '_adjusted'] -%}
-  <span class="{{ 'fw-bold text-primary' if adjusted != original else 'text-muted' }}">{{ adjusted|money }}</span>
+  {%- if adjusted != original -%}<span class="fw-bold text-primary" title="Changed by a booked adjustment">{{ adjusted|money }}</span>
+  {%- else -%}{{ amt(adjusted) }}{%- endif -%}
 {% endmacro %}
 {% macro adjustment_cell(original, adjusted) %}
   {%- set delta = original - adjusted -%}
-  <span class="{{ 'fw-bold text-primary' if delta != 0 else 'text-muted' }}">{{ delta|money }}</span>
+  {%- if delta != 0 -%}<span class="fw-bold text-primary">{{ delta|money }}</span>
+  {%- else -%}{{ amt(0) }}{%- endif -%}
 {% endmacro %}
-{# Medical/Hospital/HMO Premium (the shared Medical & Healthcare group) are
-   presented tax-exclusive: their tax is computed ON TOP of the claim and
-   charged to the shared ceiling alongside it, not deducted from what the
-   employee receives -- so the claim column shows the reimbursement itself
-   (ceiling_consumed minus tax, i.e. the net figure) instead of the
+{# One row of the Benefit Totals table. `bucket` is a current_year /
+   prior_year totals dict. Medical, Hospital and HMO Premium (and their
+   combined group) are presented tax-exclusive: their tax is computed ON
+   TOP of the claim and charged to the shared ceiling together with it, so
+   the Amount Claimed column shows the claim itself (= net) rather than the
    tax-inclusive ceiling charge. Optical/Dental/Medical Allowance stay
-   tax-inclusive, since their tax really is extracted from the claim. #}
-{% macro prior_year_row(label, prior_year, tax_exclusive=false) %}
-  {%- if prior_year and prior_year.count -%}
-  <tr class="fw-bold">
-    <td>{{ label }} <span class="badge bg-warning text-dark">Prior Year</span></td>
-    <td>{{ prior_year.count }}</td>
-    <td>{{ (prior_year.net if tax_exclusive else prior_year.ceiling_consumed)|money }}</td>
-    <td>{{ prior_year.tax|money }}</td>
-    <td>{{ prior_year.net|money }}</td>
-    {% if can_view_adjustments %}
-    <td>{{ adjustment_cell(prior_year.net, prior_year.net_adjusted) }}</td>
-    <td>{{ adjustment_cell(prior_year.tax, prior_year.tax_adjusted) }}</td>
-    <td>{{ adjusted_cell(prior_year, 'net') }}</td>
-    <td>{{ adjusted_cell(prior_year, 'tax') }}</td>
+   tax-inclusive, since their tax really is extracted from the claim.
+   `ceiling_cells` is pre-rendered HTML for the Ceiling/Available/Max Next
+   Claim columns (they differ per row kind). #}
+{% macro ledger_row(label, bucket, tax_exclusive, ceiling_cells, row_class='', badge='', sub=false, show_adj=false) %}
+  <tr class="{{ row_class }}">
+    <td class="ledger-label {{ 'ps-4' if sub else '' }}">
+      {%- if sub %}<i class="bi bi-arrow-return-right text-muted me-1"></i>{% endif -%}
+      {{ label }} {{ badge|safe }}
+    </td>
+    <td class="text-center">{{ bucket.count if bucket.count else amt(0) }}</td>
+    <td class="text-end">{{ amt(bucket.net if tax_exclusive else bucket.ceiling_consumed) }}</td>
+    <td class="text-end">{{ amt(bucket.tax) }}</td>
+    <td class="text-end fw-semibold">{{ amt(bucket.net) }}</td>
+    {% if show_adj %}
+    <td class="text-end ledger-adj">{{ adjustment_cell(bucket.net, bucket.net_adjusted) }}</td>
+    <td class="text-end ledger-adj">{{ adjustment_cell(bucket.tax, bucket.tax_adjusted) }}</td>
+    <td class="text-end ledger-adj">{{ adjusted_cell(bucket, 'net') }}</td>
+    <td class="text-end ledger-adj">{{ adjusted_cell(bucket, 'tax') }}</td>
     {% endif %}
-    <td class="text-muted small">Charged to that year's own benefit</td>
-    <td class="text-muted small">See that year's ledger</td>
-    <td class="text-muted small">See that year's ledger</td>
-    <td>{{ prior_year.excess_over_ceiling|money }}</td>
+    {{ ceiling_cells|safe }}
+    <td class="text-end">{{ amt(bucket.excess_over_ceiling, 'text-danger fw-semibold') }}</td>
   </tr>
-  {%- endif -%}
 {% endmacro %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
@@ -105,235 +118,195 @@
    Chargeable to Office table and Claim History (both further down)
    actually mean anything on this page. #}
 {% else %}
-<div class="card mb-3">
-  <div class="card-body">
-    <h5 class="card-title fw-bold"><i class="bi bi-piggy-bank-fill me-2"></i>De-minimis Pool ({{ year }})</h5>
-    <p class="mb-0">Ceiling: <strong>{{ ledger.summary.deminimis_pool_ceiling|money }}</strong>
-      &middot; Remaining: <strong>{{ ledger.summary.deminimis_pool_remaining|money }}</strong></p>
+{% set shared_types = ['medical', 'hospital', 'hmo_premium'] %}
+{# Adjustment columns only appear when this employee actually has booked
+   adjustments this year -- otherwise they'd be four columns of dashes. #}
+{% set show_adj = true if (can_view_adjustments and adjustments) else false %}
+{% set sg = ledger.shared_group_totals %}
+{% set pool_ceiling = ledger.summary.deminimis_pool_ceiling %}
+{% set pool_remaining = ledger.summary.deminimis_pool_remaining %}
+{% macro progress(used, ceiling) -%}
+  {%- set pct = ((used / ceiling) * 100) if ceiling and ceiling > 0 else 0 -%}
+  {%- set pct = [[pct, 0]|max, 100]|min -%}
+  <div class="progress ledger-progress" role="progressbar" aria-valuenow="{{ pct|round(0) }}" aria-valuemin="0" aria-valuemax="100">
+    <div class="progress-bar {{ 'bg-danger' if pct >= 100 else 'bg-warning' if pct >= 75 else 'ledger-bar' }}" style="width: {{ pct }}%"></div>
+  </div>
+  <div class="d-flex justify-content-between small text-muted mt-1">
+    <span>Used {{ used|money }}</span><span>{{ pct|round(0)|int }}%</span>
+  </div>
+{%- endmacro %}
+
+{# ---- At-a-glance balance cards ---------------------------------------- #}
+<div class="row g-3 mb-4 row-cols-1 row-cols-sm-2 row-cols-xl-5">
+  <div class="col">
+    <div class="card ledger-card h-100">
+      <div class="card-body">
+        <div class="ledger-card-title"><i class="bi bi-piggy-bank-fill"></i> De Minimis (Tax-Free)</div>
+        <div class="ledger-card-figure">{{ pool_remaining|money }}</div>
+        <div class="ledger-card-sub">remaining of {{ pool_ceiling|money }}</div>
+        {{ progress(pool_ceiling - pool_remaining, pool_ceiling) }}
+      </div>
+    </div>
+  </div>
+  {% set sg_available = sg.available_adjusted if can_view_adjustments else sg.available %}
+  <div class="col">
+    <div class="card ledger-card ledger-card-accent h-100">
+      <div class="card-body">
+        <div class="ledger-card-title"><i class="bi bi-heart-pulse-fill"></i> Medical &amp; Healthcare</div>
+        <div class="ledger-card-figure">{{ sg_available|money }}</div>
+        <div class="ledger-card-sub">available of {{ sg.ceiling|money }}</div>
+        {{ progress(sg.ceiling - sg_available, sg.ceiling) }}
+        {% if shared_available_net_of_tax is not none %}
+        <div class="ledger-card-note">
+          Max next claim (net of tax): <strong>{{ shared_available_net_of_tax|money }}</strong>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% for value, icon in [('optical', 'bi-eyeglasses'), ('dental', 'bi-emoji-smile-fill')] %}
+  {% set row = ledger.by_type[value] %}
+  {% set row_available = row.available_adjusted if can_view_adjustments else row.available %}
+  <div class="col">
+    <div class="card ledger-card h-100">
+      <div class="card-body">
+        <div class="ledger-card-title"><i class="bi {{ icon }}"></i> {{ row.label }}</div>
+        <div class="ledger-card-figure">{{ row_available|money }}</div>
+        <div class="ledger-card-sub">available of {{ row.ceiling|money }}</div>
+        {{ progress(row.ceiling - row_available, row.ceiling) }}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+  {% set ma = ledger.by_type['medical_allowance'] %}
+  <div class="col">
+    <div class="card ledger-card h-100">
+      <div class="card-body">
+        <div class="ledger-card-title"><i class="bi bi-cash-coin"></i> {{ ma.label }}</div>
+        <div class="ledger-card-figure">{{ ma.current_year.net|money }}</div>
+        <div class="ledger-card-sub">net reimbursed &middot; {{ ma.current_year.count }} claim{{ '' if ma.current_year.count == 1 else 's' }}</div>
+        <div class="small text-muted mt-2"><i class="bi bi-infinity me-1"></i>No ceiling</div>
+      </div>
+    </div>
   </div>
 </div>
 
-<h5 class="fw-bold"><i class="bi bi-table me-2"></i>Benefit Totals &amp; Available Balance</h5>
-<p class="text-muted small mb-1">
-  Every row here is scoped to what's actually charged to {{ year }}'s own benefit (per Claim Year) -- Claims/Gross/
-  Tax/Net line up with Ceiling/Available directly. A claim <em>filed</em> in {{ year }} but charged back to an
-  earlier year's benefit is broken out on its own "Prior Year" line instead, since it draws on that other year's
-  ceiling, not this one's.
-</p>
-{% if can_view_adjustments %}
-<p class="text-muted small mb-1">
-  <strong>Adjustment in Claim</strong>/<strong>Adjustment in Tax Withheld</strong> and <strong>Net (Adjusted)</strong>/
-  <strong>Tax (Adjusted)</strong> fold in any booked, non-cancelled correction from the Adjustments section below --
-  shown in blue when it differs from the figure actually on file, so both the original frozen amount and the current
-  correct amount stay visible together. <strong>Available</strong> reflects those same posted corrections (Ceiling
-  minus Net/Tax Adjusted), since a booked adjustment is treated as having actually consumed or freed up ceiling room.
-</p>
-{% endif %}
-<div class="table-responsive">
-<table class="table table-bordered bg-white">
-  <thead><tr>
-    <th>Benefit</th>
-    <th>Claims</th>
-    <th>Gross Claimed</th>
-    <th>Tax</th>
-    <th>Net Reimbursable</th>
-    {% if can_view_adjustments %}
-    <th>Adjustment<br><span class="fw-normal small">in Claim</span></th>
-    <th>Adjustment<br><span class="fw-normal small">in Tax Withheld</span></th>
-    <th>Net<br><span class="fw-normal small">(Adjusted)</span></th>
-    <th>Tax<br><span class="fw-normal small">(Adjusted)</span></th>
-    {% endif %}
-    <th>Ceiling</th>
-    <th>Available</th>
-    <th>Available<br><span class="fw-normal small">(Net of Tax)</span></th>
-    <th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>
-  </tr>
-  <tr class="table-light text-muted small text-center fst-italic">
-    <td>a</td>
-    <td>b</td>
-    <td>c</td>
-    <td>d = ( c &times; Employee tax rate )</td>
-    <td>e = ( c &minus; d )</td>
-    {% if can_view_adjustments %}
-    <td>f</td>
-    <td>g</td>
-    <td>h = ( e &minus; f )</td>
-    <td>i = ( d &minus; g )</td>
-    {% endif %}
-    <td>j</td>
-    <td>k = ( j &minus; h &minus; i )</td>
-    <td>l = ( k + Employee tax rate &times; Remaining De Minimis ) &divide; (1 + Employee tax rate)</td>
-    <td>m</td>
-  </tr>
-  </thead>
-  <tbody>
-  {% for value, row in ledger.by_type.items() %}
-    {% if value not in ['medical', 'hospital', 'hmo_premium'] %}
-    <tr>
-      <td>{{ row.get('label', value) }}{% if row.prior_year.count %} <span class="badge bg-success">Current Year</span>{% endif %}</td>
-      <td>{{ row.current_year.count }}</td>
-      <td>{{ row.current_year.ceiling_consumed|money }}</td>
-      <td>{{ row.current_year.tax|money }}</td>
-      <td>{{ row.current_year.net|money }}</td>
-      {% if can_view_adjustments %}
-      <td>{{ adjustment_cell(row.current_year.net, row.current_year.net_adjusted) }}</td>
-      <td>{{ adjustment_cell(row.current_year.tax, row.current_year.tax_adjusted) }}</td>
-      <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
-      <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
-      {% endif %}
-      <td>{{ row.ceiling|money if row.ceiling is not none else 'No ceiling' }}</td>
-      <td>
-        {%- if row.ceiling is none -%}
-        Not applicable
-        {%- else -%}
-        {{ (row.available_adjusted if can_view_adjustments else row.available)|money }}
-        {%- endif -%}
-      </td>
-      <td class="text-muted">Not applicable</td>
-      <td>{{ row.current_year.excess_over_ceiling|money }}</td>
-    </tr>
-    {{ prior_year_row(row.get('label', value), row.prior_year) }}
-    {% endif %}
-  {% endfor %}
-  {% set sg = ledger.shared_group_totals %}
-  <tr class="fw-bold">
-    <td>{{ sg.label }}{% if sg.prior_year.count %} <span class="badge bg-success">Current Year</span>{% endif %}</td>
-    <td>{{ sg.current_year.count }}</td>
-    <td>{{ sg.current_year.net|money }} <span class="d-block small fw-normal text-muted">tax-exclusive</span></td>
-    <td>{{ sg.current_year.tax|money }}</td>
-    <td>{{ sg.current_year.net|money }}</td>
-    {% if can_view_adjustments %}
-    <td>{{ adjustment_cell(sg.current_year.net, sg.current_year.net_adjusted) }}</td>
-    <td>{{ adjustment_cell(sg.current_year.tax, sg.current_year.tax_adjusted) }}</td>
-    <td>{{ adjusted_cell(sg.current_year, 'net') }}</td>
-    <td>{{ adjusted_cell(sg.current_year, 'tax') }}</td>
-    {% endif %}
-    <td>{{ sg.ceiling|money }}</td>
-    <td>{{ (sg.available_adjusted if can_view_adjustments else sg.available)|money }}</td>
-    <td>{{ shared_available_net_of_tax|money if shared_available_net_of_tax is not none else 'Not applicable' }}</td>
-    <td>{{ sg.current_year.excess_over_ceiling|money }}</td>
-  </tr>
-  {{ prior_year_row(sg.label, sg.prior_year, tax_exclusive=true) }}
-  </tbody>
-</table>
+{# ---- Benefit Totals table ---------------------------------------------- #}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-2">
+  <h5 class="fw-bold mb-0"><i class="bi bi-table me-2"></i>Benefit Totals &amp; Available Balance</h5>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#ledgerHelp" aria-expanded="false">
+      <i class="bi bi-question-circle me-1"></i>How to read this
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('ledgerTotals').classList.toggle('ledger-show-formulas'); this.classList.toggle('active');">
+      <i class="bi bi-calculator me-1"></i>Show formulas
+    </button>
+  </div>
 </div>
-<p class="text-muted small mb-3">
-  For <strong>Medical &amp; Healthcare Benefits</strong> (Medical, Hospital, HMO Premium), Gross Claimed (c) is shown
-  tax-exclusive: the tax (d) is added on top of the claim and charged to the shared ceiling together with it, so
-  Net Reimbursable (e) equals c for these rows, and the ceiling is consumed by c + d.
-</p>
-
-<p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Amount/Tax/Net are broken out here. These are presented tax-exclusive: the tax is computed on top of the claim and charged to the shared ceiling together with it (Amount + Tax), not deducted from what the employee receives.</p>
-<div class="table-responsive">
-<table class="table table-bordered table-sm bg-white">
-  <thead><tr>
-    <th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th>
-    <th>Claims</th>
-    <th>Amount Claimed<br><span class="fw-normal small">(Tax Exclusive)</span></th>
-    <th>Tax</th>
-    <th>Net Reimbursable</th>
-    {% if can_view_adjustments %}
-    <th>Adjustment<br><span class="fw-normal small">in Claim</span></th>
-    <th>Adjustment<br><span class="fw-normal small">in Tax Withheld</span></th>
-    <th>Net<br><span class="fw-normal small">(Adjusted)</span></th>
-    <th>Tax<br><span class="fw-normal small">(Adjusted)</span></th>
-    {% endif %}
-    <th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>
-  </tr>
-  <tr class="table-light text-muted small text-center fst-italic">
-    <td>a</td>
-    <td>b</td>
-    <td>c</td>
-    <td>d</td>
-    <td>e = c</td>
-    {% if can_view_adjustments %}
-    <td>f</td>
-    <td>g</td>
-    <td>h = ( e &minus; f )</td>
-    <td>i = ( d &minus; g )</td>
-    {% endif %}
-    <td>j</td>
-  </tr>
-  </thead>
-  <tbody>
-  {% for value, row in ledger.by_type.items() %}
-    {% if value in ['medical', 'hospital', 'hmo_premium'] %}
-    <tr>
-      <td>{{ row.get('label', value) }}</td>
-      <td>{{ row.current_year.count }}</td>
-      <td>{{ row.current_year.net|money }}</td>
-      <td>{{ row.current_year.tax|money }}</td>
-      <td>{{ row.current_year.net|money }}</td>
+<div class="collapse" id="ledgerHelp">
+  <div class="ledger-help mb-3">
+    <ul class="mb-0">
+      <li><strong>Amount Claimed</strong> for Medical Reimbursement, Hospital Reimbursement and HMO Premium is shown
+        <strong>net of tax</strong>. Their tax is added on top and both are charged to the shared ceiling, so
+        <em>Net Reimbursed</em> equals <em>Amount Claimed</em> for these lines.</li>
+      <li>For Optical, Dental and Medical Allowance, tax is taken <em>out of</em> the claim, so
+        Net Reimbursed = Amount Claimed &minus; Tax.</li>
+      <li><strong>Available</strong> = Ceiling &minus; Net Reimbursed &minus; Tax.
+        <strong>Max Next Claim</strong> is the largest Medical/Hospital claim (before tax) the remaining ceiling can still
+        cover, using the remaining de minimis first. An HMO Premium claim, or one filed without de minimis, can be at most
+        Available &divide; (1 + tax rate).</li>
+      <li>Lines marked <span class="badge bg-warning text-dark">Prior Year</span> were filed in {{ year }} but are charged
+        to an earlier year's ceiling, so they don't reduce {{ year }}'s Available balance.</li>
       {% if can_view_adjustments %}
-      <td>{{ adjustment_cell(row.current_year.net, row.current_year.net_adjusted) }}</td>
-      <td>{{ adjustment_cell(row.current_year.tax, row.current_year.tax_adjusted) }}</td>
-      <td>{{ adjusted_cell(row.current_year, 'net') }}</td>
-      <td>{{ adjusted_cell(row.current_year, 'tax') }}</td>
+      <li><strong>Adjustments</strong> fold in booked, non-cancelled corrections from the Adjustments section below.
+        Figures shown in <span class="text-primary fw-bold">blue</span> differ from the amount originally on file.
+        Available already reflects them.</li>
       {% endif %}
-      <td>{{ row.current_year.excess_over_ceiling|money }}</td>
-    </tr>
-    {% endif %}
-  {% endfor %}
-  </tbody>
-</table>
+      <li>Unreimbursed (excess over ceiling) amounts are shown in <span class="text-danger fw-semibold">red</span>.</li>
+    </ul>
+  </div>
 </div>
 
-{% if ledger.shared_group_totals.prior_year.count %}
-<p class="text-muted small mb-1 mt-3">Medical &amp; Healthcare Benefits &mdash; Charged to Prior Year: filed in {{ year }}, but drawing against an earlier year's own ceiling instead of {{ year }}'s (see the note above).</p>
-<div class="table-responsive">
-<table class="table table-bordered table-sm bg-white">
-  <thead><tr>
-    <th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th>
-    <th>Claims</th>
-    <th>Amount Claimed<br><span class="fw-normal small">(Tax Exclusive)</span></th>
-    <th>Tax</th>
-    <th>Net Reimbursable</th>
-    {% if can_view_adjustments %}
-    <th>Adjustment<br><span class="fw-normal small">in Claim</span></th>
-    <th>Adjustment<br><span class="fw-normal small">in Tax Withheld</span></th>
-    <th>Net<br><span class="fw-normal small">(Adjusted)</span></th>
-    <th>Tax<br><span class="fw-normal small">(Adjusted)</span></th>
-    {% endif %}
-    <th>Unreimbursed<br><span class="fw-normal small">(Excess Over Ceiling)</span></th>
-  </tr>
-  <tr class="table-light text-muted small text-center fst-italic">
-    <td>a</td>
-    <td>b</td>
-    <td>c</td>
-    <td>d</td>
-    <td>e = c</td>
-    {% if can_view_adjustments %}
-    <td>f</td>
-    <td>g</td>
-    <td>h = ( e &minus; f )</td>
-    <td>i = ( d &minus; g )</td>
-    {% endif %}
-    <td>j</td>
-  </tr>
+<div class="table-responsive ledger-table-wrap mb-4">
+<table class="table table-sm align-middle mb-0 ledger-table" id="ledgerTotals">
+  <thead>
+    <tr class="ledger-group-head">
+      <th rowspan="2" class="align-bottom">Benefit</th>
+      <th colspan="4" class="text-center">Claims Filed</th>
+      {% if show_adj %}<th colspan="4" class="text-center ledger-adj">Adjustments</th>{% endif %}
+      <th colspan="3" class="text-center">Ceiling Balance</th>
+      <th rowspan="2" class="text-end align-bottom">Unreimbursed<br><span class="fw-normal">(over ceiling)</span></th>
+    </tr>
+    <tr>
+      <th class="text-center">Claims</th>
+      <th class="text-end">Amount<br>Claimed</th>
+      <th class="text-end">Tax</th>
+      <th class="text-end">Net<br>Reimbursed</th>
+      {% if show_adj %}
+      <th class="text-end ledger-adj">In Claim</th>
+      <th class="text-end ledger-adj">In Tax</th>
+      <th class="text-end ledger-adj">Net (Adj.)</th>
+      <th class="text-end ledger-adj">Tax (Adj.)</th>
+      {% endif %}
+      <th class="text-end">Ceiling</th>
+      <th class="text-end">Available</th>
+      <th class="text-end">Max Next<br>Claim <span class="fw-normal">(net of tax)</span></th>
+    </tr>
+    <tr class="ledger-formulas">
+      <td>a</td><td class="text-center">b</td><td class="text-end">c</td><td class="text-end">d</td>
+      <td class="text-end">e = c &minus; d<br>(M&amp;H: e = c)</td>
+      {% if show_adj %}
+      <td class="text-end">f</td><td class="text-end">g</td><td class="text-end">h = e &minus; f</td><td class="text-end">i = d &minus; g</td>
+      {% endif %}
+      <td class="text-end">j</td>
+      <td class="text-end">k = j &minus; {{ 'h' if show_adj else 'e' }} &minus; {{ 'i' if show_adj else 'd' }}</td>
+      <td class="text-end">l = (k + rate &times; de minimis left) &divide; (1 + rate)</td>
+      <td class="text-end">m</td>
+    </tr>
   </thead>
   <tbody>
+  {% set na = '<td class="text-end text-muted small">&mdash;</td>' %}
+  {% set prior_cells = '<td colspan="3" class="text-center text-muted small">Charged to prior year&rsquo;s ceiling</td>' %}
   {% for value, row in ledger.by_type.items() %}
-    {% if value in ['medical', 'hospital', 'hmo_premium'] and row.prior_year.count %}
-    <tr>
-      <td>{{ row.get('label', value) }}</td>
-      <td>{{ row.prior_year.count }}</td>
-      <td>{{ row.prior_year.net|money }}</td>
-      <td>{{ row.prior_year.tax|money }}</td>
-      <td>{{ row.prior_year.net|money }}</td>
-      {% if can_view_adjustments %}
-      <td>{{ adjustment_cell(row.prior_year.net, row.prior_year.net_adjusted) }}</td>
-      <td>{{ adjustment_cell(row.prior_year.tax, row.prior_year.tax_adjusted) }}</td>
-      <td>{{ adjusted_cell(row.prior_year, 'net') }}</td>
-      <td>{{ adjusted_cell(row.prior_year, 'tax') }}</td>
+    {% if value not in shared_types %}
+      {% if row.ceiling is none %}
+        {% set cells = '<td class="text-end text-muted small">No ceiling</td>' ~ na ~ na %}
+      {% else %}
+        {% set row_available = row.available_adjusted if can_view_adjustments else row.available %}
+        {% set cells = '<td class="text-end">' ~ (row.ceiling|money) ~ '</td><td class="text-end fw-bold ledger-available">' ~ (row_available|money) ~ '</td>' ~ na %}
       {% endif %}
-      <td>{{ row.prior_year.excess_over_ceiling|money }}</td>
-    </tr>
+      {{ ledger_row(row.label, row.current_year, false, cells,
+                    badge=('<span class="badge rounded-pill text-bg-success">Current Year</span>' if row.prior_year.count else ''), show_adj=show_adj) }}
+      {% if row.prior_year.count %}
+      {{ ledger_row(row.label, row.prior_year, false, prior_cells, row_class='ledger-prior',
+                    badge='<span class="badge rounded-pill bg-warning text-dark">Prior Year</span>', show_adj=show_adj) }}
+      {% endif %}
     {% endif %}
   {% endfor %}
+
+  {% set sg_available = sg.available_adjusted if can_view_adjustments else sg.available %}
+  {% set sg_cells = '<td class="text-end">' ~ (sg.ceiling|money) ~ '</td><td class="text-end fw-bold ledger-available">' ~ (sg_available|money) ~ '</td><td class="text-end fw-bold ledger-available">' ~ ((shared_available_net_of_tax|money) if shared_available_net_of_tax is not none else '&mdash;') ~ '</td>' %}
+  {{ ledger_row(sg.label, sg.current_year, true, sg_cells, row_class='ledger-group',
+                badge=('<span class="badge rounded-pill text-bg-success">Current Year</span>' if sg.prior_year.count else ''), show_adj=show_adj) }}
+  {% set shares = '<td colspan="3" class="text-center text-muted small">Shared ceiling</td>' %}
+  {% for value in shared_types %}
+    {% set row = ledger.by_type[value] %}
+    {{ ledger_row(row.label, row.current_year, true, shares, row_class='ledger-subrow', sub=true, show_adj=show_adj) }}
+  {% endfor %}
+
+  {% if sg.prior_year.count %}
+  {{ ledger_row(sg.label, sg.prior_year, true, prior_cells, row_class='ledger-group ledger-prior',
+                badge='<span class="badge rounded-pill bg-warning text-dark">Prior Year</span>', show_adj=show_adj) }}
+  {% for value in shared_types %}
+    {% set row = ledger.by_type[value] %}
+    {% if row.prior_year.count %}
+    {{ ledger_row(row.label, row.prior_year, true, '<td colspan="3"></td>', row_class='ledger-subrow ledger-prior', sub=true, show_adj=show_adj) }}
+    {% endif %}
+  {% endfor %}
+  {% endif %}
   </tbody>
 </table>
 </div>
-{% endif %}
 {% endif %}
 
 {% if office_charged_claims %}
@@ -362,24 +335,34 @@
 </table>
 {% endif %}
 
-<h5 class="fw-bold mt-4"><i class="bi bi-clock-history me-2"></i>Claim History ({{ year }})</h5>
-<table class="table table-bordered bg-white">
-  <thead><tr><th>Date</th><th>Benefit Control Number</th><th>Benefit</th><th>Benefit Year</th><th>Gross</th><th>Net of Tax</th><th>Net</th><th>Status</th><th>Payroll Period</th><th>Date Paid</th><th></th></tr></thead>
+<h5 class="fw-bold mt-4 mb-2"><i class="bi bi-clock-history me-2"></i>Claim History ({{ year }})</h5>
+{% set bt_labels = {'medical_allowance': 'Medical Allowance', 'optical': 'Optical Benefit', 'dental': 'Dental Benefit',
+                    'medical': 'Medical Reimbursement', 'hospital': 'Hospital Reimbursement', 'hmo_premium': 'HMO Premium'} %}
+{% set status_styles = {'paid': 'text-bg-success', 'closed': 'text-bg-success', 'cancelled': 'text-bg-danger',
+                        'returned': 'text-bg-danger', 'payroll_generated': 'text-bg-primary', 'audited': 'text-bg-info',
+                        'checked': 'text-bg-info', 'submitted': 'text-bg-secondary'} %}
+<div class="table-responsive ledger-table-wrap">
+<table class="table table-sm table-hover align-middle mb-0 ledger-table">
+  <thead><tr>
+    <th>Date Filed</th><th>Control No.</th><th>Benefit</th><th>Benefit Year</th>
+    <th class="text-end">Amount Filed</th><th class="text-end">Net of Tax</th><th class="text-end">Net Reimbursed</th>
+    <th class="text-center">Status</th><th>Payroll Period</th><th>Date Paid</th><th></th>
+  </tr></thead>
   <tbody>
   {% for c in history %}
-    <tr>
-      <td>{{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td>
-      <td>{{ c.form_number or '—' }}</td>
-      <td>{{ c.benefit_type_enum.value.replace('_',' ').title() }}</td>
+    <tr class="{{ 'ledger-cancelled' if c.status == 'cancelled' else '' }}">
+      <td class="text-nowrap">{{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td>
+      <td class="text-nowrap fw-semibold">{{ c.form_number or '—' }}</td>
+      <td>{{ bt_labels.get(c.benefit_type, c.benefit_type.replace('_', ' ').title()) }}</td>
       <td>{{ c.claim_year }}
-        {% if c.is_prior_year_charge %}<span class="badge bg-warning text-dark">Prior Year</span>{% endif %}
+        {% if c.is_prior_year_charge %}<span class="badge rounded-pill bg-warning text-dark">Prior Year</span>{% endif %}
       </td>
-      <td>{{ c.amount_claimed|money }}</td>
-      <td>{{ c.amount_net_of_tax|money }}</td>
-      <td>{{ c.net_reimbursable|money }}</td>
-      <td><span class="badge bg-secondary">{{ c.status }}</span></td>
+      <td class="text-end">{{ c.amount_claimed|money }}</td>
+      <td class="text-end">{{ c.amount_net_of_tax|money }}</td>
+      <td class="text-end fw-semibold">{{ c.net_reimbursable|money }}</td>
+      <td class="text-center"><span class="badge rounded-pill {{ status_styles.get(c.status, 'text-bg-secondary') }}">{{ c.status.replace('_', ' ').title() }}</span></td>
       <td>{{ c.payroll_batch.period_label if c.payroll_batch else '—' }}</td>
-      <td>
+      <td class="text-nowrap">
         {%- if c.payroll_batch and c.payroll_batch.disbursed_date -%}
           {{ c.payroll_batch.disbursed_date.strftime('%Y-%m-%d') }}
         {%- elif c.closed_at -%}
@@ -388,13 +371,14 @@
           —
         {%- endif -%}
       </td>
-      <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
+      <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
     </tr>
   {% else %}
-    <tr><td colspan="11" class="text-muted text-center">No claims for {{ year }}.</td></tr>
+    <tr><td colspan="11" class="text-muted text-center py-4">No claims for {{ year }}.</td></tr>
   {% endfor %}
   </tbody>
 </table>
+</div>
 
 {% if can_view_adjustments and adjustments %}
 <h5 class="fw-bold mt-4"><i class="bi bi-arrow-left-right me-2"></i>Adjustments ({{ year }})</h5>

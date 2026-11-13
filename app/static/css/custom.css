@@ -1088,3 +1088,70 @@ h3, h5.card-title {
     color: #000 !important;
   }
 }
+
+/* ======================================================================
+   Employee Ledger -- balance cards and Benefit Totals / Claim History
+   tables (app/templates/employees/detail.html).
+   ====================================================================== */
+.ledger-card {
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  box-shadow: 0 1px 3px rgba(11, 44, 85, .06);
+}
+.ledger-card-accent { border-top: 4px solid var(--brand-gold); }
+.ledger-card-title {
+  font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ledger-card-title .bi { color: var(--brand-navy); margin-right: .25rem; }
+.ledger-card-figure {
+  font-family: 'Manrope', sans-serif; font-weight: 800; font-size: 1.6rem;
+  color: var(--brand-navy); font-variant-numeric: tabular-nums; margin-top: .35rem; line-height: 1.2;
+}
+.ledger-card-sub { font-size: .82rem; color: var(--text-muted); margin-bottom: .6rem; }
+.ledger-card-note {
+  margin-top: .6rem; padding: .4rem .55rem; border-radius: .5rem;
+  background: var(--brand-navy-tint); font-size: .8rem; color: var(--brand-navy);
+}
+.ledger-progress { height: .5rem; border-radius: 1rem; background: #edf0f5; }
+.ledger-bar { background: var(--brand-navy); }
+
+.ledger-help {
+  background: #f6f8fb; border: 1px solid var(--border); border-left: 4px solid var(--brand-navy);
+  border-radius: .5rem; padding: .75rem 1rem; font-size: .88rem;
+}
+.ledger-help li + li { margin-top: .35rem; }
+
+.ledger-table-wrap {
+  border: 1px solid var(--border); border-radius: .75rem; background: var(--surface);
+}
+.ledger-table { font-size: .9rem; font-variant-numeric: tabular-nums; }
+.ledger-table > thead th {
+  background: #f3f5f9; color: var(--brand-navy); font-size: .74rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .03em; border-bottom: 2px solid var(--border);
+  vertical-align: bottom;
+}
+.ledger-table > thead th .fw-normal { text-transform: none; letter-spacing: 0; }
+.ledger-table > thead .ledger-group-head th {
+  background: var(--brand-navy); color: #fff; border-bottom: 0;
+}
+.ledger-table > thead .ledger-group-head th + th { border-left: 1px solid rgba(255, 255, 255, .25); }
+.ledger-table td, .ledger-table th { padding: .5rem .6rem; }
+.ledger-table td.text-end { white-space: nowrap; }
+.ledger-table td.ledger-label { white-space: nowrap; }
+.ledger-table .ledger-adj { background-color: rgba(232, 164, 0, .06); }
+.ledger-table > thead .ledger-group-head th.ledger-adj { background: var(--brand-gold-deep); }
+.ledger-zero { color: #b5bdc8; }
+.ledger-available { color: #1a7f45; }
+.ledger-group > td { background: var(--brand-navy-tint); font-weight: 700; border-top: 2px solid var(--border); }
+.ledger-group > td.ledger-adj { background: #ece4cf; }
+.ledger-subrow > td { font-size: .86rem; color: #3b4652; }
+.ledger-prior > td:first-child { box-shadow: inset 3px 0 0 var(--brand-gold); }
+.ledger-cancelled > td { color: #9aa3ae; }
+.ledger-cancelled > td:not(:nth-last-child(-n+4)) { text-decoration: line-through; }
+.ledger-formulas { display: none; }
+.ledger-show-formulas .ledger-formulas { display: table-row; }
+.ledger-formulas td {
+  background: #fffaf0 !important; color: var(--brand-gold-deep); font-style: italic;
+  font-size: .74rem; text-transform: none; letter-spacing: 0; font-weight: 500; white-space: normal;
+}

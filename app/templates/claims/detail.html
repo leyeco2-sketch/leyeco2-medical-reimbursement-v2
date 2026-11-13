@@ -22,6 +22,7 @@
           <tr><th>Chargeable to Prior Year</th><td>YES <span class="text-muted small">(ceiling/pool checked against {{ c.claim_year }}, not {{ c.reporting_year }})</span></td></tr>
           {% endif %}
           <tr><th>Gross Amount Claimed</th><td>{{ c.amount_claimed|money }}</td></tr>
+          <tr><th>Amount Claimed (Net of Tax)</th><td>{{ c.amount_net_of_tax|money }}</td></tr>
           <tr><th>Status</th><td><span class="badge {{ 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td></tr>
           <tr><th>Prepared By</th><td>{{ c.prepared_by.full_name }} on {{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td></tr>
           {% if c.checked_by %}

@@ -906,6 +906,23 @@ class Claim(db.Model):
         return snap["net_reimbursable"] if snap else None
 
     @property
+    def amount_net_of_tax(self):
+        """The claim's amount net of tax, for display. Medical, Hospital and
+        HMO Premium are taxed ON TOP of the claim (their tax is charged to
+        the shared ceiling alongside it), so their net-of-tax amount is the
+        tax-exclusive claim itself -- net_reimbursable plus any excess over
+        the ceiling, i.e. Amount Claimed with the entry-time gross-up
+        unwound for Medical/Hospital. Optical, Dental and Medical Allowance
+        have their tax extracted FROM the claim, so theirs is Amount Claimed
+        minus tax. Chargeable-to-Office claims are tax-exempt."""
+        snap = self.tax_snapshot
+        if not snap:
+            return None
+        if self.benefit_type in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value, BenefitType.HMO_PREMIUM.value):
+            return round(snap.get("net_reimbursable", 0.0) + snap.get("excess_over_ceiling", 0.0), 2)
+        return round(float(self.amount_claimed or 0) - snap.get("tax_amount", 0.0), 2)
+
+    @property
     def is_audited(self):
         return self.status in (
             ClaimStatus.AUDITED.value, ClaimStatus.PAYROLL_GENERATED.value,

@@ -364,7 +364,7 @@
 
 <h5 class="fw-bold mt-4"><i class="bi bi-clock-history me-2"></i>Claim History ({{ year }})</h5>
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Date</th><th>Benefit Control Number</th><th>Benefit</th><th>Benefit Year</th><th>Gross</th><th>Net</th><th>Status</th><th>Payroll Period</th><th>Date Paid</th><th></th></tr></thead>
+  <thead><tr><th>Date</th><th>Benefit Control Number</th><th>Benefit</th><th>Benefit Year</th><th>Gross</th><th>Net of Tax</th><th>Net</th><th>Status</th><th>Payroll Period</th><th>Date Paid</th><th></th></tr></thead>
   <tbody>
   {% for c in history %}
     <tr>
@@ -375,6 +375,7 @@
         {% if c.is_prior_year_charge %}<span class="badge bg-warning text-dark">Prior Year</span>{% endif %}
       </td>
       <td>{{ c.amount_claimed|money }}</td>
+      <td>{{ c.amount_net_of_tax|money }}</td>
       <td>{{ c.net_reimbursable|money }}</td>
       <td><span class="badge bg-secondary">{{ c.status }}</span></td>
       <td>{{ c.payroll_batch.period_label if c.payroll_batch else '—' }}</td>
@@ -390,7 +391,7 @@
       <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
     </tr>
   {% else %}
-    <tr><td colspan="10" class="text-muted text-center">No claims for {{ year }}.</td></tr>
+    <tr><td colspan="11" class="text-muted text-center">No claims for {{ year }}.</td></tr>
   {% endfor %}
   </tbody>
 </table>

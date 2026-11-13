@@ -10,12 +10,19 @@
   {%- set delta = original - adjusted -%}
   <span class="{{ 'fw-bold text-primary' if delta != 0 else 'text-muted' }}">{{ delta|money }}</span>
 {% endmacro %}
-{% macro prior_year_row(label, prior_year) %}
+{# Medical/Hospital/HMO Premium (the shared Medical & Healthcare group) are
+   presented tax-exclusive: their tax is computed ON TOP of the claim and
+   charged to the shared ceiling alongside it, not deducted from what the
+   employee receives -- so the claim column shows the reimbursement itself
+   (ceiling_consumed minus tax, i.e. the net figure) instead of the
+   tax-inclusive ceiling charge. Optical/Dental/Medical Allowance stay
+   tax-inclusive, since their tax really is extracted from the claim. #}
+{% macro prior_year_row(label, prior_year, tax_exclusive=false) %}
   {%- if prior_year and prior_year.count -%}
   <tr class="fw-bold">
     <td>{{ label }} <span class="badge bg-warning text-dark">Prior Year</span></td>
     <td>{{ prior_year.count }}</td>
-    <td>{{ prior_year.ceiling_consumed|money }}</td>
+    <td>{{ (prior_year.net if tax_exclusive else prior_year.ceiling_consumed)|money }}</td>
     <td>{{ prior_year.tax|money }}</td>
     <td>{{ prior_year.net|money }}</td>
     {% if can_view_adjustments %}
@@ -192,7 +199,7 @@
   <tr class="fw-bold">
     <td>{{ sg.label }}{% if sg.prior_year.count %} <span class="badge bg-success">Current Year</span>{% endif %}</td>
     <td>{{ sg.current_year.count }}</td>
-    <td>{{ sg.current_year.ceiling_consumed|money }}</td>
+    <td>{{ sg.current_year.net|money }} <span class="d-block small fw-normal text-muted">tax-exclusive</span></td>
     <td>{{ sg.current_year.tax|money }}</td>
     <td>{{ sg.current_year.net|money }}</td>
     {% if can_view_adjustments %}
@@ -206,18 +213,23 @@
     <td>{{ shared_available_net_of_tax|money if shared_available_net_of_tax is not none else 'Not applicable' }}</td>
     <td>{{ sg.current_year.excess_over_ceiling|money }}</td>
   </tr>
-  {{ prior_year_row(sg.label, sg.prior_year) }}
+  {{ prior_year_row(sg.label, sg.prior_year, tax_exclusive=true) }}
   </tbody>
 </table>
 </div>
+<p class="text-muted small mb-3">
+  For <strong>Medical &amp; Healthcare Benefits</strong> (Medical, Hospital, HMO Premium), Gross Claimed (c) is shown
+  tax-exclusive: the tax (d) is added on top of the claim and charged to the shared ceiling together with it, so
+  Net Reimbursable (e) equals c for these rows, and the ceiling is consumed by c + d.
+</p>
 
-<p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Gross/Tax/Net are broken out here.</p>
+<p class="text-muted small mb-1">Breakdown of Medical &amp; Healthcare Benefits &mdash; Medical, Hospital, and HMO Premium share the one ceiling above, so only their individual Claims/Amount/Tax/Net are broken out here. These are presented tax-exclusive: the tax is computed on top of the claim and charged to the shared ceiling together with it (Amount + Tax), not deducted from what the employee receives.</p>
 <div class="table-responsive">
 <table class="table table-bordered table-sm bg-white">
   <thead><tr>
     <th>Medical &amp; Healthcare Benefits <span class="badge bg-success">Current Year</span></th>
     <th>Claims</th>
-    <th>Gross Claimed</th>
+    <th>Amount Claimed<br><span class="fw-normal small">(Tax Exclusive)</span></th>
     <th>Tax</th>
     <th>Net Reimbursable</th>
     {% if can_view_adjustments %}
@@ -233,7 +245,7 @@
     <td>b</td>
     <td>c</td>
     <td>d</td>
-    <td>e = ( c &minus; d )</td>
+    <td>e = c</td>
     {% if can_view_adjustments %}
     <td>f</td>
     <td>g</td>
@@ -249,7 +261,7 @@
     <tr>
       <td>{{ row.get('label', value) }}</td>
       <td>{{ row.current_year.count }}</td>
-      <td>{{ row.current_year.ceiling_consumed|money }}</td>
+      <td>{{ row.current_year.net|money }}</td>
       <td>{{ row.current_year.tax|money }}</td>
       <td>{{ row.current_year.net|money }}</td>
       {% if can_view_adjustments %}
@@ -273,7 +285,7 @@
   <thead><tr>
     <th>Medical &amp; Healthcare Benefits <span class="badge bg-warning text-dark">Prior Year</span></th>
     <th>Claims</th>
-    <th>Gross Claimed</th>
+    <th>Amount Claimed<br><span class="fw-normal small">(Tax Exclusive)</span></th>
     <th>Tax</th>
     <th>Net Reimbursable</th>
     {% if can_view_adjustments %}
@@ -289,7 +301,7 @@
     <td>b</td>
     <td>c</td>
     <td>d</td>
-    <td>e = ( c &minus; d )</td>
+    <td>e = c</td>
     {% if can_view_adjustments %}
     <td>f</td>
     <td>g</td>
@@ -305,7 +317,7 @@
     <tr>
       <td>{{ row.get('label', value) }}</td>
       <td>{{ row.prior_year.count }}</td>
-      <td>{{ row.prior_year.ceiling_consumed|money }}</td>
+      <td>{{ row.prior_year.net|money }}</td>
       <td>{{ row.prior_year.tax|money }}</td>
       <td>{{ row.prior_year.net|money }}</td>
       {% if can_view_adjustments %}

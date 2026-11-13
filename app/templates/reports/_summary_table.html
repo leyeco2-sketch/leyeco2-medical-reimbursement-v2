@@ -3,7 +3,7 @@
 {% elif not active_types %}
 <p class="text-muted">No claims on file for {{ year }}.</p>
 {% else %}
-<p class="text-muted small">
+<details class="table-notes"><summary>Notes on this table</summary><div>
   Every employee on file gets a row, whether or not they claimed anything this year -- a row of dashes just means
   no activity. Each benefit is its own column group, covering the whole-{{ year }}-to-date snapshot
   ({% if has_unpaid %}counting {{ scope_label }}{% else %}counting PAID claims only, so a claim still in Checker/Audit/Payroll isn't in these figures{% endif %}).
@@ -11,8 +11,9 @@
   added on top of the benefit and listed in its own column. Optical, Dental and Medical Allowance are shown as
   claimed, with the tax taken out of them listed beside it. Ceilings are fixed policy amounts, shown once in the
   column header.
-</p>
+</div></details>
 <div class="table-responsive">
+{% macro nz(v, cls="") %}{% if v %}<span class="{{ cls }}">{{ v|money }}</span>{% else %}<span class="text-muted">—</span>{% endif %}{% endmacro %}
 <table class="table table-bordered table-sm bg-white">
   <thead>
     <tr class="text-center">
@@ -47,7 +48,7 @@
   {% for row in employee_rows %}
     {% set row_total = namespace(claimed=0, tax=0) %}
     <tr>
-      <td><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
+      <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
       {% for t in active_types %}
         {% set m = row.by_type.get(t.value) %}
         {% if m %}
@@ -71,12 +72,12 @@
         {% endif %}
       {% endfor %}
       {% if shared_ceiling is not none %}
-      <td class="text-end">{{ row.shared_group.benefit|money }}</td>
-      <td class="text-end">{{ shared_ceiling|money }}</td>
-      <td class="text-end">{{ row.shared_group.tax|money }}</td>
+      <td class="text-end">{{ nz(row.shared_group.benefit) }}</td>
+      <td class="text-end text-muted">{{ shared_ceiling|money }}</td>
+      <td class="text-end">{{ nz(row.shared_group.tax) }}</td>
       {% endif %}
-      <td class="text-end fw-bold">{{ row_total.claimed|money }}</td>
-      <td class="text-end fw-bold">{{ row_total.tax|money }}</td>
+      <td class="text-end fw-bold">{{ nz(row_total.claimed) }}</td>
+      <td class="text-end fw-bold">{{ nz(row_total.tax) }}</td>
     </tr>
   {% endfor %}
   </tbody>

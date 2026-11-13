@@ -1205,3 +1205,109 @@ h3, h5.card-title {
   position: sticky; bottom: 0; z-index: 3; margin: 1rem -1rem -1rem; padding: .75rem 1rem;
   background: rgba(255, 255, 255, .95); border-top: 1px solid var(--border); border-radius: 0 0 .5rem .5rem;
 }
+
+/* ======================================================================
+   App-wide screen styling for data tables, cards and badges -- the same
+   look as the Employee Ledger / Claims Workspace (.ledger-table), applied
+   to every other on-screen table. Printable forms are excluded on
+   purpose: anything with .print-table or inside a .print-sheet keeps its
+   own paper layout, and nothing here applies when printing.
+   ====================================================================== */
+@media screen {
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) {
+    --bs-table-border-color: #e3e8ef;
+    --bs-table-active-bg: var(--brand-navy-tint);
+    --bs-table-hover-bg: #f5f8fc;
+    font-variant-numeric: tabular-nums;
+    font-size: .9rem;
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > :is(tbody, tfoot) > tr > :is(td, th) {
+    padding: .5rem .65rem;
+    vertical-align: middle;
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > thead > tr > th {
+    background: #f3f5f9;
+    color: var(--brand-navy);
+    font-size: .74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+    vertical-align: bottom;
+    padding: .55rem .65rem;
+    border-bottom: 2px solid var(--border);
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > thead > tr > th .fw-normal {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  /* Two-row (grouped) headers: the group row on top gets the navy band. */
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > thead > tr:first-child:not(:last-child) > th {
+    background: var(--brand-navy);
+    color: #fff;
+    border-color: rgba(255, 255, 255, .22);
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > tbody > tr:not(.table-active):hover > * {
+    --bs-table-bg-state: var(--bs-table-hover-bg);
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) > tfoot > tr > * {
+    background: var(--brand-navy-tint);
+    font-weight: 700;
+    border-top: 2px solid var(--border);
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) a:not(.btn) {
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .app-content .table:not(.print-table):not(.ledger-table):not(.print-sheet *) a:not(.btn):hover {
+    text-decoration: underline;
+  }
+  /* A table inside .table-responsive gets the rounded card frame; its own
+     outer border is hidden so the frame isn't doubled. */
+  .app-content .table-responsive:has(> .table:not(.print-table):not(.ledger-table)):not(.print-sheet *) {
+    border: 1px solid var(--border);
+    border-radius: .75rem;
+    background: var(--surface);
+    margin-bottom: 1rem;
+  }
+  .app-content .table-responsive:not(.print-sheet *) > .table:not(.print-table):not(.ledger-table) {
+    margin-bottom: 0;
+    border-style: hidden;
+  }
+
+  .app-content .badge:not(.print-sheet *) { border-radius: 2rem; padding: .35em .7em; }
+  .app-content .card:not(.print-sheet *):not(.ledger-card):not(.benefit-type-card) {
+    border-radius: .75rem;
+    box-shadow: 0 1px 3px rgba(11, 44, 85, .06);
+  }
+}
+
+/* Report pages: filter panel, scope chip, and collapsible notes. */
+.filter-panel {
+  background: #fbfcfe; border: 1px solid var(--border); border-radius: .75rem; padding: 1rem 1.1rem;
+}
+.filter-panel .form-label { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); }
+.report-chip {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .8rem; border-radius: 2rem;
+  background: var(--brand-navy-tint); color: var(--brand-navy); font-size: .82rem; font-weight: 600;
+}
+.table-notes { font-size: .85rem; color: var(--text-muted); margin-bottom: .75rem; }
+.table-notes > summary { cursor: pointer; font-weight: 600; color: var(--brand-navy); width: fit-content; }
+.table-notes > div { margin-top: .4rem; padding: .6rem .85rem; background: #f6f8fb; border-left: 3px solid var(--brand-navy); border-radius: .4rem; }
+
+/* New Claim: the Benefit Type picker is the first decision on the form,
+   so it gets the brand's navy fill with a gold accent to stand out. */
+.benefit-type-card.card {
+  background: linear-gradient(135deg, var(--brand-navy) 0%, #14407a 100%);
+  border: 0;
+  border-left: 6px solid var(--brand-gold);
+  box-shadow: 0 6px 18px rgba(11, 44, 85, .22);
+}
+.benefit-type-card .claim-field-label { color: var(--brand-gold); font-weight: 700; letter-spacing: .05em; }
+.benefit-type-card .claim-icon-field .input-group-text {
+  background: var(--brand-gold); border-color: var(--brand-gold); color: var(--brand-navy-dark); font-size: 1.1rem;
+}
+.benefit-type-card .form-select {
+  border: 2px solid var(--brand-gold); border-left: 0; font-weight: 700; font-size: 1.05rem; color: var(--brand-navy);
+  background-color: #fffdf6;
+}
+.benefit-type-card .form-select:focus { box-shadow: 0 0 0 .25rem rgba(232, 164, 0, .35); border-color: var(--brand-gold); }

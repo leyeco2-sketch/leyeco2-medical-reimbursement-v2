@@ -18,7 +18,7 @@
   <tbody>
   {% for row in employee_rows %}
     <tr>
-      <td><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
+      <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
       <td class="text-end">{{ row.overall.month_benefit|money }}</td>
       <td class="text-end">{{ row.overall.month_tax|money }}</td>
       <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>

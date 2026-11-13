@@ -127,9 +127,9 @@
             This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
           </div>
-          <div class="card claim-header-card mb-3">
+          <div class="card claim-header-card benefit-type-card mb-3">
             <div class="card-body">
-              <label class="form-label claim-field-label">Benefit Type</label>
+              <label class="form-label claim-field-label" for="benefit_type"><i class="bi bi-1-circle-fill me-1"></i>Start here &mdash; choose the Benefit Type</label>
               <div class="input-group claim-icon-field">
                 <span class="input-group-text"><i class="bi bi-clipboard2-pulse"></i></span>
                 {{ new_claim_form.benefit_type(class="form-select", id="benefit_type") }}

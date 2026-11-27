@@ -1329,3 +1329,38 @@ h3, h5.card-title {
 .print-sheet table.summary-2026-print td { white-space: nowrap !important; }
 .print-sheet table.summary-2026-print th { white-space: normal !important; word-break: break-word; }
 .print-sheet table.summary-2026-print td:first-child { white-space: normal !important; }
+
+/* Benefit Summary (2026 Version): the table scrolls inside its own window
+   so both scrollbars are always on screen; the two heading rows stick to
+   the top and the Employee column to the left while scrolling. */
+@media screen {
+  .app-content .table-responsive.s26-scroll {
+    max-height: calc(100vh - 170px);
+    min-height: 320px;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .s26-scroll .summary-2026-table { border-collapse: separate; border-spacing: 0; }
+  .s26-scroll .summary-2026-table > thead { position: sticky; top: 0; z-index: 3; }
+  .s26-scroll .summary-2026-table > tfoot { position: sticky; bottom: 0; z-index: 3; }
+  .s26-scroll .summary-2026-table > tbody > tr > td:first-child,
+  .s26-scroll .summary-2026-table > tfoot > tr > td:first-child,
+  .s26-scroll .summary-2026-table > thead > tr:first-child > th:first-child {
+    position: sticky; left: 0; z-index: 2;
+    box-shadow: 2px 0 0 var(--border);
+  }
+  .s26-scroll .summary-2026-table > tbody > tr > td:first-child { background: #fff; }
+  .s26-scroll .summary-2026-table > tbody > tr:hover > td:first-child { background: #f5f8fc; }
+  .s26-scroll .summary-2026-table > thead > tr:first-child > th:first-child { z-index: 4; }
+  .s26-scroll .summary-2026-table > tfoot > tr > td:first-child { z-index: 4; background: var(--brand-navy-tint); }
+  /* With separate borders, draw each cell's right/bottom edge only. */
+  .s26-scroll .summary-2026-table > * > tr > * { border-width: 0 1px 1px 0; }
+  .s26-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
+  .s26-scroll::-webkit-scrollbar-thumb { background: #b7c2d3; border-radius: 6px; border: 2px solid #f3f5f9; }
+  .s26-scroll::-webkit-scrollbar-track { background: #f3f5f9; }
+  .app-content .table-responsive.s26-scroll.s26-expanded {
+    position: fixed; inset: 3.25rem .75rem .75rem; max-height: none; z-index: 1050;
+    box-shadow: 0 0 0 100vmax rgba(8, 32, 66, .55);
+  }
+  .s26-close-btn { position: fixed; top: .6rem; right: .75rem; z-index: 1060; background: #fff; }
+}

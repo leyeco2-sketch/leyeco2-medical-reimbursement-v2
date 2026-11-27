@@ -17,7 +17,11 @@
   claim (before tax) the remaining ceiling can still cover, using the remaining de minimis first. Totals columns are
   shaded. Column letters match the Excel export.
 </div></details>
-<div class="table-responsive">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small text-muted">
+  <span><i class="bi bi-arrows-move me-1"></i>Scroll inside the table (or Shift + mouse wheel to go sideways). Headings and employee names stay in place.</span>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="s26FullscreenBtn"><i class="bi bi-arrows-fullscreen me-1"></i>Expand table</button>
+</div>
+<div class="table-responsive s26-scroll" id="s26Scroll">
 <table class="table table-bordered table-sm bg-white summary-2026-table">
   <thead>
     <tr class="text-center">
@@ -55,4 +59,22 @@
   </tfoot>
 </table>
 </div>
+<script>
+(function () {
+  // "Expand table" lets the scroll box use the whole screen height; press
+  // again (or Esc) to go back.
+  var box = document.getElementById('s26Scroll');
+  var btn = document.getElementById('s26FullscreenBtn');
+  if (!box || !btn) return;
+  function setExpanded(on) {
+    box.classList.toggle('s26-expanded', on);
+    document.body.classList.toggle('overflow-hidden', on);
+    btn.innerHTML = on ? '<i class="bi bi-fullscreen-exit me-1"></i>Close expanded view'
+                       : '<i class="bi bi-arrows-fullscreen me-1"></i>Expand table';
+    if (on) { btn.classList.add('s26-close-btn'); } else { btn.classList.remove('s26-close-btn'); }
+  }
+  btn.addEventListener('click', function () { setExpanded(!box.classList.contains('s26-expanded')); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setExpanded(false); });
+})();
+</script>
 {% endif %}

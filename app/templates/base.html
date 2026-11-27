@@ -19,6 +19,7 @@
 ] %}
 {% set report_nav_items = [
   ('reports.employee_benefit_summary', url_for('reports.employee_benefit_summary'), 'bi-bar-chart-fill', 'Benefit Summary Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
+  ('reports.benefit_summary_2026', url_for('reports.benefit_summary_2026'), 'bi-table', 'Benefit Summary (2026 Version)', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.employee_benefit_activity', url_for('reports.employee_benefit_activity'), 'bi-graph-up', 'Benefit Activity Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.paid_and_unpaid', url_for('reports.paid_and_unpaid'), 'bi-cash-stack', 'Paid & Unpaid Claims Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.adjustments_and_excess', url_for('reports.adjustments_and_excess'), 'bi-clipboard2-pulse-fill', 'Adjustments & Excess Report', current_user.role in ('admin', 'tax_compliance')),

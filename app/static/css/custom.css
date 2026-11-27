@@ -1311,3 +1311,21 @@ h3, h5.card-title {
   background-color: #fffdf6;
 }
 .benefit-type-card .form-select:focus { box-shadow: 0 0 0 .25rem rgba(232, 164, 0, .35); border-color: var(--brand-gold); }
+
+/* Benefit Summary Report (2026 Version): shaded totals columns. */
+@media screen {
+  .summary-2026-table td.s26-total { background: #f3f6fb; font-weight: 600; }
+  .summary-2026-table thead th { min-width: 6.5rem; }
+}
+/* Its printable form has 29 data columns on one Legal-landscape sheet, so
+   it uses a smaller font than the other print tables and never truncates
+   a figure with an ellipsis (a cut-off peso amount is worse than a tight
+   one); headers wrap. */
+.print-sheet table.summary-2026-print th,
+.print-sheet table.summary-2026-print td {
+  font-size: 6.5px !important; line-height: 1.15 !important; padding: 1px 2px !important;
+  overflow: visible !important; text-overflow: clip !important; letter-spacing: 0 !important;
+}
+.print-sheet table.summary-2026-print td { white-space: nowrap !important; }
+.print-sheet table.summary-2026-print th { white-space: normal !important; word-break: break-word; }
+.print-sheet table.summary-2026-print td:first-child { white-space: normal !important; }

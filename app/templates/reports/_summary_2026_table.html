@@ -1,0 +1,58 @@
+{# Benefit Summary Report (2026 Version) table -- shared by the Reports hub
+   (screen). Needs: config, rows_2026, totals_2026, groups_2026, year.
+   Column letters (B, C, ...) match the Excel export, so the two can be
+   cross-checked line for line. #}
+{% if not config %}
+<div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
+{% else %}
+{% macro nz(v) %}{% if v %}{{ v|money }}{% else %}<span class="text-muted">—</span>{% endif %}{% endmacro %}
+{% set total_keys = ['total_claimed', 'mod_tax', 'medhosp_net', 'shared_net', 'shared_tax', 'shared_gross'] %}
+<details class="table-notes"><summary>Notes on this table</summary><div>
+  Every employee on file gets a row; a row of dashes means no activity. <strong>Medical Allowance, Optical and
+  Dental</strong> are shown as claimed (tax-inclusive): <em>De Minimis Claimed</em> is the part covered by the
+  employee's de minimis allowance, <em>Taxable Benefit</em> the rest, and their tax is deducted from the benefit.
+  Optical and Dental claims filed in {{ year }} but charged to an earlier year's ceiling appear under
+  <em>Charged to Prior Year</em>. <strong>Medical, Hospital and HMO Premium</strong> are shown net of tax; their tax is
+  added on top and both are charged to the shared ceiling. <em>Remaining Balance Without Tax</em> is the largest
+  claim (before tax) the remaining ceiling can still cover, using the remaining de minimis first. Totals columns are
+  shaded. Column letters match the Excel export.
+</div></details>
+<div class="table-responsive">
+<table class="table table-bordered table-sm bg-white summary-2026-table">
+  <thead>
+    <tr class="text-center">
+      <th rowspan="2" class="align-middle text-start">Employee</th>
+      {% for label, cols in groups_2026 %}<th colspan="{{ cols|length }}">{{ label }}</th>{% endfor %}
+    </tr>
+    <tr class="text-center">
+      {% set letter = namespace(i=1) %}
+      {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
+      {% set letter.i = letter.i + 1 %}
+      <th class="{{ 's26-total' if key in total_keys else '' }}">{{ col_label }}<br><span class="fw-normal text-muted">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[letter.i - 1] if letter.i <= 26 else 'A' ~ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[letter.i - 27] }}</span></th>
+      {% endfor %}{% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows_2026 %}
+    <tr>
+      <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
+      {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
+      <td class="text-end {{ 's26-total' if key in total_keys else '' }}">
+        {%- if key == 'shared_ceiling' -%}<span class="text-muted">{{ row['values'][key]|money }}</span>
+        {%- else -%}{{ nz(row['values'][key]) }}{%- endif -%}
+      </td>
+      {% endfor %}{% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr>
+      <td>GRAND TOTAL</td>
+      {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
+      <td class="text-end">{{ totals_2026[key]|money if totals_2026[key] is not none else '' }}</td>
+      {% endfor %}{% endfor %}
+    </tr>
+  </tfoot>
+</table>
+</div>
+{% endif %}

@@ -4,7 +4,12 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="fw-bold"><i class="bi bi-bar-chart-fill me-2"></i>{{ report_types[report_type] }}</h3>
   <div>
-    {% if report_type == 'summary' %}
+    {% if report_type == 'summary_2026' %}
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.benefit_summary_2026_print', year=year, month=month, **sel_params) }}" target="_blank">
+      <i class="bi bi-printer-fill"></i> Printable Form
+    </a>
+    <a class="btn btn-outline-success btn-sm" href="{{ url_for('reports.benefit_summary_2026_xlsx', year=year, month=month, **sel_params) }}"><i class="bi bi-file-earmark-excel"></i> Export Excel</a>
+    {% elif report_type == 'summary' %}
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.employee_benefit_summary_print', year=year, month=month, **sel_params) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
@@ -31,6 +36,7 @@
     <label class="form-label mb-0">Report</label>
     <select name="report_type" id="reportTypeSelect" class="form-select form-select-sm" style="width:auto">
       <option value="summary" {{ 'selected' if report_type == 'summary' else '' }}>Benefit Summary Report</option>
+      <option value="summary_2026" {{ 'selected' if report_type == 'summary_2026' else '' }}>Benefit Summary Report (2026 Version)</option>
       <option value="activity" {{ 'selected' if report_type == 'activity' else '' }}>Benefit Activity Report</option>
       <option value="all" {{ 'selected' if report_type == 'all' else '' }}>Paid &amp; Unpaid Claims Report</option>
       {% if is_admin_or_tco %}
@@ -42,7 +48,7 @@
     <label class="form-label mb-0">Year</label>
     <input type="number" name="year" class="form-control form-control-sm" style="width:110px" value="{{ year }}">
   </div>
-  <div class="col-auto" id="monthFieldCol" style="{{ 'display:none;' if report_type not in ('activity', 'all') else '' }}">
+  <div class="col-auto" id="monthFieldCol" style="{{ 'display:none;' if report_type not in ('activity', 'all', 'summary_2026') else '' }}">
     <label class="form-label mb-0">Month</label>
     <select name="month" class="form-select form-select-sm" style="width:auto">
       {% for m in month_names %}
@@ -50,7 +56,7 @@
       {% endfor %}
     </select>
   </div>
-  <div class="col-12" id="claimSelectionCol" style="{{ 'display:none;' if report_type not in ('summary', 'activity') else '' }}">
+  <div class="col-12" id="claimSelectionCol" style="{{ 'display:none;' if report_type not in ('summary', 'activity', 'summary_2026') else '' }}">
     {% include "reports/_claim_selection.html" %}
   </div>
   <div class="col-auto">
@@ -60,7 +66,7 @@
 </div>
 
 <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-  {% if report_type in ('summary', 'activity') %}
+  {% if report_type in ('summary', 'activity', 'summary_2026') %}
   <span class="report-chip {{ 'bg-warning-subtle text-warning-emphasis' if scope_label == 'No claims selected' else '' }}"><i class="bi bi-funnel-fill"></i>{{ scope_label }}{% if scope_label == 'No claims selected' %} &mdash; tick Unpaid and/or Paid above, then Generate{% endif %}</span>
   {% endif %}
   <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#reportAbout" aria-expanded="false">
@@ -135,6 +141,8 @@
 {% endif %}
 {% elif report_type == 'adjustments' %}
 {% include "reports/_adjustments_table.html" %}
+{% elif report_type == 'summary_2026' %}
+{% include "reports/_summary_2026_table.html" %}
 {% else %}
 {% include "reports/_summary_table.html" %}
 {% endif %}
@@ -148,9 +156,9 @@
   var monthFieldCol = document.getElementById('monthFieldCol');
   if (!reportTypeSelect || !monthFieldCol) return;
   reportTypeSelect.addEventListener('change', function () {
-    monthFieldCol.style.display = (reportTypeSelect.value === 'activity' || reportTypeSelect.value === 'all') ? '' : 'none';
+    monthFieldCol.style.display = (['activity', 'all', 'summary_2026'].indexOf(reportTypeSelect.value) !== -1) ? '' : 'none';
     var selectionCol = document.getElementById('claimSelectionCol');
-    if (selectionCol) selectionCol.style.display = (reportTypeSelect.value === 'summary' || reportTypeSelect.value === 'activity') ? '' : 'none';
+    if (selectionCol) selectionCol.style.display = (['summary', 'activity', 'summary_2026'].indexOf(reportTypeSelect.value) !== -1) ? '' : 'none';
   });
 })();
 </script>

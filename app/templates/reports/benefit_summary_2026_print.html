@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Employee Benefit Summary Report ({{ year }} Version){% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('reports.benefit_summary_2026', year=year, month=month, **sel_params) }}"><i class="bi bi-arrow-left"></i> Back to Report</a>
+  <button class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="bi bi-printer-fill"></i> Print</button>
+</div>
+
+<div class="print-sheet print-legal-landscape benefit-summary-wide position-relative">
+
+  {% include "claims/_print_header.html" %}
+
+  <h4 class="text-center fw-bold mb-1">EMPLOYEE BENEFIT SUMMARY REPORT ({{ year }} VERSION)</h4>
+  <div class="text-center mb-2">
+    <strong>Claims Included:</strong> {{ scope_label }} &nbsp;&nbsp;&nbsp;
+    <strong>Benefit Year:</strong> {{ year }} &nbsp;&nbsp;&nbsp;
+    <strong>Month:</strong> {{ month_names[month - 1] }}
+  </div>
+
+  {% if not config %}
+  <p class="text-danger">No Benefit Amounts configured for {{ year }}.</p>
+  {% else %}
+  {% set ncols = namespace(n=0) %}
+  {% for label, cols in groups_2026 %}{% set ncols.n = ncols.n + cols|length %}{% endfor %}
+  <table class="table table-bordered table-sm print-table summary-2026-print">
+    <colgroup>
+      <col style="width:9%">
+      {% for i in range(ncols.n) %}<col style="width:{{ 91 / ncols.n }}%">{% endfor %}
+    </colgroup>
+    <thead>
+      <tr class="text-center">
+        <th rowspan="2">Employee</th>
+        {% for label, cols in groups_2026 %}<th colspan="{{ cols|length }}">{{ label }}</th>{% endfor %}
+      </tr>
+      <tr class="text-center">
+        {% for label, cols in groups_2026 %}{% for key, col_label in cols %}<th>{{ col_label }}</th>{% endfor %}{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in rows_2026 %}
+      <tr>
+        <td>{{ row.employee.full_name }}</td>
+        {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
+        <td class="text-end">{{ row['values'][key]|money if row['values'][key] else '—' }}</td>
+        {% endfor %}{% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="fw-bold table-active">
+        <td>TOTAL</td>
+        {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
+        <td class="text-end">{{ totals_2026[key]|money if totals_2026[key] is not none else '' }}</td>
+        {% endfor %}{% endfor %}
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="row mt-3">
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.prepared_by_name %}<span class="signatory-name">{{ signatories.prepared_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.prepared_by_position or 'Prepared By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.checked_by_name %}<span class="signatory-name">{{ signatories.checked_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.checked_by_position or 'Checked By' }}</span>
+    </div>
+    <div class="col-4 text-center">
+      <br>
+      {% if signatories.noted_by_name %}<span class="signatory-name">{{ signatories.noted_by_name }}</span>{% else %}<span class="print-line-inline"></span>{% endif %}<br>
+      <span class="small">{{ signatories.noted_by_position or 'Confirmed By' }}</span>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -2,6 +2,7 @@ import calendar
 import csv
 import io
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, render_template, request, Response
 from flask_login import login_required, current_user
@@ -348,6 +349,175 @@ def _build_employee_benefit_matrix(year, month, selection):
     return active_types, employee_rows, grand_total, config, shared_ceiling
 
 
+# ---------------------------------------------------------------------------
+# Benefit Summary Report -- 2026 Version. Same claims and figures as the
+# Benefit Summary Report (each claim's own frozen tax_snapshot), laid out in
+# the office's 2026 reconciliation format: Medical Allowance / Optical /
+# Dental with their de minimis and taxable split and tax, then Medical /
+# Hospital / HMO Premium net of tax with their tax, the shared ceiling's
+# remaining balance with and without tax, and the month / year-to-date
+# totals. The existing Benefit Summary Report is untouched.
+# ---------------------------------------------------------------------------
+SUMMARY_2026_GROUPS = [
+    # (group label, [(key, column label), ...])
+    ("Medical Allowance, Optical & Dental – Benefit Claimed", [
+        ("ma_claimed", "Medical Allowance (No Ceiling)"),
+        ("optical_claimed", "Optical Benefit"),
+        ("dental_claimed", "Dental Benefit"),
+        ("prior_year_claimed", "Claimed this Year, Charged to Prior Year"),
+        ("total_claimed", "Total Benefit Claimed"),
+    ]),
+    ("De Minimis", [
+        ("deminimis", "De Minimis Claimed"),
+        ("taxable", "Taxable Benefit"),
+    ]),
+    ("Medical Allowance, Optical & Dental – Tax", [
+        ("ma_tax", "Medical Allowance"),
+        ("optical_tax", "Optical Benefit"),
+        ("dental_tax", "Dental Benefit"),
+        ("mod_tax", "Total Tax"),
+    ]),
+    ("Medical, Hospital & HMO Premium – Benefit (Net of Tax)", [
+        ("medical_net", "Medical Reimbursement"),
+        ("hospital_net", "Hospital Reimbursement"),
+        ("medhosp_net", "Total Medical & Hospital"),
+        ("hmo_net", "HMO Premium"),
+        ("shared_net", "Total Medical, Hospital & HMO"),
+    ]),
+    ("Medical, Hospital & HMO Premium – Tax", [
+        ("medical_tax", "Medical Reimbursement"),
+        ("hospital_tax", "Hospital Reimbursement"),
+        ("hmo_tax", "HMO Premium"),
+        ("shared_tax", "Total Tax"),
+    ]),
+    ("Medical, Hospital & HMO Premium – Ceiling", [
+        ("shared_gross", "Total Claimed Including Tax"),
+        ("shared_ceiling", "Total Ceiling"),
+        ("remaining_with_tax", "Remaining Balance Including Tax"),
+        ("remaining_net_of_tax", "Remaining Balance Without Tax"),
+    ]),
+    ("__month__", [
+        ("month_benefit", "Total Benefit Claimed"),
+        ("month_tax", "Total Tax Charged"),
+    ]),
+    ("Year to Date", [
+        ("ytd_benefit", "Total Benefit Claimed"),
+        ("ytd_tax", "Total Tax Charged"),
+    ]),
+]
+SUMMARY_2026_KEYS = [key for _g, cols in SUMMARY_2026_GROUPS for key, _l in cols]
+# Totals that stay blank on the GRAND TOTAL line: a ceiling is a per-employee
+# policy amount, so summing it (or what's left of it) across employees isn't
+# a meaningful figure.
+SUMMARY_2026_NO_TOTAL = {"shared_ceiling", "remaining_with_tax", "remaining_net_of_tax"}
+
+
+def _summary_2026_groups(month):
+    """SUMMARY_2026_GROUPS with the month group's label filled in."""
+    return [(MONTH_NAMES[month - 1] if g == "__month__" else g, cols) for g, cols in SUMMARY_2026_GROUPS]
+
+
+def _remaining_net_of_tax(remaining_with_tax, remaining_pool, tax_rate):
+    """Largest claim, before tax, that a tax-inclusive remaining ceiling can
+    still cover, using the remaining de minimis first -- the same formula as
+    the Employee Ledger's "Max next claim (net of tax)" (see
+    app.claims.routes._net_of_tax_available / app.tax._medical_hospital_split)."""
+    a = Decimal(str(remaining_with_tax))
+    n = max(Decimal(str(remaining_pool)), Decimal("0"))
+    rate = Decimal(str(tax_rate or 0))
+    g_max = a if a <= n else (a + rate * n) / (Decimal("1") + rate)
+    return float(g_max.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _build_benefit_summary_2026(year, month, selection):
+    """Returns (config, rows, totals): one {employee, values{key: float}} per
+    employee on file, and the GRAND TOTAL values. Every amount comes from the
+    claims' own tax_snapshot -- never recomputed here:
+    - Optical/Dental/Medical Allowance "claimed" is what the claim charged
+      to its benefit (tax-inclusive); De Minimis / Taxable is that amount's
+      nontaxable/taxable split, and its tax was deducted from it.
+    - Medical/Hospital/HMO are net of tax (charged to the ceiling minus the
+      tax added on top), with that tax in its own columns.
+    - Optical/Dental claims charged to a PRIOR year's ceiling are shown in
+      their own "Charged to Prior Year" column instead of Optical/Dental
+      (their tax stays in the Optical/Dental tax columns).
+    - Remaining Balance Including Tax is the shared ceiling less the claims
+      charged to it, counted the same way as the Benefit Summary Report
+      (paid, plus unpaid wherever Unpaid is ticked); Without Tax converts it
+      using the employee's remaining de minimis and tax rate.
+    - Month / Year to Date are net reimbursed and tax by filing date."""
+    config = BenefitConfig.query.filter_by(effective_year=year).first()
+    if not config:
+        return None, [], {}
+    pool_ceiling = Decimal(str(config.deminimis_pool_ceiling or 0))
+    shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling or 0)
+    employees = Employee.query.filter(
+        Employee.is_non_employee_placeholder.is_(False)
+    ).order_by(Employee.surname, Employee.first_name).all()
+
+    def consumed(snap):
+        return snap.get("ceiling_consumed", snap.get("allowable_claim", 0.0)) or 0.0
+
+    rows = []
+    for employee in employees:
+        v = {key: 0.0 for key in SUMMARY_2026_KEYS}
+        active = [c for c in employee.claims
+                  if c.status != ClaimStatus.CANCELLED.value and not c.is_chargeable_to_office]
+        # The de minimis pool follows the year a claim was FILED in (see
+        # app/tax.py) and counts every live claim, whatever the selection.
+        pool_used = sum(Decimal(str((c.tax_snapshot or {}).get("nontaxable_portion", 0) or 0))
+                        for c in active if c.reporting_year == year)
+        for c in active:
+            if c.reporting_year != year or not _claim_selected(c, selection):
+                continue
+            snap = c.tax_snapshot or {}
+            bt = c.benefit_type
+            tax = snap.get("tax_amount", 0.0) or 0.0
+            net = snap.get("net_reimbursable", 0.0) or 0.0
+            if bt in (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+                claimed = consumed(snap)
+                if c.is_prior_year_charge:
+                    v["prior_year_claimed"] += claimed
+                else:
+                    v[{"medical_allowance": "ma_claimed", "optical": "optical_claimed",
+                       "dental": "dental_claimed"}[bt]] += claimed
+                v["deminimis"] += snap.get("nontaxable_portion", 0.0) or 0.0
+                v["taxable"] += snap.get("taxable_portion", 0.0) or 0.0
+                v[{"medical_allowance": "ma_tax", "optical": "optical_tax", "dental": "dental_tax"}[bt]] += tax
+            else:
+                prefix = {"medical": "medical", "hospital": "hospital", "hmo_premium": "hmo"}[bt]
+                v[prefix + "_net"] += consumed(snap) - tax
+                v[prefix + "_tax"] += tax
+            if c.prepared_at:
+                if c.prepared_at.month == month:
+                    v["month_benefit"] += net
+                    v["month_tax"] += tax
+                if c.prepared_at.month <= month:
+                    v["ytd_benefit"] += net
+                    v["ytd_tax"] += tax
+
+        v["total_claimed"] = v["ma_claimed"] + v["optical_claimed"] + v["dental_claimed"] + v["prior_year_claimed"]
+        v["mod_tax"] = v["ma_tax"] + v["optical_tax"] + v["dental_tax"]
+        v["medhosp_net"] = v["medical_net"] + v["hospital_net"]
+        v["shared_net"] = v["medhosp_net"] + v["hmo_net"]
+        v["shared_tax"] = v["medical_tax"] + v["hospital_tax"] + v["hmo_tax"]
+        v["shared_gross"] = v["shared_net"] + v["shared_tax"]
+        v["shared_ceiling"] = shared_ceiling
+        # Same remaining-balance rule as the Benefit Summary Report (claims
+        # charged to THIS year's shared ceiling; unpaid ones only where
+        # Unpaid is ticked).
+        v["remaining_with_tax"] = _scoped_ledger_by_type(employee, year, config, selection)[
+            BenefitType.MEDICAL.value]["available"] or 0.0
+        v["remaining_net_of_tax"] = _remaining_net_of_tax(
+            v["remaining_with_tax"], pool_ceiling - pool_used, employee.tax_rate,
+        )
+        rows.append({"employee": employee, "values": {k: round(x, 2) for k, x in v.items()}})
+
+    totals = {k: (None if k in SUMMARY_2026_NO_TOTAL else round(sum(r["values"][k] for r in rows), 2))
+              for k in SUMMARY_2026_KEYS}
+    return config, rows, totals
+
+
 def _build_adjustments_and_excess_report(year):
     """Two related but distinct pictures for `year`:
 
@@ -507,11 +677,20 @@ def _report_selection():
 
 REPORT_TYPES = {
     "summary": "Benefit Summary Report",
+    "summary_2026": "Benefit Summary Report (2026 Version)",
     "activity": "Benefit Activity Report",
     "all": "Paid & Unpaid Claims Report",
     "adjustments": "Adjustments & Excess Benefit Claims Report",
 }
 REPORT_TYPE_DESCRIPTIONS = {
+    "summary_2026": (
+        "The 2026 reconciliation format: one row per employee. Medical Allowance, Optical and Dental are shown as "
+        "claimed (tax-inclusive), with the De Minimis / Taxable split and the tax deducted from them; Optical and "
+        "Dental claims charged to a prior year's ceiling get their own column. Medical, Hospital and HMO Premium are "
+        "shown net of tax, with their tax listed separately and the shared ceiling's remaining balance both "
+        "including and without tax. The selected month's and year-to-date totals close the row. Paid claims only by "
+        "default; tick Unpaid and/or Paid per benefit in the Claims to Include box to change what's counted."
+    ),
     "summary": (
         "One row per employee, one column group per benefit type actually used that year -- claimed amount "
         "and tax (Medical, Hospital and HMO Premium net of tax). A year-end balance sheet, not an activity log. Paid claims only by default; "
@@ -574,7 +753,11 @@ def _render_benefit_hub(default_report_type):
         "year": year, "month": month, "month_names": MONTH_NAMES,
         **_selection_context(selection),
     }
-    if report_type == "adjustments":
+    if report_type == "summary_2026":
+        config, rows_2026, totals_2026 = _build_benefit_summary_2026(year, month, selection)
+        context.update(config=config, rows_2026=rows_2026, totals_2026=totals_2026,
+                       groups_2026=_summary_2026_groups(month))
+    elif report_type == "adjustments":
         excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
         context.update(
             excess_claims=excess_claims, excess_total=excess_total,
@@ -615,6 +798,123 @@ def _render_benefit_hub(default_report_type):
                 shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
             )
     return render_template("reports/employee_benefit_summary.html", **context)
+
+
+@reports_bp.route("/employee-benefits/2026")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def benefit_summary_2026():
+    """Sidebar entry point for the Benefit Summary Report (2026 Version) --
+    the same Reports hub, defaulting its Report selector to it."""
+    return _render_benefit_hub("summary_2026")
+
+
+@reports_bp.route("/employee-benefits/2026/print")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def benefit_summary_2026_print():
+    year, month = _report_year_month()
+    selection = _report_selection()
+    config, rows, totals = _build_benefit_summary_2026(year, month, selection)
+    signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
+    return render_template(
+        "reports/benefit_summary_2026_print.html",
+        config=config, rows_2026=rows, totals_2026=totals, groups_2026=_summary_2026_groups(month),
+        year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+        **_selection_context(selection),
+    )
+
+
+@reports_bp.route("/employee-benefits/2026/xlsx")
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
+def benefit_summary_2026_xlsx():
+    """Excel export in the same layout as the screen: group header row,
+    column header row, one row per employee, GRAND TOTAL as live SUM
+    formulas."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    year, month = _report_year_month()
+    selection = _report_selection()
+    config, rows, totals = _build_benefit_summary_2026(year, month, selection)
+    groups = _summary_2026_groups(month)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"Benefit Summary {year}"
+    navy = PatternFill("solid", fgColor="0B2C55")
+    tint = PatternFill("solid", fgColor="E2E9F4")
+    gold = PatternFill("solid", fgColor="FFF4D6")
+    thin = Side(style="thin", color="CCD3E0")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    money = '#,##0.00;(#,##0.00);"-"'
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    ws["A1"] = f"EMPLOYEE BENEFIT SUMMARY REPORT ({year} VERSION)"
+    ws["A1"].font = Font(bold=True, size=13, color="0B2C55")
+    ws["A2"] = (f"Benefit Year: {year}    Month: {MONTH_NAMES[month - 1]}    "
+                f"Claims Included: {_selection_label(selection)}")
+    ws["A2"].font = Font(italic=True, color="64707C")
+
+    group_row, header_row, first_data = 4, 5, 6
+    ws.cell(group_row, 1, "Employee")
+    ws.merge_cells(start_row=group_row, start_column=1, end_row=header_row, end_column=1)
+    col = 2
+    for label, cols in groups:
+        ws.cell(group_row, col, label)
+        if len(cols) > 1:
+            ws.merge_cells(start_row=group_row, start_column=col, end_row=group_row, end_column=col + len(cols) - 1)
+        for key, col_label in cols:
+            ws.cell(header_row, col, col_label)
+            col += 1
+    last_col = col - 1
+    for r in (group_row, header_row):
+        for c in range(1, last_col + 1):
+            cell = ws.cell(r, c)
+            cell.alignment = center
+            cell.border = border
+            cell.font = Font(bold=True, color="FFFFFF" if r == group_row else "0B2C55", size=9)
+            cell.fill = navy if r == group_row else tint
+    ws.row_dimensions[group_row].height = 32
+    ws.row_dimensions[header_row].height = 45
+
+    r = first_data
+    for row in rows:
+        ws.cell(r, 1, row["employee"].full_name).border = border
+        for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
+            cell = ws.cell(r, i, row["values"][key] or None)
+            cell.number_format = money
+            cell.border = border
+        r += 1
+    last_data = r - 1
+    ws.cell(r, 1, "GRAND TOTAL")
+    for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
+        cell = ws.cell(r, i)
+        if key not in SUMMARY_2026_NO_TOTAL and last_data >= first_data:
+            letter = get_column_letter(i)
+            cell.value = f"=SUM({letter}{first_data}:{letter}{last_data})"
+        cell.number_format = money
+    for c in range(1, last_col + 1):
+        cell = ws.cell(r, c)
+        cell.font = Font(bold=True)
+        cell.fill = gold
+        cell.border = border
+
+    ws.column_dimensions["A"].width = 30
+    for c in range(2, last_col + 1):
+        ws.column_dimensions[get_column_letter(c)].width = 14
+    ws.freeze_panes = ws.cell(first_data, 2)
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return Response(
+        buffer.getvalue(),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":
+                 f"attachment; filename=employee_benefit_summary_{year}_version_{year}_{month:02d}_{_selection_slug(selection)}.xlsx"},
+    )
 
 
 @reports_bp.route("/employee-benefits/print")

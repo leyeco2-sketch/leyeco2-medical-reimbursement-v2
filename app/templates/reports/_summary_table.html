@@ -12,7 +12,7 @@
   claimed, with the tax taken out of them listed beside it. Ceilings are fixed policy amounts, shown once in the
   column header.
 </div></details>
-<div class="table-responsive">
+<div class="table-responsive report-scroll">
 {% macro nz(v, cls="") %}{% if v %}<span class="{{ cls }}">{{ v|money }}</span>{% else %}<span class="text-muted">—</span>{% endif %}{% endmacro %}
 <table class="table table-bordered table-sm bg-white">
   <thead>

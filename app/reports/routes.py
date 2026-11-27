@@ -366,8 +366,6 @@ SUMMARY_2026_GROUPS = [
         ("dental_claimed", "Dental Benefit"),
         ("prior_year_claimed", "Claimed this Year, Charged to Prior Year"),
         ("total_claimed", "Total Benefit Claimed"),
-    ]),
-    ("De Minimis", [
         ("deminimis", "De Minimis Claimed"),
         ("taxable", "Taxable Benefit"),
     ]),

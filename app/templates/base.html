@@ -278,6 +278,7 @@
 {% endif %}
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="{{ url_for('static', filename='js/report_tables.js') }}" defer></script>
 
 {# Shared "type a reason, then confirm" dialog for every destructive/reversal
    action in the app (dismiss an adjustment, revert a claim, delete a

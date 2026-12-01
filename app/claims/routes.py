@@ -2089,6 +2089,57 @@ def confirm_cash_advance_liquidation(advance_id):
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
+@claims_bp.route("/cash-advances/<int:advance_id>/unlock-liquidation", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def unlock_cash_advance_liquidation(advance_id):
+    """Admin / Tax Compliance Officer-only escape hatch for a liquidation confirmed by mistake -- e.g.
+    a claim charged to the wrong employee that's only noticed after the CV
+    was liquidated. Exactly undoes confirm_cash_advance_liquidation: the CV
+    goes back to Pending Liquidation, and every claim that confirmation
+    marked Paid goes back to Audited, so the usual tools (Revert to Open,
+    Revert, Delete, Admin Edit, re-filing) can correct it. Its JV Entry is
+    kept so re-confirming can reuse it. Claims settled through a payroll
+    batch are left alone -- they weren't paid by this liquidation. A reason
+    is required and recorded on every reopened claim's correction history
+    (which the Audit Trail reports)."""
+    advance = db.session.get(CashAdvance, advance_id)
+    if not advance:
+        abort(404)
+    if advance.status != CashAdvanceStatus.LIQUIDATED.value:
+        flash(f"CV {advance.control_number} is not liquidated, so there's nothing to unlock.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to unlock a liquidated cash advance.", "danger")
+        return redirect(url_for("claims.index", tab="cash_advances"))
+
+    note = f"Unlocked liquidation of CV {advance.control_number}: {reason}"
+    reopened = []
+    for charge in advance.active_charges:
+        claim = charge.claim
+        if claim.status in (ClaimStatus.PAID.value, ClaimStatus.CLOSED.value) and claim.payroll_batch_id is None:
+            db.session.add(ClaimCorrection(
+                claim_id=claim.id, field_changed="status",
+                old_value=claim.status, new_value=ClaimStatus.AUDITED.value,
+                reason=note, corrected_by_id=current_user.id,
+            ))
+            claim.status = ClaimStatus.AUDITED.value
+            claim.closed_at = None
+            reopened.append(claim.id)
+
+    advance.status = CashAdvanceStatus.PENDING_LIQUIDATION.value
+    advance.liquidated_by_id = None
+    advance.liquidated_at = None
+    db.session.commit()
+    message = f"CV {advance.control_number} unlocked -- back to Pending Liquidation."
+    if reopened:
+        message += f" Claim(s) {', '.join('#' + str(i) for i in reopened)} returned to Audited."
+    message += " Use Revert to Open if claims need to be changed or re-charged."
+    flash(message, "success")
+    return redirect(url_for("claims.index", tab="cash_advances"))
+
+
 @claims_bp.route("/cash-advances/<int:advance_id>/jv-info", methods=["POST"])
 @login_required
 @roles_required(

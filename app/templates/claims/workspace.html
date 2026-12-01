@@ -1143,6 +1143,11 @@
                 <i class="bi bi-pencil-square me-1"></i>Edit JV Info
               </button>
               {% endif %}
+              {% if advance.status == 'liquidated' and current_user.role in ['admin', 'tax_compliance'] %}
+              <button class="btn btn-sm btn-outline-danger fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#unlockLiquidationForm{{ advance.id }}">
+                <i class="bi bi-unlock-fill me-1"></i>Unlock Liquidation
+              </button>
+              {% endif %}
 
               <form method="post" action="{{ url_for('claims.delete_cash_advance', advance_id=advance.id) }}" id="deleteCashAdvanceForm{{ advance.id }}" class="mb-0">
                 {{ cash_advance_form.csrf_token }}
@@ -1174,17 +1179,39 @@
                   {{ cash_advance_form.csrf_token }}
                   <div class="col-auto">
                     <label class="form-label small fw-bold">JV Entry Number</label>
-                    <input type="text" name="jv_number" class="form-control form-control-sm" required>
+                    <input type="text" name="jv_number" class="form-control form-control-sm" value="{{ advance.liquidation_jv_number or '' }}" required>
                   </div>
                   <div class="col-auto">
                     <label class="form-label small fw-bold">JV Entry Date</label>
-                    <input type="date" name="jv_date" class="form-control form-control-sm" required>
+                    <input type="date" name="jv_date" class="form-control form-control-sm" value="{{ advance.liquidation_jv_date.isoformat() if advance.liquidation_jv_date else '' }}" required>
                   </div>
                   <div class="col-auto">
                     <button type="submit" class="btn btn-success btn-sm fw-bold">
                       <i class="bi bi-check-circle-fill me-1"></i>Confirm Liquidation
                     </button>
                   </div>
+                </form>
+              </div>
+            </div>
+            {% endif %}
+
+            {% if advance.status == 'liquidated' and current_user.role in ['admin', 'tax_compliance'] %}
+            <div class="collapse mb-3" id="unlockLiquidationForm{{ advance.id }}">
+              <div class="card card-body border-danger-subtle">
+                <form method="post" action="{{ url_for('claims.unlock_cash_advance_liquidation', advance_id=advance.id) }}"
+                      onsubmit="return confirm('Unlock the liquidation of CV {{ advance.control_number }}? It goes back to Pending Liquidation and its paid claims go back to Audited so they can be corrected.')">
+                  {{ cash_advance_form.csrf_token }}
+                  <p class="small mb-2">
+                    <i class="bi bi-exclamation-triangle-fill text-danger me-1"></i>
+                    Reopens this cash advance for correcting a mistake (for example, a claim charged to the wrong employee).
+                    It goes back to <strong>Pending Liquidation</strong>, and the claims this liquidation marked Paid go back to
+                    <strong>Audited</strong>. The JV Entry is kept so you can confirm again afterwards. The reason is recorded on
+                    each reopened claim and in the Audit Trail.
+                  </p>
+                  <label class="form-label small fw-bold" for="unlockReason{{ advance.id }}">Reason for unlocking</label>
+                  <textarea name="reason" id="unlockReason{{ advance.id }}" class="form-control form-control-sm mb-2" rows="2" required
+                            placeholder="e.g. Claim #123 was charged to the wrong employee"></textarea>
+                  <button type="submit" class="btn btn-danger btn-sm fw-bold"><i class="bi bi-unlock-fill me-1"></i>Unlock Liquidation</button>
                 </form>
               </div>
             </div>

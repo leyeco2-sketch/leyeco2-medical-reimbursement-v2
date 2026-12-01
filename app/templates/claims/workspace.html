@@ -127,6 +127,13 @@
             This form isn't complete yet -- some required fields are still blank. Please fill them in before submitting.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
           </div>
+          {% if excess_allowed_years %}
+          <div class="alert alert-warning py-2 small mb-3">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            Claims beyond the ceiling are allowed for <strong>{{ excess_allowed_years|join(', ') }}</strong> (Settings).
+            If a claim goes over, you'll be asked whether to reimburse in full or only the allowed amount.
+          </div>
+          {% endif %}
           <div class="card claim-header-card benefit-type-card mb-3">
             <div class="card-body">
               <label class="form-label claim-field-label" for="benefit_type"><i class="bi bi-1-circle-fill me-1"></i>Start here &mdash; choose the Benefit Type</label>
@@ -384,6 +391,7 @@
             <script type="application/json" id="employeePrescriptionsData">{{ employee_prescriptions|default([])|tojson }}</script>
             <script type="application/json" id="employeeTaxRatesData">{{ employee_tax_rates|default({})|tojson }}</script>
             <script type="application/json" id="employeeAvailableBalancesData">{{ employee_available_balances|default({})|tojson }}</script>
+            <script type="application/json" id="excessAllowedYearsData">{{ excess_allowed_years|default([])|tojson }}</script>
             {# Only set on a validation-failure re-render (see _build_workspace_context) --
                repopulates the dynamic medicine/lab-test, existing-prescription-charge, and
                hospital Table of Claims rows from what was actually submitted, so a rejected
@@ -579,12 +587,14 @@
               </div>
             </div>
             {{ live_breakdown_tables('od') }}
-            <div class="card claim-header-card mb-3" id="opticalDentalNotesField" style="display:none;">
+            <div class="card claim-header-card mb-3" id="opticalDentalNotesField">
               <div class="card-body">
-                {{ new_claim_form.notes.label(class="form-label claim-field-label") }}
-                {{ new_claim_form.notes(class="form-control", rows="3", placeholder="Any additional notes about this claim...") }}
+                <label class="form-label claim-field-label" for="{{ new_claim_form.notes.id }}">Note</label>
+                {{ new_claim_form.notes(class="form-control", rows="2", placeholder="Optional -- e.g. Already paid per books, CV No. ___ dated ___") }}
+                <div class="form-text">Shown on the claim and on its printed form.</div>
               </div>
             </div>
+            <input type="hidden" name="excess_decision" id="excessDecisionInput" value="">
             <div class="card claim-header-card mb-3">
               <div class="card-body">
                 {{ new_claim_form.documents.label(class="form-label claim-field-label") }}
@@ -603,6 +613,39 @@
             <div class="claim-security-note"><i class="bi bi-lock-fill me-1"></i>Your information is kept confidential.</div>
           </div>
         </form>
+
+<div class="modal fade" id="excessClaimModal" tabindex="-1" aria-labelledby="excessClaimModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content excess-modal">
+      <div class="modal-header excess-modal-header">
+        <h5 class="modal-title" id="excessClaimModalTitle"><i class="bi bi-exclamation-triangle-fill me-2"></i>This claim goes over the ceiling</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cancel"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2"><strong id="excessModalEmployee"></strong> doesn't have enough benefit left to cover this whole claim.
+          Claims beyond the ceiling are allowed for <strong id="excessModalYear"></strong>, so choose how much to reimburse.</p>
+        <table class="table table-sm mb-3">
+          <tr><th class="fw-normal">Amount claimed</th><td class="text-end" id="excessModalClaimed"></td></tr>
+          <tr><th class="fw-normal">Within the ceiling (allowed)</th><td class="text-end" id="excessModalAllowed"></td></tr>
+          <tr class="table-warning fw-bold"><th>Excess over the ceiling</th><td class="text-end" id="excessModalExcess"></td></tr>
+        </table>
+        <p class="small text-muted mb-2" id="excessModalTaxNote">If reimbursed in full, the excess is taxed the same way as the rest of the claim
+          (remaining de minimis first, then the employee's tax rate).</p>
+        <label class="form-label small fw-bold mb-1" for="excessModalNote">Note <span class="fw-normal text-muted">(optional, saved on the claim)</span></label>
+        <textarea class="form-control form-control-sm" id="excessModalNote" rows="2" placeholder="e.g. Already paid per books, CV No. ___"></textarea>
+      </div>
+      <div class="modal-footer flex-column align-items-stretch gap-2">
+        <button type="button" class="btn btn-warning fw-bold" id="excessChooseFull">
+          <i class="bi bi-cash-stack me-1"></i>Reimburse in full <span class="fw-normal">(including the excess)</span>
+        </button>
+        <button type="button" class="btn btn-primary fw-bold" id="excessChooseAllowed">
+          <i class="bi bi-shield-check me-1"></i>Reimburse the allowed amount only
+        </button>
+        <button type="button" class="btn btn-link text-muted" data-bs-dismiss="modal">Cancel &mdash; go back to the form</button>
+      </div>
+    </div>
+  </div>
+</div>
 
         <form method="post" action="{{ url_for('claims.new_recurring_benefit_batch') }}" id="recurringBenefitBatchForm" style="display:none;">
           {{ new_claim_form.csrf_token }}
@@ -1650,6 +1693,86 @@
     });
   }
   guardAgainstPrematureSubmit(newClaimForm, 'newClaimIncompleteWarning');
+  // ============================================================
+  // Excess-claim pop-up (Settings -> "Allow claims beyond the ceiling").
+  // When that option is on for the claim's year and the live preview shows
+  // an excess over the ceiling, posting the claim first asks the Preparer
+  // whether to reimburse in full or only the allowed amount; the choice
+  // travels in the hidden excess_decision field (see claims.new / app/tax.py).
+  // ============================================================
+  (function () {
+    var form = document.getElementById('newClaimForm');
+    var modalEl = document.getElementById('excessClaimModal');
+    var decisionInput = document.getElementById('excessDecisionInput');
+    if (!form || !modalEl || !decisionInput || typeof bootstrap === 'undefined') return;
+    var allowedYears = [];
+    try { allowedYears = JSON.parse((document.getElementById('excessAllowedYearsData') || {}).textContent || '[]') || []; } catch (e) { allowedYears = []; }
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var proceeding = false;
+
+    function prefixFor(bt) {
+      if (bt === 'hospital') return 'hospital';
+      if (bt === 'medical') return 'medical';
+      if (bt === 'optical' || bt === 'dental') return 'od';
+      return null;
+    }
+    function currentExcess() {
+      var bt = (document.getElementById('benefit_type') || {}).value;
+      var yearEl = document.getElementById('claim_year');
+      var year = yearEl ? parseInt(yearEl.value, 10) : NaN;
+      var office = document.querySelector('[name="chargeable_to_office"]');
+      if (office && office.checked && bt === 'hospital') return null;
+      if (allowedYears.indexOf(year) === -1) return null;
+      var prefix = prefixFor(bt);
+      var data = prefix && window.claimPreviews ? window.claimPreviews[prefix] : null;
+      if (!data || !(data.excess > 0.004)) return null;
+      var allowed = prefix === 'od' ? data.claimedAmount : data.reimbursable;
+      return { bt: bt, year: year, data: data, claimed: data.claim, allowed: allowed, excess: data.excess };
+    }
+
+    // Any later edit to the claim clears an earlier choice.
+    form.addEventListener('input', function (e) {
+      if (e.target !== decisionInput) decisionInput.value = '';
+    });
+
+    form.addEventListener('submit', function (e) {
+      if (proceeding) return;
+      var info = currentExcess();
+      if (!info || decisionInput.value) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      var empInput = document.getElementById('employeeSearchInput');
+      document.getElementById('excessModalEmployee').textContent = (empInput && empInput.value) || 'This employee';
+      document.getElementById('excessModalYear').textContent = info.year;
+      document.getElementById('excessModalClaimed').textContent = formatMoney(info.claimed);
+      document.getElementById('excessModalAllowed').textContent = formatMoney(info.allowed);
+      document.getElementById('excessModalExcess').textContent = formatMoney(info.excess);
+      modalEl.dataset.bt = info.bt;
+      modalEl.dataset.full = info.claimed;
+      modalEl.dataset.allowed = info.data.reimbursable;
+      modal.show();
+    }, true);
+
+    function choose(decision) {
+      decisionInput.value = decision;
+      var note = (document.getElementById('excessModalNote').value || '').trim();
+      var notesField = document.getElementById('{{ new_claim_form.notes.id }}');
+      if (note && notesField) notesField.value = notesField.value ? notesField.value + '\n' + note : note;
+      // Hospital: the Amount Actually Reimbursed has to match what's chosen.
+      if (modalEl.dataset.bt === 'hospital') {
+        var confirmInput = document.getElementById('hospitalConfirmedReimbursedInput');
+        if (confirmInput) {
+          confirmInput.value = Number(decision === 'full' ? modalEl.dataset.full : modalEl.dataset.allowed).toFixed(2);
+        }
+      }
+      modal.hide();
+      proceeding = true;
+      if (form.requestSubmit) form.requestSubmit(); else form.submit();
+      proceeding = false;
+    }
+    document.getElementById('excessChooseFull').addEventListener('click', function () { choose('full'); });
+    document.getElementById('excessChooseAllowed').addEventListener('click', function () { choose('allowed'); });
+  })();
   guardAgainstPrematureSubmit(batchForm, 'batchIncompleteWarning');
 
   // Supporting Documents dropzone -- a styled <label for="documents"> stands
@@ -1759,7 +1882,8 @@
     if (amountClaimedInput) amountClaimedInput.readOnly = isOpticalOrDental;
     var odAmountClaimedAutoHint = document.getElementById('odAmountClaimedAutoHint');
     if (odAmountClaimedAutoHint) odAmountClaimedAutoHint.classList.toggle('d-none', !isOpticalOrDental);
-    if (opticalDentalNotesField) opticalDentalNotesField.style.display = isOpticalOrDental ? '' : 'none';
+    // The Note card shows for every single-claim benefit type (the batch
+    // screen for Medical Allowance / HMO Premium is a separate form).
     if (odBreakdownBox) odBreakdownBox.style.display = isOpticalOrDental ? '' : 'none';
     Array.prototype.forEach.call(hospitalDuplicateFields, function (el) { el.disabled = !isHospital; });
     Array.prototype.forEach.call(opticalDentalDuplicateFields, function (el) { el.disabled = !isOpticalOrDental; });
@@ -1949,6 +2073,8 @@
   function bdEl(prefix, field) { return document.getElementById(prefix + 'Bd' + field); }
 
   function renderBreakdown(prefix, data) {
+    window.claimPreviews = window.claimPreviews || {};
+    window.claimPreviews[prefix] = data;
     var el;
     if ((el = bdEl(prefix, 'Available'))) el.textContent = (data.available === null || data.available === undefined) ? '—' : formatMoney(data.available);
     // row2Value/row2Label (Breakdown of Claims' second row) and claim

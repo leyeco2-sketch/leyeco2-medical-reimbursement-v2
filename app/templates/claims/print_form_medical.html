@@ -163,6 +163,9 @@
   <hr>
 
   <h6 class="fw-bold">SIGN-OFF</h6>
+  {% if claim.notes %}
+  <p class="small mb-2" style="white-space: pre-line"><strong>Note:</strong> {{ claim.notes }}</p>
+  {% endif %}
   <table class="table table-bordered table-sm print-table sign-off-table">
     <tr>
       <th style="width:25%">Prepared By:</th>

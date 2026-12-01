@@ -151,7 +151,7 @@
   <div class="col-md-7">
     <h5 class="fw-bold"><i class="bi bi-calendar3 me-2"></i>Configured Years</h5>
     <table class="table table-bordered bg-white table-sm">
-      <thead><tr><th>Year</th><th>Optical</th><th>Dental</th><th>Shared Med/Hosp/HMO</th><th>De-minimis Pool</th><th></th></tr></thead>
+      <thead><tr><th>Year</th><th>Optical</th><th>Dental</th><th>Shared Med/Hosp/HMO</th><th>De-minimis Pool</th><th>Claims Beyond Ceiling</th><th></th></tr></thead>
       <tbody>
       {% for c in configs %}
         <tr>
@@ -160,11 +160,28 @@
           <td>{{ c.dental_ceiling|money }}</td>
           <td>{{ c.shared_medical_hospital_hmo_ceiling|money }}</td>
           <td>{{ c.deminimis_pool_ceiling|money }}</td>
+          <td class="text-nowrap">
+            {% set allowed = c.effective_year in excess_years %}
+            <form method="post" action="{{ url_for('admin.toggle_excess_claims', year=c.effective_year) }}" class="mb-0 d-flex align-items-center gap-2"
+                  onsubmit="return confirm('{{ 'Stop allowing' if allowed else 'Allow' }} claims beyond the ceiling for {{ c.effective_year }}?{{ '' if allowed else ' Preparers will be asked, per claim, whether to reimburse the excess in full or only the allowed amount.' }}')">
+              <input type="hidden" name="allow" value="{{ '0' if allowed else '1' }}">
+              <span class="badge {{ 'text-bg-warning' if allowed else 'text-bg-secondary' }}">{{ 'Allowed' if allowed else 'Not allowed' }}</span>
+              <button class="btn btn-sm {{ 'btn-outline-secondary' if allowed else 'btn-outline-warning' }}" {{ 'disabled' if not excess_tables_ready else '' }}>
+                {{ 'Turn off' if allowed else 'Allow' }}
+              </button>
+            </form>
+          </td>
           <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.edit_benefit', config_id=c.id) }}">Edit</a></td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    <p class="text-muted small">
+      <strong>Claims Beyond Ceiling:</strong> when allowed for a year, a claim that goes over that year's ceiling can still
+      be posted, and the Preparer chooses whether to reimburse the employee in full (the excess is taxed like the rest of the
+      claim) or only the allowed amount. Leave it off unless it's needed.
+      {% if not excess_tables_ready %}<br><span class="text-warning-emphasis"><i class="bi bi-exclamation-triangle-fill me-1"></i>Click <strong>Sync Database Schema</strong> on the User Approvals page once to enable this option.</span>{% endif %}
+    </p>
   </div>
 </div>
 {% endblock %}

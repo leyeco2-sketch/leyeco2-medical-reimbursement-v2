@@ -332,6 +332,49 @@ class BenefitConfig(db.Model):
         return f"<BenefitConfig {self.effective_year}>"
 
 
+class BenefitYearOption(db.Model):
+    """Per-benefit-year switches kept OUT of benefit_configs on purpose: a
+    brand-new table is created by Sync Database Schema without touching any
+    existing table, and app/excess.py reads it defensively, so until the
+    sync is clicked the app simply behaves as if every option is off.
+
+    allow_excess_claims: when on for a year, a claim posted against that
+    year's ceiling may go beyond it -- the Preparer is asked, per claim,
+    whether to reimburse in full or only the allowed amount (see
+    ClaimExcessDecision)."""
+    __tablename__ = "benefit_year_options"
+
+    id = db.Column(db.Integer, primary_key=True)
+    year = db.Column(db.Integer, nullable=False, unique=True, index=True)
+    allow_excess_claims = db.Column(db.Boolean, nullable=False, default=False)
+    updated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    updated_by = db.relationship("User")
+
+
+class ClaimExcessDecision(db.Model):
+    """The Preparer's choice for a claim that went beyond its ceiling while
+    the year's allow_excess_claims option was on: "full" (reimburse the
+    whole claim, the excess taxed the same way as the allowed part) or
+    "allowed" (reimburse only up to the ceiling -- the normal behavior).
+    Only "full" changes anything in app/tax.py. Separate table for the same
+    reason as BenefitYearOption."""
+    __tablename__ = "claim_excess_decisions"
+
+    FULL = "full"
+    ALLOWED = "allowed"
+
+    id = db.Column(db.Integer, primary_key=True)
+    claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False, unique=True, index=True)
+    decision = db.Column(db.String(10), nullable=False)
+    excess_amount_at_filing = db.Column(db.Numeric(12, 2), nullable=True)
+    decided_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    decided_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    decided_by = db.relationship("User")
+
+
 class FormSignatoryCategory(str, enum.Enum):
     """The kinds of printable form that carry their own 'Checked By' /
     'Noted By' (or contextually-relabeled equivalent) signature block --

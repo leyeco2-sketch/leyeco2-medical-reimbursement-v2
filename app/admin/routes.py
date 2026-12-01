@@ -567,8 +567,36 @@ def settings():
         signatories_forms = _load_signatories_forms()
 
     configs = BenefitConfig.query.order_by(BenefitConfig.effective_year.desc()).all()
+    from app.excess import tables_ready, excess_allowed_years
     return render_template("admin/settings.html", benefit_form=benefit_form,
-                            signatories_forms=signatories_forms, configs=configs)
+                            signatories_forms=signatories_forms, configs=configs,
+                            excess_tables_ready=tables_ready(), excess_years=excess_allowed_years())
+
+
+@admin_bp.route("/settings/benefits/<int:year>/excess-claims", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def toggle_excess_claims(year):
+    """Turns "Allow claims beyond the ceiling" on or off for one benefit
+    year (see app/excess.py). Off by default; meant to be switched on only
+    while it's actually needed (e.g. recording a year's actual payments for
+    reconciliation) and back off afterwards."""
+    from app.excess import tables_ready, set_excess_allowed
+    if not BenefitConfig.query.filter_by(effective_year=year).first():
+        flash(f"No benefit amounts configured for {year}.", "danger")
+        return redirect(url_for("admin.settings"))
+    if not tables_ready():
+        flash("Click Sync Database Schema (User Approvals page) once before using this option.", "warning")
+        return redirect(url_for("admin.settings"))
+    allow = request.form.get("allow") == "1"
+    set_excess_allowed(year, allow, current_user.id)
+    db.session.commit()
+    if allow:
+        flash(f"Claims beyond the ceiling are now ALLOWED for {year}. Preparers will be asked, per claim, "
+              "whether to reimburse the excess in full or only the allowed amount.", "warning")
+    else:
+        flash(f"Claims beyond the ceiling are no longer allowed for {year}.", "success")
+    return redirect(url_for("admin.settings"))
 
 
 @admin_bp.route("/settings/benefits/<int:config_id>/edit", methods=["GET", "POST"])

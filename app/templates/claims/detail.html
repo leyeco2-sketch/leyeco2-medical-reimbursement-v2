@@ -14,8 +14,8 @@
           {% if c.cba_year %}
           <tr><th>CBA Year</th><td>{{ c.cba_year }}</td></tr>
           {% endif %}
-          {% if c.benefit_type in ['optical', 'dental'] and c.notes %}
-          <tr><th>Additional Notes</th><td>{{ c.notes }}</td></tr>
+          {% if c.notes %}
+          <tr><th>Note</th><td style="white-space: pre-line">{{ c.notes }}</td></tr>
           {% endif %}
           <tr><th>Reported In</th><td>{{ c.reporting_year }}</td></tr>
           {% if c.is_prior_year_charge %}
@@ -23,6 +23,19 @@
           {% endif %}
           <tr><th>Gross Amount Claimed</th><td>{{ c.amount_claimed|money }}</td></tr>
           <tr><th>Amount Claimed (Net of Tax)</th><td>{{ c.amount_net_of_tax|money }}</td></tr>
+          {% if excess_decision %}
+          {% set snap = c.tax_snapshot or {} %}
+          <tr><th>Excess over Ceiling</th><td>
+            {% if excess_decision.decision == 'full' %}
+            <span class="badge text-bg-warning">Reimbursed in full</span>
+            {% if snap.get('excess_reimbursed') %}<span class="ms-1">{{ snap.get('excess_reimbursed')|money }} beyond the ceiling</span>{% endif %}
+            {% else %}
+            <span class="badge text-bg-secondary">Allowed amount only</span>
+            {% if snap.get('excess_over_ceiling') %}<span class="ms-1">{{ snap.get('excess_over_ceiling')|money }} not reimbursed</span>{% endif %}
+            {% endif %}
+            <div class="small text-muted">Chosen by {{ excess_decision.decided_by.full_name if excess_decision.decided_by else '—' }}{% if excess_decision.decided_at %} on {{ excess_decision.decided_at.strftime('%Y-%m-%d') }}{% endif %} (claims beyond the ceiling were allowed for {{ c.effective_ceiling_year }})</div>
+          </td></tr>
+          {% endif %}
           <tr><th>Status</th><td><span class="badge {{ 'bg-danger' if c.status in ('cancelled', 'returned') else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td></tr>
           <tr><th>Prepared By</th><td>{{ c.prepared_by.full_name }} on {{ c.prepared_at.strftime('%Y-%m-%d') if c.prepared_at else '' }}</td></tr>
           {% if c.checked_by %}

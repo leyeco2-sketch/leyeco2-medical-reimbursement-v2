@@ -15,12 +15,16 @@ from sqlalchemy.orm import joinedload
 
 from app import storage
 from app.extensions import db
+from app.excess import (
+    excess_allowed, excess_allowed_years, decision_for as excess_decision_for,
+    record_decision as record_excess_decision,
+)
 from app.models import (
     Claim, ClaimDocument, ClaimCorrection, Employee, BenefitConfig,
     PayrollBatch, Role, ClaimStatus, BenefitType, FormSignatories, FormSignatoryCategory,
     Prescription, PrescriptionItem, ClaimPrescriptionCharge, PrescriptionCorrection,
     CashAdvance, ClaimHospitalCharge, ClaimOpticalDentalCharge, ClaimCashAdvanceCharge, CashAdvanceStatus,
-    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus, Capability,
+    BenefitAdjustment, AdjustmentBatch, AdjustmentStatus, Capability, ClaimExcessDecision,
 )
 from app.claims.forms import (
     ClaimForm, AuditForm, AdminEditForm, PrescriptionDosageForm, DeletePrescriptionCorrectionForm,
@@ -690,6 +694,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         # New Claim form as a reference for max claimable benefit -- see
         # _employee_available_balances.
         context["employee_available_balances"] = _employee_available_balances(all_employees)
+        context["excess_allowed_years"] = excess_allowed_years()
         context["balance_reference_year"] = current_year()
         # Every prescription + its items, for the New Claim form's "Charge to
         # existing Prescription Control Number" picker -- filtered client-side
@@ -1648,13 +1653,22 @@ def new():
             context = _build_workspace_context("new", claim_form_override=form)
             return render_template("claims/workspace.html", **context)
 
+        # Settings -> "Allow claims beyond the ceiling" for this year: an
+        # exhausted ceiling no longer blocks posting, and the Preparer's
+        # pop-up choice (excess_decision: "full" / "allowed") decides how
+        # much is reimbursed -- see app/excess.py and app/tax.py.
+        excess_on = excess_allowed(form.claim_year.data)
+        excess_decision = (request.form.get("excess_decision") or "").strip()
+        if excess_decision not in (ClaimExcessDecision.FULL, ClaimExcessDecision.ALLOWED) or not excess_on:
+            excess_decision = None
+
         # Don't post a claim whose available benefit is already exhausted
         # (zero) -- there'd be nothing to reimburse. A claim that's merely
         # bigger than what's left still posts normally, capped at the
         # available amount by the usual ceiling computation below.
         if bt == BenefitType.MEDICAL.value:
             medical_available = _available_benefit_before(employee, form.claim_year.data, config, BenefitType.MEDICAL.value)
-            if medical_available <= 0:
+            if medical_available <= 0 and not excess_on:
                 flash(
                     f"The available Medical benefit for {employee.full_name} in {form.claim_year.data} is "
                     "already exhausted -- nothing left to reimburse, so this claim can't be posted.",
@@ -1674,7 +1688,7 @@ def new():
             hospital_ledger = ledger_summary_for_employee(employee, form.claim_year.data, config)
             hospital_available_gross = Decimal(str(hospital_ledger["by_type"][BenefitType.HOSPITAL.value]["available"]))
             hospital_remaining_pool = Decimal(str(hospital_ledger["summary"]["deminimis_pool_remaining"]))
-            if hospital_available_gross <= 0:
+            if hospital_available_gross <= 0 and not excess_on:
                 flash(
                     f"The available Hospitalization benefit for {employee.full_name} in {form.claim_year.data} "
                     "is already exhausted -- nothing left to reimburse, so this claim can't be posted.",
@@ -1696,6 +1710,9 @@ def new():
             hospital_nontaxable = min(hospital_reimbursable_net, max(hospital_remaining_pool, Decimal("0")))
             hospital_taxable = hospital_reimbursable_net - hospital_nontaxable
             hospital_tax_amount = (hospital_taxable * hospital_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if excess_decision == ClaimExcessDecision.FULL and hospital_total_claim > hospital_reimbursable_net:
+                # Reimbursed in full: the whole net claim is what's handed over.
+                hospital_reimbursable_net = hospital_total_claim
 
             confirmed_amount = form.confirmed_reimbursed_amount.data
             # WTForms' NumberRange(min=0) rejects NaN but not Infinity (an
@@ -1780,7 +1797,7 @@ def new():
             ),
             description_items=",".join(description_items) if description_items else None,
             description_other=form.description_other.data if is_optical_or_dental else None,
-            notes=((form.notes.data or "").strip() or None) if is_optical_or_dental else None,
+            notes=((form.notes.data or "").strip() or None),
             patient_name=form.patient_name.data.strip() if is_hospital else None,
             date_of_admission=form.date_of_admission.data if is_hospital else None,
             date_of_discharge=form.date_of_discharge.data if is_hospital else None,
@@ -1820,8 +1837,21 @@ def new():
                 path = storage.save(f, f"claim_{claim.id}", filename)
                 db.session.add(ClaimDocument(claim_id=claim.id, filename=filename, filepath=path))
 
+        if excess_decision:
+            record_excess_decision(claim, excess_decision, current_user.id)
+            db.session.flush()
         recalc_employee_year(employee, claim.effective_ceiling_year, config)
+        if excess_decision:
+            snap = claim.tax_snapshot or {}
+            excess_amt = snap.get("excess_reimbursed") or snap.get("excess_over_ceiling") or 0
+            record_excess_decision(claim, excess_decision, current_user.id, Decimal(str(excess_amt)))
         db.session.commit()
+        if excess_decision:
+            snap = claim.tax_snapshot or {}
+            if excess_decision == ClaimExcessDecision.FULL and snap.get("excess_reimbursed"):
+                flash(f"Excess over the ceiling ({snap['excess_reimbursed']:,.2f}) reimbursed in full, as chosen.", "warning")
+            elif snap.get("excess_over_ceiling"):
+                flash(f"Only the allowed amount is reimbursed; {snap['excess_over_ceiling']:,.2f} over the ceiling was not.", "info")
         if rx_register_only_count:
             flash(
                 f"Claim submitted for audit. {rx_register_only_count} medicine/test row(s) on this prescription "
@@ -2632,7 +2662,10 @@ def detail(claim_id):
     claim = db.session.get(Claim, claim_id)
     if not claim:
         abort(404)
-    return render_template("claims/detail.html", claim=claim, linked_claim=_optical_dental_sibling(claim))
+    return render_template(
+        "claims/detail.html", claim=claim, linked_claim=_optical_dental_sibling(claim),
+        excess_decision=excess_decision_for(claim.id),
+    )
 
 
 @claims_bp.route("/<int:claim_id>/cancel", methods=["POST"])

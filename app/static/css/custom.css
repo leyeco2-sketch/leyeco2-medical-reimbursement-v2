@@ -1392,3 +1392,10 @@ h3, h5.card-title {
   .app-content .report-scroll-frame.is-expanded .table-responsive.report-scroll { max-height: none; flex: 1 1 auto; }
   body.report-expanded-open { overflow: hidden; }
 }
+
+/* New Claim: pop-up shown when a claim goes over the ceiling while
+   Settings -> "Allow claims beyond the ceiling" is on for its year. */
+.excess-modal { border: 0; border-radius: .9rem; overflow: hidden; }
+.excess-modal-header { background: var(--brand-navy); color: #fff; border-bottom: 4px solid var(--brand-gold); }
+.excess-modal-header .modal-title { font-weight: 700; }
+.excess-modal-header .bi { color: var(--brand-gold); }

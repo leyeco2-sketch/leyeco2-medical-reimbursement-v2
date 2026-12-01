@@ -64,7 +64,7 @@
             <input type="checkbox" disabled {{ 'checked' if claim.description_other }}>
             Other: {% if claim.description_other %}{{ claim.description_other }}{% else %}<span class="print-line-inline"></span>{% endif %}
             {% if claim.notes %}
-            <br><strong>Additional Notes:</strong> {{ claim.notes }}
+            <br><strong>Note:</strong> {{ claim.notes }}
             {% endif %}
           </td>
         </tr>

@@ -202,6 +202,20 @@ def _medical_hospital_split(gross, ceiling_available, pool_available, rate):
     return net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, ceiling_consumed
 
 
+def _full_medical_hospital_split(net_claimed, pool_available, rate):
+    """_medical_hospital_split without the ceiling cap -- for a claim whose
+    excess the Preparer chose to reimburse in full. The whole net claim is
+    reimbursed, taxed only on the part the de minimis pool can't cover.
+    Returns (net_reimbursable, tax_amount, nontaxable, taxable,
+    ceiling_consumed)."""
+    n = max(pool_available, Decimal("0"))
+    net_reimbursable = net_claimed
+    nontaxable = min(net_reimbursable, n)
+    taxable = net_reimbursable - nontaxable
+    tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    return net_reimbursable, tax_amount, nontaxable, taxable, net_reimbursable + tax_amount
+
+
 def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
     """Replaces the old, separate _compute_ceiling_pass (posting order) and
     _compute_pool_and_tax_pass (benefit-type priority order) split with ONE
@@ -226,8 +240,14 @@ def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
     four pieces of information the old two functions returned between
     them, in the same shapes callers already expect.
     """
+    from app.excess import full_reimbursement_ids
+
     rate = _d(tax_rate)
     chronological = sorted(claims, key=_chronological_key)
+    # Claims whose Preparer chose to reimburse the excess over the ceiling
+    # in full (Settings -> "Allow claims beyond the ceiling"; see
+    # app/excess.py). Empty unless that option was used.
+    full_ids = full_reimbursement_ids([c.id for c in claims])
 
     ceiling_used = {
         BenefitType.OPTICAL.value: Decimal("0"),
@@ -322,7 +342,40 @@ def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
                 reportable_claim = capped
                 excess_over_ceiling = gross - reportable_claim
 
+            # Excess reimbursed in full: the claim is no longer capped at
+            # the ceiling. The excess is taxed exactly like the allowed part
+            # (remaining de minimis first, then the employee's tax rate --
+            # HMO Premium stays fully taxable as always), and what it
+            # charges to the ceiling counts in full, so the ceiling reads as
+            # used up for every later claim (remaining is floored at 0
+            # above). excess_reimbursed records how much went beyond.
+            excess_reimbursed = Decimal("0")
+            if claim.id in full_ids and excess_over_ceiling > 0:
+                excess_reimbursed = excess_over_ceiling
+                if bt == BenefitType.HMO_PREMIUM.value:
+                    capped = full_gross_up
+                    net_allowable = gross
+                    tax_amount = (capped - net_allowable).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                    nontaxable = Decimal("0")
+                    taxable = net_allowable
+                    net_reimbursable = net_allowable
+                    reportable_claim = net_allowable
+                elif bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+                    net_reimbursable, tax_amount, nontaxable, taxable, capped = _full_medical_hospital_split(
+                        net_claimed, pool_for_this_claim, rate
+                    )
+                    reportable_claim = net_reimbursable + tax_amount
+                else:
+                    capped = gross
+                    nontaxable = min(capped, max(remaining_pool, Decimal("0")))
+                    taxable = capped - nontaxable
+                    tax_amount = (taxable * rate).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                    net_reimbursable = (capped - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                    reportable_claim = capped
+                excess_over_ceiling = Decimal("0")
+
             results[claim.id] = {
+                "excess_reimbursed": float(excess_reimbursed),
                 "gross_claimed": float(gross),
                 "allowable_claim": float(reportable_claim),
                 "excess_over_ceiling": float(excess_over_ceiling),
@@ -404,8 +457,10 @@ def _apply_prior_year_pool_overrides(claims, config, tax_rate, locked_ids, activ
     that this narrower, documented approximation is the pragmatic choice.
     """
     from app.models import BenefitConfig
+    from app.excess import full_reimbursement_ids
 
     rate = _d(tax_rate)
+    full_ids = full_reimbursement_ids([c.id for c in claims])
     prior_year_claims = [
         c for c in claims
         if c.id not in locked_ids and c.id in results and c.reporting_year != c.effective_ceiling_year
@@ -450,6 +505,12 @@ def _apply_prior_year_pool_overrides(claims, config, tax_rate, locked_ids, activ
             net_reimbursable, tax_amount, nontaxable, taxable, excess_over_ceiling, _capped = _medical_hospital_split(
                 net_claimed, ceiling_available, pool_for_this_claim, rate
             )
+            if claim.id in full_ids and excess_over_ceiling > 0:
+                results[claim.id]["excess_reimbursed"] = float(excess_over_ceiling)
+                net_reimbursable, tax_amount, nontaxable, taxable, _capped = _full_medical_hospital_split(
+                    net_claimed, pool_for_this_claim, rate
+                )
+                excess_over_ceiling = Decimal("0")
             reportable_claim = net_reimbursable + tax_amount
         else:
             nontaxable = min(capped, pool_available)

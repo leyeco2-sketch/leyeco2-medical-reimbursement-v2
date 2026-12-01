@@ -2977,6 +2977,115 @@ def return_to_preparer(claim_id):
     return redirect(url_for("claims.detail", claim_id=claim.id))
 
 
+REASSIGNABLE_BENEFIT_TYPES = (
+    BenefitType.OPTICAL.value, BenefitType.DENTAL.value, BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value,
+)
+
+
+def _can_reassign_employee(claim):
+    """Whether Resubmit offers the Employee field for this claim: one-off
+    reimbursements only. Medical Allowance / HMO Premium are batch
+    allowances with their own remove/add-employee tools on the batch
+    screen, and a Chargeable to Office Hospital claim belongs to the
+    reserved office record, not a person."""
+    return claim.benefit_type in REASSIGNABLE_BENEFIT_TYPES and not claim.is_chargeable_to_office
+
+
+def _reassign_claim_employee(claim, new_employee, reason, corrected_by_id, dry_run=False):
+    """Moves a RETURNED claim (and its Optical & Dental sibling, if any) to
+    new_employee during the Preparer's resubmission -- the fix for a claim
+    filed under the wrong person. Validates everything first and only then
+    mutates, so on error nothing has changed. Returns
+    (moved_claims, old_employee, error_message).
+
+    - Medical: the prescription(s) charged move with the claim, since they
+      were registered under the same wrong person -- but only when no
+      OTHER live claim also charges them (then the prescription genuinely
+      belongs to the old employee too, and the claim has to be deleted and
+      re-filed against the right person's prescription instead).
+    - Medical / Hospital amounts are grossed up with the employee's tax
+      rate at entry (see compute_gross_benefit), so they're re-grossed with
+      the new employee's rate. Optical/Dental are entered tax-inclusive and
+      don't change.
+    - Cash advance charges and uploaded documents stay with the claim.
+    The caller recalculates tax for both employees and records the status
+    change; this records the employee change itself (and any amount change
+    it causes) on each moved claim's correction history."""
+    old_employee = claim.employee
+    if not _can_reassign_employee(claim):
+        return None, old_employee, "This claim's employee can't be changed here."
+    if new_employee is None or new_employee.is_non_employee_placeholder or new_employee.retired_at is not None:
+        return None, old_employee, "Choose an active employee to move this claim to."
+    if new_employee.id == old_employee.id:
+        return [], old_employee, None
+    reason = (reason or "").strip()
+    if not reason:
+        return None, old_employee, "A response is required when changing the employee (it's recorded as the reason)."
+
+    moving = [claim]
+    sibling = _optical_dental_sibling(claim)
+    if sibling and not sibling.is_cancelled:
+        if sibling.status != ClaimStatus.RETURNED.value:
+            return None, old_employee, (
+                f"This claim's linked Optical/Dental claim #{sibling.id} is {sibling.status}, not returned -- "
+                "both have to be returned to the Preparer before the employee can be changed."
+            )
+        moving.append(sibling)
+
+    prescriptions = {}
+    for c in moving:
+        for charge in c.prescription_charges:
+            rx = charge.prescription_item.prescription
+            prescriptions[rx.id] = rx
+    moving_ids = {c.id for c in moving}
+    for rx in prescriptions.values():
+        others = sorted({
+            ch.claim_id for item in rx.items for ch in item.charges
+            if ch.claim_id not in moving_ids and ch.claim is not None and not ch.claim.is_cancelled
+        })
+        if others:
+            return None, old_employee, (
+                f"Prescription {rx.control_number or '#' + str(rx.id)} is also charged by claim(s) "
+                f"{', '.join('#' + str(i) for i in others)} of {old_employee.full_name}, so it can't move with this "
+                "claim. Delete this claim and file it again under the correct employee instead."
+            )
+
+    if dry_run:
+        return moving, old_employee, None
+
+    # --- validated: apply ---
+    new_rate = new_employee.tax_rate
+    for c in moving:
+        db.session.add(ClaimCorrection(
+            claim_id=c.id, field_changed="employee",
+            old_value=old_employee.full_name, new_value=new_employee.full_name,
+            reason=reason, corrected_by_id=corrected_by_id,
+        ))
+        old_amount = c.amount_claimed
+        if c.benefit_type == BenefitType.MEDICAL.value and c.prescription_charges:
+            for charge in c.prescription_charges:
+                charge.gross_benefit = compute_gross_benefit(charge.amount, charge.discount, new_rate)
+            c.amount_claimed = compute_total_gross_benefit(
+                [(ch.amount, ch.discount) for ch in c.prescription_charges], new_rate,
+            )
+        elif c.benefit_type == BenefitType.HOSPITAL.value and c.invoice_amount is not None:
+            c.amount_claimed = compute_gross_benefit(c.invoice_amount, Decimal("0"), new_rate)
+        if c.amount_claimed != old_amount:
+            db.session.add(ClaimCorrection(
+                claim_id=c.id, field_changed="amount_claimed",
+                old_value=str(old_amount), new_value=str(c.amount_claimed),
+                reason=f"Re-grossed at {new_employee.full_name}'s tax rate after moving the claim: {reason}",
+                corrected_by_id=corrected_by_id,
+            ))
+        c.employee = new_employee
+    for rx in prescriptions.values():
+        rx.employee = new_employee
+    db.session.flush()
+    db.session.expire(old_employee, ["claims"])
+    db.session.expire(new_employee, ["claims"])
+    return moving, old_employee, None
+
+
 @claims_bp.route("/<int:claim_id>/resubmit", methods=["GET", "POST"])
 @login_required
 @roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
@@ -3015,36 +3124,63 @@ def resubmit_claim(claim_id):
         else:
             form.optical_description_items.data = claim.description_items_list
 
+    can_reassign = _can_reassign_employee(claim)
+    employee_choices = []
+    if can_reassign:
+        employee_choices = Employee.active_query().order_by(Employee.surname, Employee.first_name).all()
+        if claim.employee not in employee_choices:
+            employee_choices.insert(0, claim.employee)
+    selected_employee_id = request.form.get("new_employee_id", type=int) or claim.employee_id
+
+    def _render():
+        return render_template(
+            "claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances,
+            can_reassign=can_reassign, employee_choices=employee_choices,
+            selected_employee_id=selected_employee_id,
+        )
+
     if form.validate_on_submit():
         year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
         if year_error:
             flash(year_error, "danger")
-            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            return _render()
 
         old_effective_year = claim.effective_ceiling_year
         original_benefit_type = claim.benefit_type
+        new_employee = None
+        if can_reassign and selected_employee_id != claim.employee_id:
+            new_employee = db.session.get(Employee, selected_employee_id)
+            if form.benefit_type.data != original_benefit_type:
+                flash("Change the employee and the benefit type in separate resubmissions.", "danger")
+                return _render()
+            _m, _o, precheck_error = _reassign_claim_employee(
+                claim, new_employee, form.correction_reason.data, current_user.id, dry_run=True,
+            )
+            if precheck_error:
+                flash(precheck_error, "danger")
+                return _render()
         changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
         if changes is None:
             flash("A response is required (it's also the reason recorded against anything you changed).", "danger")
-            return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            return _render()
 
         if original_benefit_type == BenefitType.HOSPITAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return _render()
             changes = changes + row_changes
 
             ca_changes, ca_error = _apply_hospital_cash_advance_draw(claim, current_user.id, form.correction_reason.data)
             if ca_error:
                 flash(ca_error, "danger")
-                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return _render()
             changes = changes + ca_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return _render()
             changes = changes + row_changes
         elif (
             original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
@@ -3053,10 +3189,27 @@ def resubmit_claim(claim_id):
             row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return _render()
             changes = changes + row_changes
 
         response_text = (form.correction_reason.data or "").strip()
+
+        old_employee = claim.employee
+        old_employee_years = {old_effective_year}
+        moved_ids = set()
+        if new_employee is not None:
+            sibling_before = _optical_dental_sibling(claim)
+            if sibling_before:
+                old_employee_years.add(sibling_before.effective_ceiling_year)
+            moved, old_employee, move_error = _reassign_claim_employee(
+                claim, new_employee, response_text, current_user.id,
+            )
+            if move_error:
+                db.session.rollback()
+                flash(move_error, "danger")
+                return redirect(url_for("claims.resubmit_claim", claim_id=claim.id))
+            moved_ids = {c.id for c in moved}
+
         destination_status = claim.returned_from_status or ClaimStatus.SUBMITTED.value
         db.session.add(ClaimCorrection(
             claim_id=claim.id, field_changed="status",
@@ -3087,18 +3240,25 @@ def resubmit_claim(claim_id):
         affected_years = {old_effective_year, claim.effective_ceiling_year}
         if sibling_resubmitted:
             affected_years.add(sibling.effective_ceiling_year)
-        missing_years = _recalc_effective_years(claim.employee, affected_years, force_claim_ids={claim.id})
-        for year in missing_years:
+        force_ids = {claim.id} | moved_ids
+        missing_years = _recalc_effective_years(claim.employee, affected_years, force_claim_ids=force_ids)
+        if moved_ids:
+            # The employee the claim was wrongly filed under: recompute the
+            # years it used to count against, freeing that ceiling/pool.
+            missing_years += _recalc_effective_years(old_employee, old_employee_years)
+        for year in sorted(set(missing_years)):
             flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
 
         db.session.commit()
         message = "Claim resubmitted."
+        if moved_ids:
+            message += f" Moved from {old_employee.full_name} to {claim.employee.full_name}."
         if sibling_resubmitted:
             message += f" Its linked claim #{sibling.id} was resubmitted too."
         flash(message, "success")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
-    return render_template("claims/resubmit_claim.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+    return _render()
 
 
 @claims_bp.route("/<int:claim_id>/print")

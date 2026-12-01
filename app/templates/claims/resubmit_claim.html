@@ -15,6 +15,39 @@
   <div class="card-body">
     <form method="post">
       {{ form.hidden_tag() }}
+      {% if can_reassign %}
+      <div class="mb-3 p-3 rounded-3 border" style="background:#f6f8fb">
+        <label class="form-label fw-bold mb-1" for="newEmployeeSelect"><i class="bi bi-person-fill me-1"></i>Employee</label>
+        <select name="new_employee_id" id="newEmployeeSelect" class="form-select" data-original="{{ claim.employee_id }}">
+          {% for e in employee_choices %}
+          <option value="{{ e.id }}" {{ 'selected' if e.id == selected_employee_id else '' }}>{{ e.full_name }} ({{ e.department }}){{ ' — currently charged' if e.id == claim.employee_id else '' }}</option>
+          {% endfor %}
+        </select>
+        <div class="form-text">Charged to the wrong person? Choose the correct employee here.</div>
+        <div class="alert alert-warning small mt-2 mb-0" id="employeeChangeNote" style="display:none">
+          <i class="bi bi-arrow-left-right me-1"></i>
+          This claim will move from <strong>{{ claim.employee.full_name }}</strong> to <strong id="employeeChangeTarget"></strong>.
+          Both employees' ceilings, de minimis and tax are recalculated, and the claim goes back through review.
+          {% if claim.benefit_type in ['medical', 'hospital'] %}Its amount is re-computed at the new employee's tax rate.{% endif %}
+          {% if claim.benefit_type == 'medical' %}The prescription charged on this claim moves with it.{% endif %}
+          Explain the change in your <strong>response</strong> below &mdash; it's recorded as the reason.
+        </div>
+      </div>
+      <script>
+      (function () {
+        var sel = document.getElementById('newEmployeeSelect');
+        var note = document.getElementById('employeeChangeNote');
+        var target = document.getElementById('employeeChangeTarget');
+        function sync() {
+          var changed = sel.value !== sel.dataset.original;
+          note.style.display = changed ? '' : 'none';
+          if (changed) target.textContent = sel.options[sel.selectedIndex].text.replace(/\s*\(.*$/, '');
+        }
+        sel.addEventListener('change', sync);
+        sync();
+      })();
+      </script>
+      {% endif %}
       <div class="mb-2">
         {{ form.benefit_type.label(class="form-label") }}
         {{ form.benefit_type(class="form-select") }}

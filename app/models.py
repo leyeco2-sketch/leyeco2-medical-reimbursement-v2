@@ -364,11 +364,17 @@ class ClaimExcessDecision(db.Model):
 
     FULL = "full"
     ALLOWED = "allowed"
+    CUSTOM = "custom"  # reimburse custom_amount -- neither the full claim nor the ceiling cap
 
     id = db.Column(db.Integer, primary_key=True)
     claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False, unique=True, index=True)
     decision = db.Column(db.String(10), nullable=False)
     excess_amount_at_filing = db.Column(db.Numeric(12, 2), nullable=True)
+    # CUSTOM only: the exact amount reimbursed, in the same terms as the
+    # claim's "Amount claimed" on the pop-up -- the net claim for Medical/
+    # Hospital (tax is added on top), the tax-inclusive claim for Optical/
+    # Dental (tax is deducted from it).
+    custom_amount = db.Column(db.Numeric(12, 2), nullable=True)
     decided_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     decided_at = db.Column(db.DateTime, default=datetime.utcnow)
 

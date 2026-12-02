@@ -8,6 +8,7 @@ probe -- never the surrounding request's own pending changes -- and simply
 reads as "option off / no decisions".
 """
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import load_only
 
 from app.extensions import db
 from app.models import BenefitYearOption, ClaimExcessDecision
@@ -57,24 +58,62 @@ def set_excess_allowed(year, allowed, user_id):
 def full_reimbursement_ids(claim_ids):
     """The subset of claim_ids whose excess the Preparer chose to reimburse
     in full."""
+    return {cid for cid, amount in reimbursement_overrides(claim_ids).items() if amount is None}
+
+
+def reimbursement_overrides(claim_ids):
+    """{claim_id: amount} for claims whose Preparer chose something other
+    than the normal ceiling cap: None means reimburse in full, a Decimal
+    means reimburse exactly that amount ("other amount"). Reads only the
+    columns that exist before AND after the custom_amount column is added,
+    so "full" decisions keep working even before Sync adds that column."""
     claim_ids = [i for i in claim_ids if i is not None]
     if not claim_ids:
-        return set()
+        return {}
     rows = _probe(
-        lambda: ClaimExcessDecision.query.filter(
+        lambda: db.session.query(ClaimExcessDecision.claim_id, ClaimExcessDecision.decision).filter(
             ClaimExcessDecision.claim_id.in_(claim_ids),
-            ClaimExcessDecision.decision == ClaimExcessDecision.FULL,
+            ClaimExcessDecision.decision.in_((ClaimExcessDecision.FULL, ClaimExcessDecision.CUSTOM)),
         ).all(),
         [],
     )
-    return {r.claim_id for r in rows}
+    overrides = {cid: None for cid, decision in rows if decision == ClaimExcessDecision.FULL}
+    custom_ids = [cid for cid, decision in rows if decision == ClaimExcessDecision.CUSTOM]
+    if custom_ids:
+        amounts = _probe(
+            lambda: db.session.query(ClaimExcessDecision.claim_id, ClaimExcessDecision.custom_amount).filter(
+                ClaimExcessDecision.claim_id.in_(custom_ids),
+            ).all(),
+            [],
+        )
+        for cid, amount in amounts:
+            if amount is not None:
+                overrides[cid] = amount
+    return overrides
+
+
+def custom_amount_supported():
+    """Whether Sync has added claim_excess_decisions.custom_amount (needed
+    for the pop-up's "other amount" choice)."""
+    return _probe(lambda: (db.session.query(ClaimExcessDecision.custom_amount).limit(1).all(), True)[1], False)
 
 
 def decision_for(claim_id):
-    return _probe(lambda: ClaimExcessDecision.query.filter_by(claim_id=claim_id).first(), None)
+    """The decision row for display. Falls back to the columns that exist
+    before Sync adds custom_amount."""
+    row = _probe(lambda: ClaimExcessDecision.query.filter_by(claim_id=claim_id).first(), None)
+    if row is not None:
+        return row
+    return _probe(
+        lambda: db.session.query(ClaimExcessDecision).options(
+            load_only(ClaimExcessDecision.claim_id, ClaimExcessDecision.decision,
+                         ClaimExcessDecision.decided_by_id, ClaimExcessDecision.decided_at)
+        ).filter_by(claim_id=claim_id).first(),
+        None,
+    )
 
 
-def record_decision(claim, decision, user_id, excess_amount=None):
+def record_decision(claim, decision, user_id, excess_amount=None, custom_amount=None):
     row = ClaimExcessDecision.query.filter_by(claim_id=claim.id).first()
     if row is None:
         row = ClaimExcessDecision(claim_id=claim.id)
@@ -82,3 +121,5 @@ def record_decision(claim, decision, user_id, excess_amount=None):
     row.decision = decision
     row.decided_by_id = user_id
     row.excess_amount_at_filing = excess_amount
+    if decision == ClaimExcessDecision.CUSTOM:
+        row.custom_amount = custom_amount

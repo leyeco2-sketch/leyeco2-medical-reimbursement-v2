@@ -29,6 +29,11 @@
             {% if excess_decision.decision == 'full' %}
             <span class="badge text-bg-warning">Reimbursed in full</span>
             {% if snap.get('excess_reimbursed') %}<span class="ms-1">{{ snap.get('excess_reimbursed')|money }} beyond the ceiling</span>{% endif %}
+            {% elif excess_decision.decision == 'custom' %}
+            <span class="badge text-bg-info">Other amount reimbursed</span>
+            <span class="ms-1">{{ excess_decision.custom_amount|money }}</span>
+            {% if snap.get('excess_reimbursed') %}<span class="text-muted">({{ snap.get('excess_reimbursed')|money }} beyond the ceiling)</span>{% endif %}
+            {% if snap.get('excess_over_ceiling') %}<div class="small">{{ snap.get('excess_over_ceiling')|money }} of the claim not reimbursed</div>{% endif %}
             {% else %}
             <span class="badge text-bg-secondary">Allowed amount only</span>
             {% if snap.get('excess_over_ceiling') %}<span class="ms-1">{{ snap.get('excess_over_ceiling')|money }} not reimbursed</span>{% endif %}

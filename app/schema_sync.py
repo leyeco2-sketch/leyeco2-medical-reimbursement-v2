@@ -78,6 +78,7 @@ ADDITIVE_COLUMNS = [
     ("prescription_items", "maintenance_days_granted", "INTEGER"),
     ("prescription_corrections", "old_is_maintenance", "BOOLEAN"),
     ("prescription_corrections", "new_is_maintenance", "BOOLEAN"),
+    ("claim_excess_decisions", "custom_amount", "NUMERIC(12,2)"),
 ]
 
 # (old role value, new role value) -- every user currently holding the old

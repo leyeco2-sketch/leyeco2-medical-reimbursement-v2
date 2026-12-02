@@ -595,6 +595,7 @@
               </div>
             </div>
             <input type="hidden" name="excess_decision" id="excessDecisionInput" value="">
+            <input type="hidden" name="excess_custom_amount" id="excessCustomAmountInput" value="">
             <div class="card claim-header-card mb-3">
               <div class="card-body">
                 {{ new_claim_form.documents.label(class="form-label claim-field-label") }}
@@ -641,6 +642,18 @@
         <button type="button" class="btn btn-primary fw-bold" id="excessChooseAllowed">
           <i class="bi bi-shield-check me-1"></i>Reimburse the allowed amount only
         </button>
+        {% if excess_custom_supported %}
+        <div class="excess-other border rounded-3 p-2">
+          <label class="form-label small fw-bold mb-1" for="excessOtherAmount">Or reimburse another amount</label>
+          <div class="input-group">
+            <span class="input-group-text">&#8369;</span>
+            <input type="text" inputmode="decimal" class="form-control text-end" id="excessOtherAmount" placeholder="0.00" autocomplete="off">
+            <button type="button" class="btn btn-outline-dark fw-bold" id="excessChooseOther">Reimburse this amount</button>
+          </div>
+          <div class="form-text" id="excessOtherHint"></div>
+          <div class="text-danger small d-none" id="excessOtherError"></div>
+        </div>
+        {% endif %}
         <button type="button" class="btn btn-link text-muted" data-bs-dismiss="modal">Cancel &mdash; go back to the form</button>
       </div>
     </div>
@@ -1750,11 +1763,23 @@
       modalEl.dataset.bt = info.bt;
       modalEl.dataset.full = info.claimed;
       modalEl.dataset.allowed = info.data.reimbursable;
+      var otherHint = document.getElementById('excessOtherHint');
+      if (otherHint) {
+        otherHint.textContent = 'Any amount from 0.00 up to ' + formatMoney(info.claimed) + ' (the amount claimed). ' +
+          (info.bt === 'optical' || info.bt === 'dental'
+            ? 'Tax is deducted from it the same way as the rest of the claim.'
+            : 'This is what the employee receives; tax is added on top as usual.');
+      }
+      var otherInput = document.getElementById('excessOtherAmount');
+      if (otherInput) otherInput.value = '';
+      var otherError = document.getElementById('excessOtherError');
+      if (otherError) otherError.classList.add('d-none');
       modal.show();
     }, true);
 
-    function choose(decision) {
+    function choose(decision, customAmount) {
       decisionInput.value = decision;
+      document.getElementById('excessCustomAmountInput').value = decision === 'custom' ? customAmount.toFixed(2) : '';
       var note = (document.getElementById('excessModalNote').value || '').trim();
       var notesField = document.getElementById('{{ new_claim_form.notes.id }}');
       if (note && notesField) notesField.value = notesField.value ? notesField.value + '\n' + note : note;
@@ -1762,7 +1787,10 @@
       if (modalEl.dataset.bt === 'hospital') {
         var confirmInput = document.getElementById('hospitalConfirmedReimbursedInput');
         if (confirmInput) {
-          confirmInput.value = Number(decision === 'full' ? modalEl.dataset.full : modalEl.dataset.allowed).toFixed(2);
+          var paid = decision === 'full' ? Number(modalEl.dataset.full)
+            : decision === 'custom' ? Math.min(customAmount, Number(modalEl.dataset.full))
+            : Number(modalEl.dataset.allowed);
+          confirmInput.value = paid.toFixed(2);
         }
       }
       modal.hide();
@@ -1772,6 +1800,27 @@
     }
     document.getElementById('excessChooseFull').addEventListener('click', function () { choose('full'); });
     document.getElementById('excessChooseAllowed').addEventListener('click', function () { choose('allowed'); });
+    var otherBtn = document.getElementById('excessChooseOther');
+    if (otherBtn) {
+      var otherInputEl = document.getElementById('excessOtherAmount');
+      var otherErrorEl = document.getElementById('excessOtherError');
+      function chooseOther() {
+        var raw = (otherInputEl.value || '').replace(/,/g, '').trim();
+        var amount = raw === '' ? NaN : Number(raw);
+        var max = Number(modalEl.dataset.full);
+        if (!isFinite(amount) || amount < 0 || amount > max + 0.004) {
+          otherErrorEl.textContent = 'Enter an amount from 0.00 up to ' + formatMoney(max) + '.';
+          otherErrorEl.classList.remove('d-none');
+          otherInputEl.focus();
+          return;
+        }
+        otherErrorEl.classList.add('d-none');
+        choose('custom', Math.round(amount * 100) / 100);
+      }
+      otherBtn.addEventListener('click', chooseOther);
+      otherInputEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); chooseOther(); } });
+      otherInputEl.addEventListener('input', function () { otherErrorEl.classList.add('d-none'); });
+    }
   })();
   guardAgainstPrematureSubmit(batchForm, 'batchIncompleteWarning');
 

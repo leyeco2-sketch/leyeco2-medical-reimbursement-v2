@@ -17,6 +17,7 @@ from app import storage
 from app.extensions import db
 from app.excess import (
     excess_allowed, excess_allowed_years, decision_for as excess_decision_for,
+    custom_amount_supported as excess_custom_amount_supported,
     record_decision as record_excess_decision,
 )
 from app.models import (
@@ -695,6 +696,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         # _employee_available_balances.
         context["employee_available_balances"] = _employee_available_balances(all_employees)
         context["excess_allowed_years"] = excess_allowed_years()
+        context["excess_custom_supported"] = excess_custom_amount_supported()
         context["balance_reference_year"] = current_year()
         # Every prescription + its items, for the New Claim form's "Charge to
         # existing Prescription Control Number" picker -- filtered client-side
@@ -1659,8 +1661,21 @@ def new():
         # much is reimbursed -- see app/excess.py and app/tax.py.
         excess_on = excess_allowed(form.claim_year.data)
         excess_decision = (request.form.get("excess_decision") or "").strip()
-        if excess_decision not in (ClaimExcessDecision.FULL, ClaimExcessDecision.ALLOWED) or not excess_on:
+        valid_decisions = (ClaimExcessDecision.FULL, ClaimExcessDecision.ALLOWED, ClaimExcessDecision.CUSTOM)
+        if excess_decision not in valid_decisions or not excess_on:
             excess_decision = None
+        excess_custom_amount = None
+        if excess_decision == ClaimExcessDecision.CUSTOM:
+            try:
+                excess_custom_amount = Decimal((request.form.get("excess_custom_amount") or "").replace(",", "").strip())
+            except InvalidOperation:
+                excess_custom_amount = None
+            if (excess_custom_amount is None or not excess_custom_amount.is_finite() or excess_custom_amount < 0
+                    or not excess_custom_amount_supported()):
+                flash("Enter a valid amount to reimburse (zero or more), or choose another option.", "danger")
+                context = _build_workspace_context("new", claim_form_override=form)
+                return render_template("claims/workspace.html", **context)
+            excess_custom_amount = excess_custom_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         # Don't post a claim whose available benefit is already exhausted
         # (zero) -- there'd be nothing to reimburse. A claim that's merely
@@ -1713,6 +1728,9 @@ def new():
             if excess_decision == ClaimExcessDecision.FULL and hospital_total_claim > hospital_reimbursable_net:
                 # Reimbursed in full: the whole net claim is what's handed over.
                 hospital_reimbursable_net = hospital_total_claim
+            elif excess_decision == ClaimExcessDecision.CUSTOM:
+                # "Other amount": exactly what was entered (never more than the claim).
+                hospital_reimbursable_net = min(excess_custom_amount, hospital_total_claim)
 
             confirmed_amount = form.confirmed_reimbursed_amount.data
             # WTForms' NumberRange(min=0) rejects NaN but not Infinity (an
@@ -1838,18 +1856,26 @@ def new():
                 db.session.add(ClaimDocument(claim_id=claim.id, filename=filename, filepath=path))
 
         if excess_decision:
-            record_excess_decision(claim, excess_decision, current_user.id)
+            record_excess_decision(claim, excess_decision, current_user.id, custom_amount=excess_custom_amount)
             db.session.flush()
         recalc_employee_year(employee, claim.effective_ceiling_year, config)
         if excess_decision:
             snap = claim.tax_snapshot or {}
             excess_amt = snap.get("excess_reimbursed") or snap.get("excess_over_ceiling") or 0
-            record_excess_decision(claim, excess_decision, current_user.id, Decimal(str(excess_amt)))
+            record_excess_decision(claim, excess_decision, current_user.id, Decimal(str(excess_amt)),
+                                   custom_amount=excess_custom_amount)
         db.session.commit()
         if excess_decision:
             snap = claim.tax_snapshot or {}
             if excess_decision == ClaimExcessDecision.FULL and snap.get("excess_reimbursed"):
                 flash(f"Excess over the ceiling ({snap['excess_reimbursed']:,.2f}) reimbursed in full, as chosen.", "warning")
+            elif excess_decision == ClaimExcessDecision.CUSTOM:
+                flash(
+                    f"Reimbursed the amount entered ({excess_custom_amount:,.2f})"
+                    + (f", {snap['excess_reimbursed']:,.2f} of it beyond the ceiling" if snap.get("excess_reimbursed") else "")
+                    + (f"; {snap['excess_over_ceiling']:,.2f} of the claim not reimbursed" if snap.get("excess_over_ceiling") else "")
+                    + ".", "warning",
+                )
             elif snap.get("excess_over_ceiling"):
                 flash(f"Only the allowed amount is reimbursed; {snap['excess_over_ceiling']:,.2f} over the ceiling was not.", "info")
         if rx_register_only_count:

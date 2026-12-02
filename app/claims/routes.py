@@ -15,6 +15,11 @@ from sqlalchemy.orm import joinedload
 
 from app import storage
 from app.extensions import db
+from app.payroll_unlock import (
+    tables_ready as payroll_unlock_ready, open_unlock as payroll_open_unlock, unlocks_for_batch,
+    can_unlock as can_unlock_paid_claim, unlock_claims as unlock_paid_claims,
+    reclose_unlocked, remove_unlocked as remove_unlocked_claim,
+)
 from app.excess import (
     excess_allowed, excess_allowed_years, decision_for as excess_decision_for,
     custom_amount_supported as excess_custom_amount_supported,
@@ -852,8 +857,12 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         # confirmed instead (see claims.confirm_cash_advance_liquidation),
         # or, if Chargeable to Office, they're already tax-exempt and
         # outside this whole workflow.
+        # payroll_batch_id IS NULL: an unlocked claim (see app/payroll_unlock.py)
+        # is Audited but still belongs to the paid batch it came from -- it
+        # must never be swept into a new payroll and paid twice.
         payroll_claims = Claim.query.filter(
             Claim.status == ClaimStatus.AUDITED.value, Claim.benefit_type != BenefitType.HOSPITAL.value,
+            Claim.payroll_batch_id.is_(None),
         ).order_by(Claim.audited_at).all()
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
@@ -2715,6 +2724,7 @@ def detail(claim_id):
     return render_template(
         "claims/detail.html", claim=claim, linked_claim=_optical_dental_sibling(claim),
         excess_decision=excess_decision_for(claim.id),
+        payroll_unlock=payroll_open_unlock(claim.id),
     )
 
 
@@ -2756,6 +2766,9 @@ def cancel_claim(claim_id):
             old_value=c.status, new_value=ClaimStatus.CANCELLED.value,
             reason=reason, corrected_by_id=current_user.id,
         ))
+        removed_msg = remove_unlocked_claim(c, current_user.id)
+        if removed_msg:
+            flash(f"Claim #{c.id}: {removed_msg}", "warning")
         c.status = ClaimStatus.CANCELLED.value
         c.cancelled_by_id = current_user.id
         c.cancelled_at = now
@@ -4135,7 +4148,10 @@ def audit_review(claim_id):
         for year in missing_years:
             flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
 
+        reclose_messages = reclose_unlocked([claim, linked_claim], current_user.id)
         db.session.commit()
+        for m in reclose_messages:
+            flash(m, "info")
         if linked_claim:
             flash(f"Claims #{claim.id} and #{linked_claim.id} (Optical & Dental) audited and approved together.", "success")
         else:
@@ -4240,8 +4256,11 @@ def audit_batch_approve():
         claim.audited_by_id = current_user.id
         claim.audited_at = datetime.utcnow()
 
+    reclose_messages = reclose_unlocked(claims, current_user.id)
     db.session.commit()
     flash(f"{len(claims)} claim(s) audited and approved.", "success")
+    for m in reclose_messages:
+        flash(m, "info")
     return redirect(redirect_target)
 
 
@@ -4299,6 +4318,9 @@ def bulk_cancel_claims():
             old_value=claim.status, new_value=ClaimStatus.CANCELLED.value,
             reason=reason, corrected_by_id=current_user.id,
         ))
+        removed_msg = remove_unlocked_claim(claim, current_user.id)
+        if removed_msg:
+            flash(f"Claim #{claim.id}: {removed_msg}", "warning")
         claim.status = ClaimStatus.CANCELLED.value
         claim.cancelled_by_id = current_user.id
         claim.cancelled_at = now
@@ -5087,8 +5109,11 @@ def admin_edit(claim_id):
         for year in missing_years:
             flash(f"Warning: no Settings configured for {year}; tax not recalculated for that year.", "warning")
 
+        reclose_messages = reclose_unlocked([claim, _optical_dental_sibling(claim)], current_user.id)
         db.session.commit()
         flash("Claim updated by Admin.", "success")
+        for m in reclose_messages:
+            flash(m, "info")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
     return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
@@ -5110,7 +5135,7 @@ def generate_payroll():
     # query in _build_workspace_context for why; this defends the route
     # itself against a crafted request bypassing that queue's own filtering.
     claims = Claim.query.filter(
-        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value,
+        Claim.id.in_(claim_ids), Claim.status == ClaimStatus.AUDITED.value, Claim.payroll_batch_id.is_(None),
         Claim.benefit_type != BenefitType.HOSPITAL.value,
     ).all()
     if not claims:
@@ -5147,7 +5172,73 @@ def payroll_detail(batch_id):
     if not batch:
         abort(404)
     entries = _group_claims_for_display(batch.claims)
-    return render_template("claims/payroll_detail.html", batch=batch, entries=entries)
+    unlocks = unlocks_for_batch(batch.id)
+    return render_template(
+        "claims/payroll_detail.html", batch=batch, entries=entries,
+        unlock_ready=payroll_unlock_ready(),
+        open_unlocks={u.claim_id: u for u in unlocks if u.is_open},
+        removed_unlocks=[u for u in unlocks if u.resolution == "removed"],
+        unlockable_ids={c.id for c in batch.claims if can_unlock_paid_claim(c, batch)},
+    )
+
+
+@claims_bp.route("/payroll/<int:batch_id>/unlock-claims", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def unlock_payroll_claims(batch_id):
+    """Reopens selected Medical / Optical / Dental claims inside a paid
+    (final) payroll batch for correction -- see app/payroll_unlock.py.
+    Admin / Tax Compliance Officer only; a reason is required."""
+    batch = db.session.get(PayrollBatch, batch_id)
+    if not batch:
+        abort(404)
+    if not payroll_unlock_ready():
+        flash("Click Sync Database Schema (User Approvals page) once before unlocking paid claims.", "warning")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    if batch.status != "final":
+        flash("Only claims in a payroll batch already marked Paid can be unlocked here.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("A reason is required to unlock paid claims.", "danger")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    ids = _parse_claim_ids(request.form.getlist("claim_ids"))
+    claims = [c for c in batch.claims if c.id in set(ids)]
+    # An Optical & Dental pair filed together is unlocked together.
+    for c in list(claims):
+        sibling = _optical_dental_sibling(c)
+        if sibling and sibling.payroll_batch_id == batch.id and sibling not in claims:
+            claims.append(sibling)
+    done = unlock_paid_claims(batch, claims, reason, current_user.id)
+    if not done:
+        flash("Nothing was unlocked -- select at least one paid Medical, Optical or Dental claim.", "warning")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+    db.session.commit()
+    flash(
+        f"Unlocked claim(s) {', '.join('#' + str(c.id) for c in done)} for correction. They stay in this batch and "
+        "are back at Audited: Revert and Return to Preparer to change them, or Admin Edit for a simple fix. Once Audit "
+        "approves, they return to Paid here and any difference goes to the Adjustments tab.", "success",
+    )
+    return redirect(url_for("claims.payroll_detail", batch_id=batch.id))
+
+
+@claims_bp.route("/payroll/<int:batch_id>/reclose/<int:claim_id>", methods=["POST"])
+@login_required
+@roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def reclose_payroll_claim(batch_id, claim_id):
+    """Returns an unlocked claim that's Audited again straight to Paid in its
+    batch -- for when it turned out nothing needed changing."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim or claim.payroll_batch_id != batch_id:
+        abort(404)
+    messages = reclose_unlocked([claim], current_user.id)
+    if not messages:
+        flash("This claim isn't an unlocked claim at Audited, so it can't be returned to Paid yet.", "warning")
+        return redirect(url_for("claims.payroll_detail", batch_id=batch_id))
+    db.session.commit()
+    for m in messages:
+        flash(m, "success")
+    return redirect(url_for("claims.payroll_detail", batch_id=batch_id))
 
 
 @claims_bp.route("/payroll/<int:batch_id>/mark-paid", methods=["POST"])

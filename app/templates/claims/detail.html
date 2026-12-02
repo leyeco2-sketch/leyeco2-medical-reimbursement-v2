@@ -334,6 +334,19 @@
 {% endmacro %}
 
 {% block content %}
+{% if payroll_unlock %}
+<div class="alert alert-danger d-flex gap-2 align-items-start">
+  <i class="bi bi-unlock-fill fs-5"></i>
+  <div>
+    <strong>Unlocked for correction</strong> &mdash; this claim was already paid in
+    <a href="{{ url_for('claims.payroll_detail', batch_id=payroll_unlock.payroll_batch_id) }}">Payroll Batch #{{ payroll_unlock.payroll_batch_id }}</a>
+    ({{ payroll_unlock.paid_net|money }} to {{ payroll_unlock.employee_at_unlock.full_name if payroll_unlock.employee_at_unlock else '—' }}).
+    Reason: {{ payroll_unlock.reason }}.
+    <div class="small">It stays in that batch and can't be paid again. Once Audit approves the correction it returns to Paid there,
+      and any difference from what was paid goes to the Adjustments tab.</div>
+  </div>
+</div>
+{% endif %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="fw-bold"><i class="bi bi-file-earmark-text-fill me-2"></i>
     {% if linked_claim %}Optical &amp; Dental Claim{% else %}Claim #{{ claim.id }}{% endif %}

@@ -381,6 +381,44 @@ class ClaimExcessDecision(db.Model):
     decided_by = db.relationship("User")
 
 
+class ClaimPayrollUnlock(db.Model):
+    """One reopening of an already-PAID claim inside a final payroll batch
+    (see app/payroll_unlock.py) so it can be corrected. The claim keeps its
+    payroll_batch_id the whole time -- the batch still records what its CV
+    actually paid -- and goes back to Paid in the same batch once Audit
+    approves the correction, at which point any difference from what was
+    paid (paid_net / paid_tax, captured here at unlock) is booked as a
+    BenefitAdjustment. Separate table so the rest of the app is unaffected
+    until Sync Database Schema creates it."""
+    __tablename__ = "claim_payroll_unlocks"
+
+    RECLOSED = "reclosed"  # corrected and returned to Paid in its batch
+    REMOVED = "removed"    # deleted while unlocked: taken out of the batch, paid amount to recover
+
+    id = db.Column(db.Integer, primary_key=True)
+    claim_id = db.Column(db.Integer, db.ForeignKey("claims.id"), nullable=False, index=True)
+    payroll_batch_id = db.Column(db.Integer, db.ForeignKey("payroll_batches.id"), nullable=False, index=True)
+    employee_id_at_unlock = db.Column(db.Integer, db.ForeignKey("employees.id"), nullable=False)
+    claim_year_at_unlock = db.Column(db.Integer, nullable=False)
+    paid_net = db.Column(db.Numeric(12, 2), nullable=False)
+    paid_tax = db.Column(db.Numeric(12, 2), nullable=False)
+    reason = db.Column(db.Text, nullable=False)
+    unlocked_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    unlocked_at = db.Column(db.DateTime, default=datetime.utcnow)
+    resolution = db.Column(db.String(20), nullable=True)
+    resolved_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    resolved_at = db.Column(db.DateTime, nullable=True)
+
+    claim = db.relationship("Claim")
+    employee_at_unlock = db.relationship("Employee")
+    unlocked_by = db.relationship("User", foreign_keys=[unlocked_by_id])
+    resolved_by = db.relationship("User", foreign_keys=[resolved_by_id])
+
+    @property
+    def is_open(self):
+        return self.resolved_at is None
+
+
 class FormSignatoryCategory(str, enum.Enum):
     """The kinds of printable form that carry their own 'Checked By' /
     'Noted By' (or contextually-relabeled equivalent) signature block --

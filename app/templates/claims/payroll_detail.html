@@ -119,11 +119,50 @@
   {% endif %}
 </p>
 
+{% set can_unlock_here = batch.status == 'final' and current_user.role in ['admin', 'tax_compliance'] %}
+{% if can_unlock_here and unlockable_ids %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+  {% if unlock_ready %}
+  <button type="button" class="btn btn-sm btn-outline-danger fw-bold" id="unlockPaidBtn" data-bs-toggle="collapse" data-bs-target="#unlockPaidPanel" disabled>
+    <i class="bi bi-unlock-fill me-1"></i>Unlock selected (<span id="unlockPaidCount">0</span>)
+  </button>
+  <span class="small text-muted">Tick paid Medical, Optical or Dental claims that need correcting.</span>
+  {% else %}
+  <span class="small text-warning-emphasis"><i class="bi bi-exclamation-triangle-fill me-1"></i>To unlock paid claims for correction, click <strong>Sync Database Schema</strong> (User Approvals page) once.</span>
+  {% endif %}
+</div>
+<div class="collapse mb-3" id="unlockPaidPanel">
+  <div class="card card-body border-danger-subtle">
+    <p class="small mb-2">
+      <i class="bi bi-exclamation-triangle-fill text-danger me-1"></i>
+      The selected claims go back to <strong>Audited</strong> so they can be corrected, but they <strong>stay in this batch</strong>
+      and can't be put into another payroll, so nobody is paid twice. Correct them with <strong>Revert</strong> &rarr;
+      <strong>Return to Preparer</strong> (or <strong>Admin Edit</strong> for a simple fix). When Audit approves, they return to
+      <strong>Paid</strong> here, and any difference from what was paid goes to the <strong>Adjustments</strong> tab.
+    </p>
+    <label class="form-label small fw-bold" for="unlockPaidReason">Reason for unlocking</label>
+    <textarea class="form-control form-control-sm mb-2" id="unlockPaidReason" rows="2" form="unlockPaidForm" name="reason" required
+              placeholder="e.g. Charged to the wrong employee"></textarea>
+    <div><button type="submit" form="unlockPaidForm" class="btn btn-danger btn-sm fw-bold"
+                 onclick="return confirm('Unlock the selected paid claim(s) for correction?')"><i class="bi bi-unlock-fill me-1"></i>Unlock</button></div>
+  </div>
+</div>
+<form method="post" action="{{ url_for('claims.unlock_payroll_claims', batch_id=batch.id) }}" id="unlockPaidForm"></form>
+{% endif %}
+
 <table class="table table-bordered bg-white">
-  <thead><tr><th>Benefit</th><th>Control No.</th><th>Employee</th><th>Gross</th><th>Tax</th><th>Net Payable</th><th>Status</th><th></th></tr></thead>
+  <thead><tr>{% if can_unlock_here and unlockable_ids and unlock_ready %}<th style="width:2.5rem"></th>{% endif %}<th>Benefit</th><th>Control No.</th><th>Employee</th><th>Gross</th><th>Tax</th><th>Net Payable</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for c in entries %}
-    <tr>
+    {% set unlock = open_unlocks.get(c.first.id) %}
+    <tr class="{{ 'table-warning' if unlock else '' }}">
+      {% if can_unlock_here and unlockable_ids and unlock_ready %}
+      <td class="text-center">
+        {% if not c.is_group and c.first.id in unlockable_ids %}
+        <input type="checkbox" class="form-check-input unlock-paid-check" name="claim_ids" value="{{ c.first.id }}" form="unlockPaidForm" aria-label="Select claim {{ c.form_number or c.first.id }}">
+        {% endif %}
+      </td>
+      {% endif %}
       <td>{{ c.benefit_type_enum.value.replace('_',' ').title() }}{% if c.is_group %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
       <td>{{ c.form_number or '—' }}</td>
       <td>{{ c.employee_display }}</td>
@@ -135,9 +174,23 @@
         <div class="small text-muted">(net {{ c.net_reimbursable|money }} less {{ c.cash_advance_drawn_total|money }} cash advance)</div>
         {% endif %}
       </td>
-      <td><span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-secondary' }}">{{ c.status }}</span></td>
+      <td>
+        <span class="badge {{ 'bg-warning text-dark' if c.status == 'mixed' else 'bg-secondary' }}">{{ c.status }}</span>
+        {% if unlock %}
+        <div class="mt-1"><span class="badge text-bg-danger"><i class="bi bi-unlock-fill"></i> Unlocked &ndash; being corrected</span></div>
+        <div class="small text-muted">Paid {{ unlock.paid_net|money }} on this CV &middot; {{ unlock.reason }}</div>
+        {% endif %}
+      </td>
       <td class="text-nowrap">
         <a class="btn btn-outline-primary btn-sm" href="{{ url_for('claims.detail', claim_id=c.first.id) }}">View</a>
+        {% if unlock and c.status == 'audited' and current_user.role in ['admin', 'tax_compliance'] %}
+        <form method="post" action="{{ url_for('claims.reclose_payroll_claim', batch_id=batch.id, claim_id=c.first.id) }}" class="d-inline"
+              onsubmit="return confirm('Return this claim to Paid in this batch as it is now? Any difference from what was paid goes to the Adjustments tab.')">
+          <button class="btn btn-outline-success btn-sm fw-bold" title="Use this if nothing needed changing, or after an Admin Edit">
+            <i class="bi bi-lock-fill"></i> Return to Paid
+          </button>
+        </form>
+        {% endif %}
         {% if c.status == 'payroll_generated' and current_user.role in ['audit', 'payroll', 'admin', 'tax_compliance'] %}
           {% if c.is_recurring_batch %}
           <span class="text-muted small d-block mt-1" title="Spans multiple employees -- revert each claim individually from its own page.">Revert from Claim page</span>
@@ -156,6 +209,41 @@
   {% endfor %}
   </tbody>
 </table>
+
+{% if removed_unlocks %}
+<h6 class="fw-bold mt-4"><i class="bi bi-x-octagon me-1"></i>Removed from this batch after payment</h6>
+<p class="small text-muted mb-1">Deleted while unlocked for correction. They were paid on this batch's CV; what was paid is an adjustment to recover (Adjustments tab).</p>
+<table class="table table-bordered table-sm bg-white">
+  <thead><tr><th>Claim</th><th>Employee (paid to)</th><th class="text-end">Paid on this CV</th><th>Reason unlocked</th><th>Removed</th></tr></thead>
+  <tbody>
+  {% for u in removed_unlocks %}
+    <tr>
+      <td><a href="{{ url_for('claims.detail', claim_id=u.claim_id) }}">{{ u.claim.form_number or ('#' ~ u.claim_id) }}</a></td>
+      <td>{{ u.employee_at_unlock.full_name if u.employee_at_unlock else '—' }}</td>
+      <td class="text-end">{{ u.paid_net|money }}</td>
+      <td>{{ u.reason }}</td>
+      <td>{{ u.resolved_at.strftime('%Y-%m-%d') if u.resolved_at else '' }}{% if u.resolved_by %} by {{ u.resolved_by.full_name }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<script>
+(function () {
+  var btn = document.getElementById('unlockPaidBtn');
+  var count = document.getElementById('unlockPaidCount');
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.unlock-paid-check'));
+  if (!btn || !checks.length) return;
+  function sync() {
+    var n = checks.filter(function (c) { return c.checked; }).length;
+    count.textContent = n;
+    btn.disabled = n === 0;
+  }
+  checks.forEach(function (c) { c.addEventListener('change', sync); });
+  sync();
+})();
+</script>
 {% endblock %}
 
 {# submitWithReason() is defined once, globally, in base.html #}

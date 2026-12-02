@@ -1103,6 +1103,7 @@
               <span class="text-end">
                 <span class="small text-muted">Advance {{ advance.amount|money }} &middot; Charged {{ advance.charged_total|money }}</span>
                 <span class="badge bg-{{ 'success' if advance.remaining_balance > 0 else 'secondary' }} ms-2">Remaining {{ advance.remaining_balance|money }}</span>
+                {% if advance.tax_ceiling_shortfall > 0 %}<span class="badge text-bg-danger ms-1" title="A claim charged here was capped by the ceiling">Capped {{ advance.tax_ceiling_shortfall|money }}</span>{% endif %}
                 {% if advance.status == 'pending_liquidation' %}
                 <span class="badge bg-warning text-dark ms-1">Pending Liquidation</span>
                 {% elif advance.status == 'liquidated' %}
@@ -1318,6 +1319,9 @@
                     {{ charge.amount|money }}
                     {% if mismatch %}
                     <div class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle-fill"></i> Claim total is now {{ c.invoice_amount|money }}</div>
+                    {% endif %}
+                    {% if not c.is_cancelled and c.cash_adjustment is not none and c.cash_adjustment < 0 %}
+                    <div class="small text-danger"><i class="bi bi-scissors"></i> Capped by the ceiling: entitled to {{ c.net_reimbursable|money }}, {{ (-c.cash_adjustment)|money }} recoverable</div>
                     {% endif %}
                   </td>
                   <td><span class="badge {{ 'bg-danger' if c.is_cancelled else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td>

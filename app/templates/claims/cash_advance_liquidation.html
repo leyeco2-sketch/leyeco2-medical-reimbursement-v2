@@ -118,6 +118,12 @@
           <th class="text-start">
             Tax/Ceiling Adjustment Recoverable
             <div class="small text-muted fw-normal">Claim(s) charged here were later capped by the ceiling -- the cash advance already paid the full hospital bill, but the employee's final net entitlement came in lower.</div>
+            {% for r in advance.tax_ceiling_shortfall_breakdown %}
+            <div class="small fw-normal">
+              &bull; <strong>{{ r.claim.employee.full_name }}</strong> ({{ r.claim.form_number or ('#' ~ r.claim.id) }}): paid {{ r.drawn|money }},
+              entitled to {{ r.entitled|money }} &rarr; recoverable <strong>{{ r.recoverable|money }}</strong>
+            </div>
+            {% endfor %}
           </th>
           <td>{{ tax_ceiling_shortfall|money }}</td>
         </tr>

@@ -1467,6 +1467,27 @@ class CashAdvance(db.Model):
         return shortfall.quantize(Decimal("0.01"))
 
     @property
+    def tax_ceiling_shortfall_breakdown(self):
+        """Which claim(s) make up tax_ceiling_shortfall: one dict per capped
+        claim -- claim, drawn (from this CV), entitled (its net
+        reimbursable, this CV's share), recoverable (this CV's share of the
+        gap) -- so the liquidation form can say whose benefit was capped."""
+        rows = []
+        for charge in self.active_charges:
+            claim = charge.claim
+            if claim.cash_adjustment is not None and claim.cash_adjustment < 0:
+                drawn_total = claim.cash_advance_drawn_total
+                share = (charge.amount / drawn_total) if drawn_total else Decimal("0")
+                recoverable = (Decimal(str(-claim.cash_adjustment)) * share).quantize(Decimal("0.01"))
+                rows.append({
+                    "claim": claim,
+                    "drawn": Decimal(str(charge.amount)),
+                    "entitled": (Decimal(str(charge.amount)) - recoverable).quantize(Decimal("0.01")),
+                    "recoverable": recoverable,
+                })
+        return rows
+
+    @property
     def total_recoverable(self):
         """Total amount the requestor must physically return -- unused
         balance (never charged to any claim) plus any tax_ceiling_shortfall.

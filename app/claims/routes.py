@@ -4985,6 +4985,36 @@ def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
     return [("cash_advance_charges", "none", cv_summary)], None
 
 
+EXCESS_EDITABLE_TYPES = (BenefitType.MEDICAL.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
+
+
+def _excess_edit_context(claim):
+    """What Admin Edit needs to offer the Amount Reimbursed choice (allowed
+    amount / in full / another amount) on an existing Medical, Optical or
+    Dental claim -- only while Settings -> Claims Beyond Ceiling is on for
+    the claim's benefit year."""
+    on = claim.benefit_type in EXCESS_EDITABLE_TYPES and excess_allowed(claim.effective_ceiling_year)
+    decision = excess_decision_for(claim.id)
+    return {
+        "excess_edit_on": on,
+        "excess_custom_supported": excess_custom_amount_supported() if on else False,
+        "excess_current": decision.decision if decision else ClaimExcessDecision.ALLOWED,
+        "excess_current_amount": getattr(decision, "custom_amount", None) if decision else None,
+        "excess_full_amount": _claim_full_amount(claim),
+    }
+
+
+def _claim_full_amount(claim):
+    """The whole claim in the same terms the Amount Reimbursed choice uses:
+    the net claim for Medical (amount_claimed is grossed up at entry), the
+    tax-inclusive amount claimed for Optical/Dental."""
+    amount = Decimal(str(claim.amount_claimed or 0))
+    if claim.benefit_type == BenefitType.MEDICAL.value:
+        rate = Decimal(str(claim.employee.tax_rate or 0))
+        return (amount / (Decimal("1") + rate)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return amount
+
+
 @claims_bp.route("/<int:claim_id>/admin-edit", methods=["GET", "POST"])
 @login_required
 @roles_required(
@@ -5026,14 +5056,14 @@ def admin_edit(claim_id):
         year_error = _validate_claim_year(form.benefit_type.data, form.claim_year.data)
         if year_error:
             flash(year_error, "danger")
-            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
 
         old_effective_year = claim.effective_ceiling_year
         original_benefit_type = claim.benefit_type
         changes = _apply_corrections(claim, form, current_user.id, include_original_fields=True)
         if changes is None:
             flash("A reason is required when you change any claim information.", "danger")
-            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+            return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
 
         # Table of Claims / prescription charges are variable-length row
         # data, not fixed WTForms fields, so they're parsed and corrected
@@ -5045,7 +5075,7 @@ def admin_edit(claim_id):
             row_changes, error = _apply_hospital_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
             changes = changes + row_changes
 
             # Reads claim.invoice_amount, so it runs AFTER the Table of
@@ -5055,13 +5085,13 @@ def admin_edit(claim_id):
             ca_changes, ca_error = _apply_hospital_cash_advance_draw(claim, current_user.id, form.correction_reason.data)
             if ca_error:
                 flash(ca_error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
             changes = changes + ca_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
                 flash(error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
             changes = changes + row_changes
         elif (
             original_benefit_type in (BenefitType.OPTICAL.value, BenefitType.DENTAL.value)
@@ -5070,8 +5100,50 @@ def admin_edit(claim_id):
             row_changes, error = _apply_optical_dental_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
                 flash(error, "danger")
-                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+                return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
             changes = changes + row_changes
+
+        # Amount Reimbursed (Settings -> Claims Beyond Ceiling on for this
+        # year): allowed amount / in full / another amount. Recorded before
+        # the recalculation below so the new figures follow it.
+        excess_ctx = _excess_edit_context(claim)
+        choice = (request.form.get("excess_choice") or "").strip()
+        if excess_ctx["excess_edit_on"] and choice in (
+            ClaimExcessDecision.ALLOWED, ClaimExcessDecision.FULL, ClaimExcessDecision.CUSTOM,
+        ):
+            custom = None
+            if choice == ClaimExcessDecision.CUSTOM:
+                if not excess_ctx["excess_custom_supported"]:
+                    flash("Click Sync Database Schema (User Approvals page) once before entering another amount.", "danger")
+                    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **excess_ctx)
+                try:
+                    custom = Decimal((request.form.get("excess_custom_amount") or "").replace(",", "").strip())
+                except InvalidOperation:
+                    custom = None
+                full_amount = excess_ctx["excess_full_amount"]
+                if custom is None or not custom.is_finite() or custom < 0 or custom > full_amount:
+                    flash(f"Enter an amount reimbursed from 0.00 up to {full_amount:,.2f} (the amount claimed).", "danger")
+                    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **excess_ctx)
+                custom = custom.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            current_amount = excess_ctx["excess_current_amount"]
+            changed = choice != excess_ctx["excess_current"] or (
+                choice == ClaimExcessDecision.CUSTOM and (current_amount is None or Decimal(str(current_amount)) != custom)
+            )
+            if changed:
+                reason_text = (form.correction_reason.data or "").strip()
+                if not reason_text:
+                    flash("A reason is required when you change the amount reimbursed.", "danger")
+                    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **excess_ctx)
+                labels = {ClaimExcessDecision.ALLOWED: "allowed amount only", ClaimExcessDecision.FULL: "reimbursed in full"}
+                old_label = labels.get(excess_ctx["excess_current"]) or f"other amount {Decimal(str(current_amount or 0)):,.2f}"
+                new_label = labels.get(choice) or f"other amount {custom:,.2f}"
+                db.session.add(ClaimCorrection(
+                    claim_id=claim.id, field_changed="amount_reimbursed",
+                    old_value=old_label, new_value=new_label, reason=reason_text, corrected_by_id=current_user.id,
+                ))
+                record_excess_decision(claim, choice, current_user.id, custom_amount=custom)
+                db.session.flush()
+                changes = changes + [("amount_reimbursed", old_label, new_label)]
 
         if BenefitType(claim.benefit_type) not in (BenefitType.MEDICAL_ALLOWANCE, BenefitType.HMO_PREMIUM):
             claim.has_requisition_voucher = form.has_requisition_voucher.data
@@ -5116,7 +5188,7 @@ def admin_edit(claim_id):
             flash(m, "info")
         return redirect(url_for("claims.detail", claim_id=claim.id))
 
-    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances)
+    return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
 
 
 @claims_bp.route("/payroll/generate", methods=["POST"])

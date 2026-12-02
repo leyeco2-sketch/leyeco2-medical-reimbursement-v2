@@ -333,6 +333,54 @@
       </div>
       {% endif %}
 
+      {% if excess_edit_on %}
+      {% set snap = claim.tax_snapshot or {} %}
+      <div class="card mb-3 border-warning">
+        <div class="card-body">
+          <h6 class="fw-bold mb-1"><i class="bi bi-cash-stack me-1"></i>Amount Reimbursed</h6>
+          <p class="small text-muted mb-2">
+            Claims beyond the ceiling are allowed for {{ claim.effective_ceiling_year }}. Choose what was actually reimbursed
+            to {{ claim.employee.full_name }} for this claim of <strong>{{ excess_full_amount|money }}</strong>{{ ' (before tax is deducted)' if claim.benefit_type in ['optical', 'dental'] else ' (tax is added on top)' }}.
+            The Computation below updates when you Save. Changing this needs a reason.
+          </p>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="excess_choice" id="excessChoiceAllowed" value="allowed" {{ 'checked' if excess_current == 'allowed' else '' }}>
+            <label class="form-check-label" for="excessChoiceAllowed"><strong>Allowed amount only</strong> &mdash; capped at what's left of the ceiling</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="excess_choice" id="excessChoiceFull" value="full" {{ 'checked' if excess_current == 'full' else '' }}>
+            <label class="form-check-label" for="excessChoiceFull"><strong>In full</strong> &mdash; {{ excess_full_amount|money }}, the excess taxed like the rest of the claim</label>
+          </div>
+          {% if excess_custom_supported %}
+          <div class="form-check d-flex flex-wrap align-items-center gap-2">
+            <input class="form-check-input" type="radio" name="excess_choice" id="excessChoiceCustom" value="custom" {{ 'checked' if excess_current == 'custom' else '' }}>
+            <label class="form-check-label" for="excessChoiceCustom"><strong>Another amount</strong></label>
+            <div class="input-group input-group-sm" style="max-width: 220px;">
+              <span class="input-group-text">&#8369;</span>
+              <input type="text" inputmode="decimal" class="form-control text-end" name="excess_custom_amount" id="excessCustomAmount"
+                     value="{{ '%.2f'|format(excess_current_amount|float) if excess_current_amount is not none else '' }}" placeholder="0.00">
+            </div>
+            <span class="small text-muted">0.00 to {{ excess_full_amount|money }}</span>
+          </div>
+          {% else %}
+          <div class="small text-warning-emphasis mt-1"><i class="bi bi-info-circle me-1"></i>To enter another amount, click <strong>Sync Database Schema</strong> (User Approvals page) once.</div>
+          {% endif %}
+          <div class="small mt-2">
+            Currently reimbursed: <strong>{{ (snap.get('net_reimbursable') or 0)|money }}</strong>
+            {% if snap.get('excess_over_ceiling') %} &middot; not reimbursed: {{ snap.get('excess_over_ceiling')|money }}{% endif %}
+            {% if snap.get('excess_reimbursed') %} &middot; beyond the ceiling: {{ snap.get('excess_reimbursed')|money }}{% endif %}
+          </div>
+        </div>
+      </div>
+      <script>
+      (function () {
+        var amt = document.getElementById('excessCustomAmount');
+        var radio = document.getElementById('excessChoiceCustom');
+        if (amt && radio) amt.addEventListener('focus', function () { radio.checked = true; });
+      })();
+      </script>
+      {% endif %}
+
       {% if claim.tax_snapshot %}
       <div class="card mb-3">
         <div class="card-body">

@@ -349,6 +349,37 @@ def _build_employee_benefit_matrix(year, month, selection):
     return active_types, employee_rows, grand_total, config, shared_ceiling
 
 
+def _claim_adjustment_figures(claim, overrides):
+    """(amount_claimed, ceiling_allowed, reimbursed, excess, under) for one
+    claim, in the claim's own terms (net for Medical/Hospital/HMO, before
+    tax for Optical/Dental/Medical Allowance), from its tax_snapshot:
+    excess = reimbursed beyond what the ceiling allowed; under = what the
+    ceiling allowed but wasn't reimbursed. A claim simply capped at its
+    ceiling has neither. Shared by the Adjustments & Excess report and the
+    Benefit Summary (2026 Version)."""
+    snap = claim.tax_snapshot or {}
+    bt = claim.benefit_type
+    net_types = (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value, BenefitType.HMO_PREMIUM.value)
+    if bt in net_types:
+        paid = snap.get("net_reimbursable") or 0.0
+        claimed = paid + (snap.get("excess_over_ceiling") or 0.0)
+    else:
+        paid = snap.get("allowable_claim") or 0.0
+        claimed = snap.get("gross_claimed") or 0.0
+    excess = snap.get("excess_reimbursed") or 0.0
+    if "ceiling_allowed" in snap:
+        allowed = snap.get("ceiling_allowed") or 0.0
+        under = snap.get("under_reimbursed") or 0.0
+    else:
+        # Figures saved before ceiling_allowed was recorded: rebuild it.
+        allowed = paid - excess
+        under = 0.0
+        if claim.id in overrides and bt not in net_types and snap.get("ceiling_available_before") is not None:
+            allowed = min(claimed, snap["ceiling_available_before"])
+            under = max(allowed - paid, 0.0)
+    return claimed, allowed, paid, excess, under
+
+
 # ---------------------------------------------------------------------------
 # Benefit Summary Report -- 2026 Version. Same claims and figures as the
 # Benefit Summary Report (each claim's own frozen tax_snapshot), laid out in
@@ -393,6 +424,10 @@ SUMMARY_2026_GROUPS = [
         ("shared_ceiling", "Total Ceiling"),
         ("remaining_with_tax", "Remaining Balance Including Tax"),
         ("remaining_net_of_tax", "Remaining Balance Without Tax"),
+    ]),
+    ("Adjustments", [
+        ("excess_benefit", "Excess Benefit"),
+        ("reimbursable_benefit", "Reimbursable Benefit"),
     ]),
     ("__month__", [
         ("month_benefit", "Total Benefit Claimed"),
@@ -456,11 +491,13 @@ def _build_benefit_summary_2026(year, month, selection):
     def consumed(snap):
         return snap.get("ceiling_consumed", snap.get("allowable_claim", 0.0)) or 0.0
 
+    from app.excess import reimbursement_overrides
     rows = []
     for employee in employees:
         v = {key: 0.0 for key in SUMMARY_2026_KEYS}
         active = [c for c in employee.claims
                   if c.status != ClaimStatus.CANCELLED.value and not c.is_chargeable_to_office]
+        overrides_by_claim = reimbursement_overrides([c.id for c in active])
         # The de minimis pool follows the year a claim was FILED in (see
         # app/tax.py) and counts every live claim, whatever the selection.
         pool_used = sum(Decimal(str((c.tax_snapshot or {}).get("nontaxable_portion", 0) or 0))
@@ -472,6 +509,12 @@ def _build_benefit_summary_2026(year, month, selection):
             bt = c.benefit_type
             tax = snap.get("tax_amount", 0.0) or 0.0
             net = snap.get("net_reimbursable", 0.0) or 0.0
+            # Excess Benefit = reimbursed beyond the ceiling; Reimbursable
+            # Benefit = allowed by the ceiling but not reimbursed (still due
+            # to the employee). Same rules as the Adjustments & Excess report.
+            _cl, _al, _pd, c_excess, c_under = _claim_adjustment_figures(c, overrides_by_claim)
+            v["excess_benefit"] += c_excess
+            v["reimbursable_benefit"] += c_under
             if bt in (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
                 claimed = consumed(snap)
                 if c.is_prior_year_charge:
@@ -585,25 +628,7 @@ def _build_adjustments_and_excess_report(year):
         if not snap or claim.is_chargeable_to_office:
             continue
         bt = claim.benefit_type
-        net_types = (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value, BenefitType.HMO_PREMIUM.value)
-        if bt in net_types:
-            paid = snap.get("net_reimbursable") or 0.0
-            claimed = paid + (snap.get("excess_over_ceiling") or 0.0)
-        else:
-            paid = snap.get("allowable_claim") or 0.0
-            claimed = snap.get("gross_claimed") or 0.0
-        excess = snap.get("excess_reimbursed") or 0.0
-        if "ceiling_allowed" in snap:
-            allowed = snap.get("ceiling_allowed") or 0.0
-            under = snap.get("under_reimbursed") or 0.0
-        else:
-            # Figures computed before ceiling_allowed was recorded: rebuild
-            # it from what the snapshot does hold.
-            allowed = paid - excess
-            under = 0.0
-            if claim.id in overrides and bt not in net_types and snap.get("ceiling_available_before") is not None:
-                allowed = min(claimed, snap["ceiling_available_before"])
-                under = max(allowed - paid, 0.0)
+        claimed, allowed, paid, excess, under = _claim_adjustment_figures(claim, overrides)
         if excess <= 0.004 and under <= 0.004:
             continue
         rate = float(claim.employee.tax_rate or 0) if claim.employee else 0.0

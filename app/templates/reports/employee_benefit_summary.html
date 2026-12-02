@@ -35,7 +35,6 @@
   <div class="col-auto">
     <label class="form-label mb-0">Report</label>
     <select name="report_type" id="reportTypeSelect" class="form-select form-select-sm" style="width:auto">
-      <option value="summary" {{ 'selected' if report_type == 'summary' else '' }}>Benefit Summary Report</option>
       <option value="summary_2026" {{ 'selected' if report_type == 'summary_2026' else '' }}>Benefit Summary Report (2026 Version)</option>
       <option value="activity" {{ 'selected' if report_type == 'activity' else '' }}>Benefit Activity Report</option>
       <option value="all" {{ 'selected' if report_type == 'all' else '' }}>Paid &amp; Unpaid Claims Report</option>
@@ -82,7 +81,7 @@
   {% if report_type == 'summary' %}
   For month/year-to-date activity, switch Report above to Benefit Activity.
   {% elif report_type == 'activity' %}
-  For the per-type claimed/tax snapshot, switch Report above to Benefit Summary.
+  For the per-type claimed/tax snapshot, switch Report above to Benefit Summary (2026 Version).
   {% endif %}
   {% if report_type in ('summary', 'activity') %}
   To include unpaid claims, tick Unpaid in Claims to Include above; to see paid and unpaid presented separately,

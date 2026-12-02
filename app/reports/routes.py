@@ -782,7 +782,9 @@ REPORT_TYPE_DESCRIPTIONS = {
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
 def employee_benefit_summary():
-    return _render_benefit_hub("summary")
+    # The old Benefit Summary Report was retired in favour of the 2026
+    # Version -- this URL (and any old link or bookmark to it) opens that.
+    return _render_benefit_hub("summary_2026")
 
 
 @reports_bp.route("/paid-and-unpaid")
@@ -807,8 +809,11 @@ def _render_benefit_hub(default_report_type):
     is_admin_or_tco = current_user.role in (Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
     report_type = request.args.get("report_type", default_report_type)
     selection = _report_selection()
-    if report_type not in REPORT_TYPES or (report_type == "adjustments" and not is_admin_or_tco):
-        report_type = "summary"
+    # "summary" (the retired original Benefit Summary Report) and anything
+    # unknown fall back to the 2026 Version.
+    if (report_type not in REPORT_TYPES or report_type == "summary"
+            or (report_type == "adjustments" and not is_admin_or_tco)):
+        report_type = "summary_2026"
 
     context = {
         "report_type": report_type, "report_types": REPORT_TYPES,

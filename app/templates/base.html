@@ -18,7 +18,6 @@
   ('dashboard.index', url_for('dashboard.index'), 'bi-speedometer2', 'Dashboard', true),
 ] %}
 {% set report_nav_items = [
-  ('reports.employee_benefit_summary', url_for('reports.employee_benefit_summary'), 'bi-bar-chart-fill', 'Benefit Summary Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.benefit_summary_2026', url_for('reports.benefit_summary_2026'), 'bi-table', 'Benefit Summary (2026 Version)', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.employee_benefit_activity', url_for('reports.employee_benefit_activity'), 'bi-graph-up', 'Benefit Activity Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
   ('reports.paid_and_unpaid', url_for('reports.paid_and_unpaid'), 'bi-cash-stack', 'Paid & Unpaid Claims Report', current_user.role in ('audit', 'payroll', 'admin', 'tax_compliance')),
@@ -203,7 +202,9 @@
               {% for endpoint_prefix, href, icon, label, visible in report_nav_items %}
               {% if visible %}
               <li class="nav-item">
-                <a class="nav-link {{ 'active' if request.endpoint and request.endpoint.startswith(endpoint_prefix) }}" href="{{ href }}">
+                {# The old Benefit Summary URL now opens the 2026 Version, so highlight that entry there too. #}
+                {% set opened_as_2026 = endpoint_prefix == 'reports.benefit_summary_2026' and request.endpoint == 'reports.employee_benefit_summary' and report_type|default('') == 'summary_2026' %}
+                <a class="nav-link {{ 'active' if (request.endpoint and request.endpoint.startswith(endpoint_prefix)) or opened_as_2026 }}" href="{{ href }}">
                   <i class="bi {{ icon }} me-1"></i>{{ label }}
                 </a>
               </li>

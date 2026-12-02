@@ -26,7 +26,7 @@
     <thead>
       <tr class="text-center">
         <th>Employee</th><th>Benefit Type</th><th>Control No.</th>
-        <th>Gross Claimed</th><th>Net Reimbursable</th><th>Excess Over Ceiling</th><th>Status</th>
+        <th>Gross Claimed</th><th>Net Reimbursable</th><th>Excess Over Ceiling</th><th>Excess Reimbursed</th><th>Tax on Excess Reimbursed</th><th>Excess Not Reimbursed</th><th>Status</th>
       </tr>
     </thead>
     <tbody>
@@ -38,14 +38,20 @@
         <td class="text-end">{{ row.gross_claimed|money }}</td>
         <td class="text-end">{{ row.net_reimbursable|money }}</td>
         <td class="text-end">{{ row.excess_over_ceiling|money }}</td>
+        <td class="text-end">{{ row.excess_reimbursed|money if row.excess_reimbursed else '—' }}</td>
+        <td class="text-end">{{ row.excess_tax|money if row.excess_tax else '—' }}</td>
+        <td class="text-end">{{ row.excess_not_reimbursed|money if row.excess_not_reimbursed else '—' }}</td>
         <td>{{ row.status_label }}</td>
       </tr>
     {% endfor %}
     </tbody>
     <tfoot>
       <tr class="fw-bold table-active">
-        <td colspan="5">TOTAL EXCESS</td>
-        <td class="text-end">{{ excess_total|money }}</td>
+        <td colspan="5">TOTAL</td>
+        <td class="text-end">{{ excess_totals.excess|money }}</td>
+        <td class="text-end">{{ excess_totals.reimbursed|money }}</td>
+        <td class="text-end">{{ excess_totals.tax|money }}</td>
+        <td class="text-end">{{ excess_totals.not_reimbursed|money }}</td>
         <td></td>
       </tr>
     </tfoot>

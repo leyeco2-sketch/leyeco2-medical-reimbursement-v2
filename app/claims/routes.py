@@ -942,6 +942,13 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         # alternative (reopen Checker/Audit, or revert + return to the
         # Preparer) for everything still correctable directly.
         context["detected_gaps"] = detect_all_adjustment_gaps(exclude_pairs=already_booked_pairs)
+        # Every claim that went over its ceiling this year -- reimbursed
+        # beyond it (with the tax on that excess) or not -- same rows as the
+        # Adjustments & Excess report (app/reports/routes.py).
+        from app.reports.routes import _build_adjustments_and_excess_report
+        excess_year = request.args.get("excess_year", type=int) or current_year()
+        excess_claims, excess_totals, _adjs, _adj_totals = _build_adjustments_and_excess_report(excess_year)
+        context.update(excess_claims=excess_claims, excess_totals=excess_totals, excess_year=excess_year)
         context["pending_adjustments"] = BenefitAdjustment.query.options(
             joinedload(BenefitAdjustment.employee)
         ).filter_by(status=AdjustmentStatus.PENDING.value).order_by(BenefitAdjustment.created_at).all()

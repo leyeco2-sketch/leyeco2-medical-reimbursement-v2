@@ -1581,6 +1581,17 @@
       </tbody>
     </table>
     {% endif %}
+
+    {% with year=excess_year %}
+    <form method="get" class="d-flex align-items-center gap-2 mt-4 mb-n2">
+      <input type="hidden" name="tab" value="adjustments">
+      <label class="small text-muted mb-0" for="excessYearInput">Excess claims for year</label>
+      <input type="number" name="excess_year" id="excessYearInput" class="form-control form-control-sm" style="width:100px" value="{{ excess_year }}">
+      <button class="btn btn-sm btn-outline-secondary">Show</button>
+      <a class="small ms-2" href="{{ url_for('reports.adjustments_and_excess', year=excess_year) }}">Full Adjustments &amp; Excess report &rarr;</a>
+    </form>
+    {% include "reports/_excess_claims_table.html" %}
+    {% endwith %}
   </div>
   {% endif %}
 

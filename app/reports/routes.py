@@ -539,7 +539,8 @@ def _build_adjustments_and_excess_report(year):
     same picture: not just which claims still have open gaps, but what's
     already been recorded to close them.
 
-    Returns (excess_claims, excess_total, adjustments, adjustment_totals).
+    Returns (excess_claims, excess_totals, adjustments, adjustment_totals) -- excess_totals sums
+    excess / reimbursed / tax / not_reimbursed across excess_claims.
     """
     # claim_year (the benefit year the claim is charged against, i.e.
     # effective_ceiling_year), not reporting_year (filing date) -- excess_over_ceiling
@@ -562,17 +563,39 @@ def _build_adjustments_and_excess_report(year):
         ).all():
             adjustments_by_claim.setdefault(a.claim_id, []).append(a)
 
+    # Claims whose Preparer/Admin chose to reimburse beyond the ceiling
+    # (Settings -> Claims Beyond Ceiling): {claim_id: None = in full,
+    # amount = another amount}. See app/excess.py.
+    from app.excess import reimbursement_overrides
+    overrides = reimbursement_overrides(claim_ids)
+
     excess_claims = []
     excess_total = 0.0
+    excess_totals = {"excess": 0.0, "reimbursed": 0.0, "tax": 0.0, "not_reimbursed": 0.0}
     for claim in year_claims:
         snap = claim.tax_snapshot or {}
-        excess = snap.get("excess_over_ceiling") or 0.0
-        if excess <= 0:
+        not_reimbursed = snap.get("excess_over_ceiling") or 0.0
+        reimbursed = snap.get("excess_reimbursed") or 0.0
+        excess = not_reimbursed + reimbursed
+        if excess <= 0.004:
             continue
+        # The excess is the last slice of the claim to be reimbursed, so
+        # whatever of it isn't covered by the de minimis pool is taxable:
+        # tax on it = the taxable part of the claim, up to the excess
+        # reimbursed, at the employee's rate.
+        rate = float(claim.employee.tax_rate or 0) if claim.employee else 0.0
+        taxable = snap.get("taxable_portion") or 0.0
+        excess_tax = round(min(reimbursed, taxable) * rate, 2) if reimbursed > 0 else 0.0
         claim_adjustments = adjustments_by_claim.get(claim.id, [])
         cash_adj = next((a for a in claim_adjustments if not a.is_tax_only), None)
         tax_only_adj = next((a for a in claim_adjustments if a.is_tax_only), None)
-        if cash_adj:
+        if reimbursed > 0 and claim.id in overrides:
+            if overrides[claim.id] is None:
+                status_label = "Excess Reimbursed in Full"
+            else:
+                status_label = "Excess Partly Reimbursed (Other Amount)"
+            status_class = "info"
+        elif cash_adj:
             status_label = f"Reimbursed ({cash_adj.display_status})"
             status_class = "good"
         elif tax_only_adj:
@@ -588,10 +611,17 @@ def _build_adjustments_and_excess_report(year):
             "gross_claimed": snap.get("gross_claimed") or 0.0,
             "net_reimbursable": snap.get("net_reimbursable") or 0.0,
             "excess_over_ceiling": excess,
+            "excess_reimbursed": reimbursed,
+            "excess_tax": excess_tax,
+            "excess_not_reimbursed": not_reimbursed,
             "status_label": status_label,
             "status_class": status_class,
         })
         excess_total += excess
+        excess_totals["excess"] += excess
+        excess_totals["reimbursed"] += reimbursed
+        excess_totals["tax"] += excess_tax
+        excess_totals["not_reimbursed"] += not_reimbursed
     excess_claims.sort(key=lambda r: (r["employee"].surname, r["employee"].first_name))
 
     adjustments = (
@@ -607,7 +637,8 @@ def _build_adjustments_and_excess_report(year):
         "cancelled_count": sum(1 for a in adjustments if a.status == AdjustmentStatus.CANCELLED.value),
     }
 
-    return excess_claims, excess_total, adjustments, adjustment_totals
+    excess_totals = {k: round(v, 2) for k, v in excess_totals.items()}
+    return excess_claims, excess_totals, adjustments, adjustment_totals
 
 
 @reports_bp.route("/audit-trail")
@@ -756,9 +787,9 @@ def _render_benefit_hub(default_report_type):
         context.update(config=config, rows_2026=rows_2026, totals_2026=totals_2026,
                        groups_2026=_summary_2026_groups(month))
     elif report_type == "adjustments":
-        excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+        excess_claims, excess_totals, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
         context.update(
-            excess_claims=excess_claims, excess_total=excess_total,
+            excess_claims=excess_claims, excess_totals=excess_totals,
             adjustments=adjustments, adjustment_totals=adjustment_totals,
         )
     else:
@@ -1107,10 +1138,10 @@ def adjustments_and_excess():
     whether that excess was ever actually reimbursed or tax-corrected, plus
     every Adjustment entry booked for the year, cash and tax-only alike."""
     year = request.args.get("year", type=int) or current_year()
-    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+    excess_claims, excess_totals, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
     return render_template(
         "reports/adjustments_and_excess.html",
-        year=year, excess_claims=excess_claims, excess_total=excess_total,
+        year=year, excess_claims=excess_claims, excess_totals=excess_totals,
         adjustments=adjustments, adjustment_totals=adjustment_totals,
     )
 
@@ -1120,11 +1151,11 @@ def adjustments_and_excess():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def adjustments_and_excess_print():
     year = request.args.get("year", type=int) or current_year()
-    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+    excess_claims, excess_totals, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
     return render_template(
         "reports/adjustments_and_excess_print.html",
-        year=year, excess_claims=excess_claims, excess_total=excess_total,
+        year=year, excess_claims=excess_claims, excess_totals=excess_totals,
         adjustments=adjustments, adjustment_totals=adjustment_totals, signatories=signatories,
     )
 
@@ -1134,7 +1165,7 @@ def adjustments_and_excess_print():
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
 def adjustments_and_excess_csv():
     year = request.args.get("year", type=int) or current_year()
-    excess_claims, excess_total, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
+    excess_claims, excess_totals, adjustments, adjustment_totals = _build_adjustments_and_excess_report(year)
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -1142,14 +1173,18 @@ def adjustments_and_excess_csv():
     writer.writerow([f"EXCESS OVER CEILING CLAIMS -- {year}"])
     writer.writerow([
         "Employee", "Benefit Type", "Control No.", "Gross Claimed", "Net Reimbursable",
-        "Excess Over Ceiling", "Status",
+        "Excess Over Ceiling", "Excess Reimbursed", "Tax on Excess Reimbursed", "Excess Not Reimbursed", "Status",
     ])
     for row in excess_claims:
         writer.writerow([
             row["employee"].full_name, row["benefit_label"], row["claim"].form_number or "",
-            row["gross_claimed"], row["net_reimbursable"], row["excess_over_ceiling"], row["status_label"],
+            row["gross_claimed"], row["net_reimbursable"], row["excess_over_ceiling"],
+            row["excess_reimbursed"], row["excess_tax"], row["excess_not_reimbursed"], row["status_label"],
         ])
-    writer.writerow(["", "", "", "", "TOTAL EXCESS", excess_total, ""])
+    writer.writerow([
+        "", "", "", "", "TOTAL", excess_totals["excess"], excess_totals["reimbursed"], excess_totals["tax"],
+        excess_totals["not_reimbursed"], "",
+    ])
     writer.writerow([])
 
     writer.writerow([f"ADJUSTMENTS BOOKED -- {year}"])

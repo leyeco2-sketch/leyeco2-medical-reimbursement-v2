@@ -1312,9 +1312,25 @@
                   <td>{{ c.form_number or '—' }}</td>
                   <td>{{ 'Charge to Office' if c.is_chargeable_to_office else c.employee.full_name }}</td>
                   <td>{{ c.patient_name or '—' }}</td>
-                  <td class="text-end">{{ charge.amount|money }}</td>
+                  {% set drawn = c.cash_advance_charges|sum(attribute='amount') %}
+                  {% set mismatch = (not c.is_cancelled) and c.invoice_amount is not none and (drawn - c.invoice_amount)|abs >= 0.01 %}
+                  <td class="text-end">
+                    {{ charge.amount|money }}
+                    {% if mismatch %}
+                    <div class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle-fill"></i> Claim total is now {{ c.invoice_amount|money }}</div>
+                    {% endif %}
+                  </td>
                   <td><span class="badge {{ 'bg-danger' if c.is_cancelled else 'bg-success' if c.status == 'paid' else 'bg-secondary' }}">{{ c.status }}</span></td>
-                  <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a></td>
+                  <td class="text-nowrap">
+                    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('claims.detail', claim_id=c.id) }}">View</a>
+                    {% if mismatch and advance.status != 'liquidated' and current_user.role in ['preparer', 'admin', 'tax_compliance'] %}
+                    <form method="post" action="{{ url_for('claims.sync_cash_advance_charge', advance_id=advance.id, claim_id=c.id) }}" class="d-inline"
+                          onsubmit="return confirm('Update this charge so it matches the claim total of {{ c.invoice_amount|money }}?')">
+                      {{ cash_advance_form.csrf_token }}
+                      <button class="btn btn-sm btn-warning fw-bold"><i class="bi bi-arrow-repeat"></i> Update charge</button>
+                    </form>
+                    {% endif %}
+                  </td>
                 </tr>
               {% endfor %}
               </tbody>

@@ -2185,6 +2185,29 @@ def confirm_cash_advance_liquidation(advance_id):
     return redirect(url_for("claims.index", tab="cash_advances"))
 
 
+@claims_bp.route("/cash-advances/<int:advance_id>/sync-charge/<int:claim_id>", methods=["POST"])
+@login_required
+@roles_required(Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
+def sync_cash_advance_charge(advance_id, claim_id):
+    """Brings a claim's charge(s) back in line with its corrected Table of
+    Claims total -- for mismatches left by corrections made before charges
+    were kept in sync automatically (see _sync_cash_advance_draws)."""
+    claim = db.session.get(Claim, claim_id)
+    if not claim or not any(ch.cash_advance_id == advance_id for ch in claim.cash_advance_charges):
+        abort(404)
+    changes, error = _sync_cash_advance_draws(
+        claim, current_user.id, "Charge updated to match the claim's corrected Table of Claims total.",
+    )
+    if error:
+        flash(error, "danger")
+    elif not changes:
+        flash(f"Claim {claim.form_number or '#' + str(claim.id)}'s charge already matches its total.", "info")
+    else:
+        db.session.commit()
+        flash(f"Claim {claim.form_number or '#' + str(claim.id)}'s cash advance charge updated to {claim.invoice_amount:,.2f}.", "success")
+    return redirect(url_for("claims.index", tab="cash_advances"))
+
+
 @claims_bp.route("/cash-advances/<int:advance_id>/unlock-liquidation", methods=["POST"])
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value)
@@ -3279,6 +3302,12 @@ def resubmit_claim(claim_id):
                 flash(ca_error, "danger")
                 return _render()
             changes = changes + ca_changes
+            sync_changes, sync_error = _sync_cash_advance_draws(claim, current_user.id, form.correction_reason.data)
+            if sync_error:
+                db.session.rollback()
+                flash(sync_error, "danger")
+                return redirect(url_for("claims.resubmit_claim", claim_id=claim.id))
+            changes = changes + sync_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data)
             if error:
@@ -3943,6 +3972,12 @@ def checker_review(claim_id):
                 flash(error, "danger")
                 return render_template("claims/checker_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
             changes = changes + row_changes
+            sync_changes, sync_error = _sync_cash_advance_draws(claim, current_user.id, form.correction_reason.data)
+            if sync_error:
+                db.session.rollback()
+                flash(sync_error, "danger")
+                return redirect(url_for("claims.checker_review", claim_id=claim.id))
+            changes = changes + sync_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
@@ -4093,6 +4128,12 @@ def audit_review(claim_id):
                 flash(error, "danger")
                 return render_template("claims/audit_review.html", form=form, claim=claim, linked_claim=linked_claim, linked_form=linked_form)
             changes = changes + row_changes
+            sync_changes, sync_error = _sync_cash_advance_draws(claim, current_user.id, form.correction_reason.data)
+            if sync_error:
+                db.session.rollback()
+                flash(sync_error, "danger")
+                return redirect(url_for("claims.audit_review", claim_id=claim.id))
+            changes = changes + sync_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:
@@ -4908,6 +4949,65 @@ def _apply_medical_charge_corrections(claim, corrected_by_id, reason, allow_remo
     return [("prescription_charges", old_amount_claimed, new_amount_claimed)], None
 
 
+def _sync_cash_advance_draws(claim, corrected_by_id, reason):
+    """Keeps a Hospital claim's EXISTING cash advance charge(s) equal to its
+    Table of Claims total (claim.invoice_amount) -- the same invariant
+    new() sets up at filing (the draws always add up to the claim total).
+    Without this, correcting the Table of Claims afterwards (Checker, Audit,
+    Resubmit or Admin Edit) left the CV still showing the old amount.
+
+    A difference goes on the LAST charge (the one that absorbed the rest at
+    filing); a reduction comes off the last charge(s) first, deleting any
+    that reach zero. Refused if a CV involved is already liquidated -- that
+    has to be unlocked first. Returns (changes, error); on error nothing is
+    mutated."""
+    charges = sorted(claim.cash_advance_charges, key=lambda ch: ch.id)
+    if not charges or claim.invoice_amount is None:
+        return [], None
+    target = Decimal(str(claim.invoice_amount)).quantize(Decimal("0.01"))
+    current = sum((Decimal(str(ch.amount)) for ch in charges), Decimal("0")).quantize(Decimal("0.01"))
+    if target == current:
+        return [], None
+    locked = [ch.cash_advance for ch in charges if ch.cash_advance.status == CashAdvanceStatus.LIQUIDATED.value]
+    if locked:
+        return None, (
+            f"The claim total changed to {target:,.2f}, but CV {locked[0].control_number} is already liquidated, so "
+            "its charge can't be updated. Ask an Admin or Tax Compliance Officer to Unlock Liquidation first."
+        )
+    reason = (reason or "").strip() or "Charge updated to match the corrected claim total."
+    diff = target - current
+    changes = []
+    if diff > 0:
+        last = charges[-1]
+        old = Decimal(str(last.amount))
+        last.amount = old + diff
+        changes.append((last, old, last.amount))
+    else:
+        to_remove = -diff
+        for ch in reversed(charges):
+            if to_remove <= 0:
+                break
+            old = Decimal(str(ch.amount))
+            cut = min(old, to_remove)
+            ch.amount = old - cut
+            to_remove -= cut
+            changes.append((ch, old, ch.amount))
+    recorded = []
+    for ch, old, new in changes:
+        db.session.add(ClaimCorrection(
+            claim_id=claim.id, field_changed="cash_advance_charge",
+            old_value=f"CV {ch.cash_advance.control_number}: {old:,.2f}",
+            new_value=f"CV {ch.cash_advance.control_number}: {new:,.2f}",
+            reason=reason, corrected_by_id=corrected_by_id,
+        ))
+        recorded.append(("cash_advance_charge", str(old), str(new)))
+        if new <= 0:
+            db.session.delete(ch)
+    db.session.flush()
+    db.session.expire(claim, ["cash_advance_charges"])
+    return recorded, None
+
+
 def _apply_hospital_cash_advance_draw(claim, corrected_by_id, reason):
     """Lets Admin retroactively charge a Hospital claim to one or more open
     Cash Advances via Admin Edit -- ONLY when the claim isn't already
@@ -5094,6 +5194,12 @@ def admin_edit(claim_id):
                 flash(ca_error, "danger")
                 return render_template("claims/admin_edit.html", form=form, claim=claim, open_cash_advances=open_cash_advances, **_excess_edit_context(claim))
             changes = changes + ca_changes
+            sync_changes, sync_error = _sync_cash_advance_draws(claim, current_user.id, form.correction_reason.data)
+            if sync_error:
+                db.session.rollback()
+                flash(sync_error, "danger")
+                return redirect(url_for("claims.admin_edit", claim_id=claim.id))
+            changes = changes + sync_changes
         elif original_benefit_type == BenefitType.MEDICAL.value and claim.benefit_type == original_benefit_type:
             row_changes, error = _apply_medical_charge_corrections(claim, current_user.id, form.correction_reason.data, allow_removal=True)
             if error:

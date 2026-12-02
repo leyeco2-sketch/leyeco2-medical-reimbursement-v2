@@ -1724,7 +1724,8 @@
     var proceeding = false;
 
     function prefixFor(bt) {
-      if (bt === 'hospital') return 'hospital';
+      // Hospital has no pop-up: its own Amount Actually Reimbursed box
+      // takes the amount (see updateHospitalConfirmTally).
       if (bt === 'medical') return 'medical';
       if (bt === 'optical' || bt === 'dental') return 'od';
       return null;
@@ -1783,16 +1784,6 @@
       var note = (document.getElementById('excessModalNote').value || '').trim();
       var notesField = document.getElementById('{{ new_claim_form.notes.id }}');
       if (note && notesField) notesField.value = notesField.value ? notesField.value + '\n' + note : note;
-      // Hospital: the Amount Actually Reimbursed has to match what's chosen.
-      if (modalEl.dataset.bt === 'hospital') {
-        var confirmInput = document.getElementById('hospitalConfirmedReimbursedInput');
-        if (confirmInput) {
-          var paid = decision === 'full' ? Number(modalEl.dataset.full)
-            : decision === 'custom' ? Math.min(customAmount, Number(modalEl.dataset.full))
-            : Number(modalEl.dataset.allowed);
-          confirmInput.value = paid.toFixed(2);
-        }
-      }
       modal.hide();
       proceeding = true;
       if (form.requestSubmit) form.requestSubmit(); else form.submit();
@@ -2308,7 +2299,7 @@
       excess: result.excessOverCeiling, reimbursable: result.netReimbursable, showTax3: false,
     });
 
-    updateHospitalConfirmTally(result.netReimbursable);
+    updateHospitalConfirmTally(result.netReimbursable, totalClaim);
   }
 
   // Mirrors app/tax.py's Optical/Dental branch: the amount entered is
@@ -2423,11 +2414,47 @@
     recomputeOdTotal();
   }
 
-  function updateHospitalConfirmTally(reimbursable) {
+  function updateHospitalConfirmTally(reimbursable, fullClaim) {
     var input = document.getElementById('hospitalConfirmedReimbursedInput');
     var msg = document.getElementById('hospitalConfirmTallyMsg');
     if (!input || !msg) return;
     var raw = (input.value || '').replace(/,/g, '').trim();
+
+    // Settings -> "Allow claims beyond the ceiling" on for this claim's year
+    // and the claim goes over: any amount up to the whole claim is accepted,
+    // and the amount entered is the choice (allowed / full / other).
+    var excessYears = [];
+    try { excessYears = JSON.parse((document.getElementById('excessAllowedYearsData') || {}).textContent || '[]') || []; } catch (e) { excessYears = []; }
+    var yearEl = document.getElementById('claim_year');
+    var claimYear = yearEl ? parseInt(yearEl.value, 10) : NaN;
+    if (fullClaim !== undefined && excessYears.indexOf(claimYear) !== -1 && fullClaim - reimbursable > 0.004) {
+      var excessTotal = round2(fullClaim - reimbursable);
+      if (raw === '') {
+        msg.textContent = 'Claims beyond the ceiling are allowed for ' + claimYear + '. Enter the amount actually handed to the employee: ' +
+          formatMoney(reimbursable) + ' (allowed amount), ' + formatMoney(fullClaim) + ' (in full), or any amount in between or below.';
+        msg.className = 'form-text text-warning-emphasis';
+        return;
+      }
+      var amt = round2(parseFloat(raw) || 0);
+      if (amt > fullClaim + 0.004) {
+        msg.textContent = 'More than the claim total (' + formatMoney(fullClaim) + ') -- this claim will be rejected on submit.';
+        msg.className = 'form-text text-danger';
+      } else if (Math.abs(amt - reimbursable) < 0.005) {
+        msg.textContent = 'Allowed amount only -- ' + formatMoney(excessTotal) + ' over the ceiling will not be reimbursed.';
+        msg.className = 'form-text text-success';
+      } else if (Math.abs(amt - fullClaim) < 0.005) {
+        msg.textContent = 'Reimbursed in full, including ' + formatMoney(excessTotal) + ' over the ceiling (taxed like the rest of the claim).';
+        msg.className = 'form-text text-warning-emphasis fw-semibold';
+      } else {
+        var beyond = Math.max(round2(amt - reimbursable), 0);
+        var notPaid = round2(fullClaim - amt);
+        msg.textContent = 'Other amount: ' + formatMoney(amt) + (beyond > 0 ? ' (' + formatMoney(beyond) + ' beyond the ceiling)' : '') +
+          '; ' + formatMoney(notPaid) + ' of the claim will not be reimbursed.';
+        msg.className = 'form-text text-warning-emphasis fw-semibold';
+      }
+      return;
+    }
+
     if (raw === '') {
       msg.textContent = 'Enter the amount actually handed to the employee -- it must match the Reimbursable amount above, or this claim will be rejected on submit.';
       msg.className = 'form-text';

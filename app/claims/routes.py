@@ -1676,6 +1676,11 @@ def new():
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
             excess_custom_amount = excess_custom_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if bt == BenefitType.HOSPITAL.value:
+            # Hospital never uses the pop-up: its own Amount Actually
+            # Reimbursed box is the choice (see the Hospital branch below).
+            excess_decision = None
+            excess_custom_amount = None
 
         # Don't post a claim whose available benefit is already exhausted
         # (zero) -- there'd be nothing to reimburse. A claim that's merely
@@ -1725,13 +1730,6 @@ def new():
             hospital_nontaxable = min(hospital_reimbursable_net, max(hospital_remaining_pool, Decimal("0")))
             hospital_taxable = hospital_reimbursable_net - hospital_nontaxable
             hospital_tax_amount = (hospital_taxable * hospital_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if excess_decision == ClaimExcessDecision.FULL and hospital_total_claim > hospital_reimbursable_net:
-                # Reimbursed in full: the whole net claim is what's handed over.
-                hospital_reimbursable_net = hospital_total_claim
-            elif excess_decision == ClaimExcessDecision.CUSTOM:
-                # "Other amount": exactly what was entered (never more than the claim).
-                hospital_reimbursable_net = min(excess_custom_amount, hospital_total_claim)
-
             confirmed_amount = form.confirmed_reimbursed_amount.data
             # WTForms' NumberRange(min=0) rejects NaN but not Infinity (an
             # Infinity Decimal compares as >= 0 just fine) -- normalize it to
@@ -1748,7 +1746,33 @@ def new():
                 context = _build_workspace_context("new", claim_form_override=form)
                 return render_template("claims/workspace.html", **context)
             confirmed_amount = confirmed_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if confirmed_amount != hospital_reimbursable_net:
+            if excess_on and hospital_total_claim > hospital_reimbursable_net:
+                # Claims beyond the ceiling are allowed for this year and this
+                # claim goes over: Amount Actually Reimbursed may be anything
+                # up to the whole claim, and it IS the choice -- the allowed
+                # amount, the full claim, or another amount.
+                if confirmed_amount > hospital_total_claim:
+                    flash(
+                        f"Amount Actually Reimbursed ({confirmed_amount:,.2f}) is more than the claim total "
+                        f"({hospital_total_claim:,.2f}) -- this claim was NOT posted.", "danger",
+                    )
+                    context = _build_workspace_context("new", claim_form_override=form)
+                    return render_template("claims/workspace.html", **context)
+                if confirmed_amount == hospital_reimbursable_net:
+                    excess_decision = ClaimExcessDecision.ALLOWED
+                elif confirmed_amount == hospital_total_claim:
+                    excess_decision = ClaimExcessDecision.FULL
+                elif excess_custom_amount_supported():
+                    excess_decision = ClaimExcessDecision.CUSTOM
+                    excess_custom_amount = confirmed_amount
+                else:
+                    flash(
+                        "To reimburse an amount other than the allowed amount or the full claim, an Admin first needs "
+                        "to click Sync Database Schema (User Approvals page) -- this claim was NOT posted.", "danger",
+                    )
+                    context = _build_workspace_context("new", claim_form_override=form)
+                    return render_template("claims/workspace.html", **context)
+            elif confirmed_amount != hospital_reimbursable_net:
                 flash(
                     f"Amount Actually Reimbursed ({confirmed_amount:,.2f}) does not match the computed "
                     f"Reimbursable amount ({hospital_reimbursable_net:,.2f}). Please verify the amount actually "

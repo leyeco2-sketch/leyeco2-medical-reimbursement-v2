@@ -615,6 +615,7 @@
           </div>
         </form>
 
+{% if excess_allowed_years %}
 <div class="modal fade" id="excessClaimModal" tabindex="-1" aria-labelledby="excessClaimModalTitle" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content excess-modal">
@@ -659,6 +660,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 
         <form method="post" action="{{ url_for('claims.new_recurring_benefit_batch') }}" id="recurringBenefitBatchForm" style="display:none;">
           {{ new_claim_form.csrf_token }}

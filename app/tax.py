@@ -355,6 +355,19 @@ def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
             # claim's own terms: net for Medical/Hospital/HMO, tax-inclusive
             # for Optical/Dental. excess_over_ceiling then holds whatever
             # of the claim was NOT reimbursed.
+            # ceiling_allowed: what the ceiling alone would let this claim
+            # reimburse, in the claim's own terms (net for Medical/Hospital/
+            # HMO, before tax for Optical/Dental/Medical Allowance) -- the
+            # yardstick for the Adjustments & Excess report: reimbursed
+            # MORE than this = excess (excess_reimbursed); reimbursed LESS
+            # than this (an "other amount" below it) = under_reimbursed.
+            if bt == BenefitType.HMO_PREMIUM.value:
+                ceiling_allowed = net_allowable
+            elif bt in (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value):
+                ceiling_allowed = net_reimbursable
+            else:
+                ceiling_allowed = capped
+            under_reimbursed = Decimal("0")
             excess_reimbursed = Decimal("0")
             has_override = claim.id in overrides
             custom = overrides.get(claim.id)
@@ -388,9 +401,12 @@ def _compute_ceiling_and_pool_pass(claims, config, tax_rate, locked_ids):
                     net_reimbursable = (capped - tax_amount).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
                     reportable_claim = capped
                     excess_over_ceiling = gross - target
+                under_reimbursed = max(ceiling_allowed - target, Decimal("0"))
 
             results[claim.id] = {
                 "excess_reimbursed": float(excess_reimbursed),
+                "ceiling_allowed": float(ceiling_allowed),
+                "under_reimbursed": float(under_reimbursed),
                 "gross_claimed": float(gross),
                 "allowable_claim": float(reportable_claim),
                 "excess_over_ceiling": float(excess_over_ceiling),
@@ -521,9 +537,12 @@ def _apply_prior_year_pool_overrides(claims, config, tax_rate, locked_ids, activ
                 net_claimed, ceiling_available, pool_for_this_claim, rate
             )
             custom = overrides.get(claim.id)
+            results[claim.id]["ceiling_allowed"] = float(net_reimbursable)
+            results[claim.id]["under_reimbursed"] = 0.0
             if claim.id in overrides and (custom is not None or excess_over_ceiling > 0):
                 target = net_claimed if custom is None else min(_d(custom), net_claimed)
                 results[claim.id]["excess_reimbursed"] = float(max(target - net_reimbursable, Decimal("0")))
+                results[claim.id]["under_reimbursed"] = float(max(net_reimbursable - target, Decimal("0")))
                 net_reimbursable, tax_amount, nontaxable, taxable, _capped = _full_medical_hospital_split(
                     target, pool_for_this_claim, rate
                 )

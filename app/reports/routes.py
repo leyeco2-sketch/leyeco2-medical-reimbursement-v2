@@ -569,59 +569,69 @@ def _build_adjustments_and_excess_report(year):
     from app.excess import reimbursement_overrides
     overrides = reimbursement_overrides(claim_ids)
 
+    # Only two things count as an adjustment here (a claim simply capped at
+    # its ceiling, with the rest of the bill uncovered, is NOT one):
+    #   1. EXCESS -- reimbursed MORE than the ceiling allowed (Claims Beyond
+    #      Ceiling: in full / another amount): excess_reimbursed, plus the
+    #      withholding tax on it.
+    #   2. UNREIMBURSED -- reimbursed LESS than the ceiling allowed while the
+    #      claim was bigger than what was paid: ceiling_allowed - reimbursed.
+    # Amounts are in each claim's own terms: net for Medical/Hospital/HMO,
+    # before tax for Optical/Dental.
     excess_claims = []
-    excess_total = 0.0
-    excess_totals = {"excess": 0.0, "reimbursed": 0.0, "tax": 0.0, "not_reimbursed": 0.0}
+    excess_totals = {"claimed": 0.0, "allowed": 0.0, "reimbursed_amount": 0.0, "reimbursed": 0.0, "tax": 0.0, "under": 0.0}
     for claim in year_claims:
         snap = claim.tax_snapshot or {}
-        not_reimbursed = snap.get("excess_over_ceiling") or 0.0
-        reimbursed = snap.get("excess_reimbursed") or 0.0
-        excess = not_reimbursed + reimbursed
-        if excess <= 0.004:
+        if not snap or claim.is_chargeable_to_office:
             continue
-        # The excess is the last slice of the claim to be reimbursed, so
-        # whatever of it isn't covered by the de minimis pool is taxable:
-        # tax on it = the taxable part of the claim, up to the excess
-        # reimbursed, at the employee's rate.
+        bt = claim.benefit_type
+        net_types = (BenefitType.MEDICAL.value, BenefitType.HOSPITAL.value, BenefitType.HMO_PREMIUM.value)
+        if bt in net_types:
+            paid = snap.get("net_reimbursable") or 0.0
+            claimed = paid + (snap.get("excess_over_ceiling") or 0.0)
+        else:
+            paid = snap.get("allowable_claim") or 0.0
+            claimed = snap.get("gross_claimed") or 0.0
+        excess = snap.get("excess_reimbursed") or 0.0
+        if "ceiling_allowed" in snap:
+            allowed = snap.get("ceiling_allowed") or 0.0
+            under = snap.get("under_reimbursed") or 0.0
+        else:
+            # Figures computed before ceiling_allowed was recorded: rebuild
+            # it from what the snapshot does hold.
+            allowed = paid - excess
+            under = 0.0
+            if claim.id in overrides and bt not in net_types and snap.get("ceiling_available_before") is not None:
+                allowed = min(claimed, snap["ceiling_available_before"])
+                under = max(allowed - paid, 0.0)
+        if excess <= 0.004 and under <= 0.004:
+            continue
         rate = float(claim.employee.tax_rate or 0) if claim.employee else 0.0
         taxable = snap.get("taxable_portion") or 0.0
-        excess_tax = round(min(reimbursed, taxable) * rate, 2) if reimbursed > 0 else 0.0
-        claim_adjustments = adjustments_by_claim.get(claim.id, [])
-        cash_adj = next((a for a in claim_adjustments if not a.is_tax_only), None)
-        tax_only_adj = next((a for a in claim_adjustments if a.is_tax_only), None)
-        if reimbursed > 0 and claim.id in overrides:
-            if overrides[claim.id] is None:
-                status_label = "Excess Reimbursed in Full"
-            else:
-                status_label = "Excess Partly Reimbursed (Other Amount)"
+        excess_tax = round(min(excess, taxable) * rate, 2) if excess > 0 else 0.0
+        if excess > 0.004:
+            status_label = ("Excess Reimbursed in Full" if overrides.get(claim.id, "x") is None
+                            else "Excess Reimbursed (Other Amount)")
             status_class = "info"
-        elif cash_adj:
-            status_label = f"Reimbursed ({cash_adj.display_status})"
-            status_class = "good"
-        elif tax_only_adj:
-            status_label = f"Tax-Corrected — Not Reimbursed ({tax_only_adj.display_status})"
-            status_class = "gold"
         else:
-            status_label = "Unreimbursed / Pending"
+            status_label = "Under-Reimbursed"
             status_class = "warn"
         excess_claims.append({
             "claim": claim,
             "employee": claim.employee,
-            "benefit_label": labels.get(claim.benefit_type, claim.benefit_type),
-            "gross_claimed": snap.get("gross_claimed") or 0.0,
-            "net_reimbursable": snap.get("net_reimbursable") or 0.0,
-            "excess_over_ceiling": excess,
-            "excess_reimbursed": reimbursed,
+            "benefit_label": labels.get(bt, bt),
+            "amount_claimed": round(claimed, 2),
+            "ceiling_allowed": round(allowed, 2),
+            "reimbursed_amount": round(paid, 2),
+            "excess_reimbursed": round(excess, 2),
             "excess_tax": excess_tax,
-            "excess_not_reimbursed": not_reimbursed,
+            "under_reimbursed": round(under, 2),
             "status_label": status_label,
             "status_class": status_class,
         })
-        excess_total += excess
-        excess_totals["excess"] += excess
-        excess_totals["reimbursed"] += reimbursed
-        excess_totals["tax"] += excess_tax
-        excess_totals["not_reimbursed"] += not_reimbursed
+        for key, val in (("claimed", claimed), ("allowed", allowed), ("reimbursed_amount", paid),
+                         ("reimbursed", excess), ("tax", excess_tax), ("under", under)):
+            excess_totals[key] += val
     excess_claims.sort(key=lambda r: (r["employee"].surname, r["employee"].first_name))
 
     adjustments = (
@@ -1172,18 +1182,18 @@ def adjustments_and_excess_csv():
 
     writer.writerow([f"EXCESS OVER CEILING CLAIMS -- {year}"])
     writer.writerow([
-        "Employee", "Benefit Type", "Control No.", "Gross Claimed", "Net Reimbursable",
-        "Excess Over Ceiling", "Excess Reimbursed", "Tax on Excess Reimbursed", "Excess Not Reimbursed", "Status",
+        "Employee", "Benefit Type", "Control No.", "Amount Claimed", "Allowed by Ceiling", "Actually Reimbursed",
+        "Excess Reimbursed (beyond ceiling)", "Tax on Excess", "Unreimbursed (ceiling not used)", "Status",
     ])
     for row in excess_claims:
         writer.writerow([
             row["employee"].full_name, row["benefit_label"], row["claim"].form_number or "",
-            row["gross_claimed"], row["net_reimbursable"], row["excess_over_ceiling"],
-            row["excess_reimbursed"], row["excess_tax"], row["excess_not_reimbursed"], row["status_label"],
+            row["amount_claimed"], row["ceiling_allowed"], row["reimbursed_amount"],
+            row["excess_reimbursed"], row["excess_tax"], row["under_reimbursed"], row["status_label"],
         ])
     writer.writerow([
-        "", "", "", "", "TOTAL", excess_totals["excess"], excess_totals["reimbursed"], excess_totals["tax"],
-        excess_totals["not_reimbursed"], "",
+        "", "", "TOTAL", excess_totals["claimed"], excess_totals["allowed"], excess_totals["reimbursed_amount"],
+        excess_totals["reimbursed"], excess_totals["tax"], excess_totals["under"], "",
     ])
     writer.writerow([])
 

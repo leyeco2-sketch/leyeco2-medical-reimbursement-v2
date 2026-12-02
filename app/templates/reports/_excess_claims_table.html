@@ -2,25 +2,29 @@
    the Claims -> Adjustments tab. Needs: excess_claims, excess_totals, year. #}
 <h5 class="fw-bold mt-4">Excess Over Ceiling Claims</h5>
 <details class="table-notes"><summary>Notes on this table</summary><div>
-  Every claim for {{ year }} that went over the employee's ceiling, whether or not the excess was reimbursed.
-  <strong>Excess Reimbursed</strong> is the part paid beyond the ceiling (Settings &rarr; Claims Beyond Ceiling: in full or
-  another amount), and <strong>Tax on Excess Reimbursed</strong> is the withholding tax on it &mdash; the part not covered by
-  the de minimis allowance, at the employee's tax rate. <strong>Excess Not Reimbursed</strong> is the part held back by the
-  ceiling. For that part, <em>Reimbursed</em> means a cash Adjustment later paid it; <em>Tax-Corrected</em> means only the
-  withholding tax was fixed; <em>Unreimbursed / Pending</em> means nothing's been booked yet. Medical/Hospital/HMO amounts
-  are net of tax; Optical/Dental are before tax is deducted.
+  Only claims that need an adjustment are listed. A claim simply capped at its ceiling &mdash; the employee got everything
+  the ceiling allowed and the rest of the bill isn't covered &mdash; is <em>not</em> listed.
+  <ul class="mb-0 mt-1">
+    <li><strong>Excess Reimbursed</strong>: the employee was reimbursed <em>more</em> than the ceiling allowed
+      (Settings &rarr; Claims Beyond Ceiling: in full or another amount). Amount = actually reimbursed &minus; allowed by
+      ceiling. <strong>Tax on Excess</strong> is the withholding tax on it (the part not covered by de minimis, at the
+      employee's tax rate).</li>
+    <li><strong>Unreimbursed</strong>: the employee was reimbursed <em>less</em> than the ceiling allowed although the claim
+      was bigger. Amount = allowed by ceiling &minus; actually reimbursed (never more than that).</li>
+  </ul>
+  Medical/Hospital/HMO amounts are net of tax; Optical/Dental are before tax is deducted.
 </div></details>
 {% if not excess_claims %}
-<p class="text-muted">No excess-over-ceiling claims for {{ year }}.</p>
+<p class="text-muted">No excess or under-reimbursed claims for {{ year }}.</p>
 {% else %}
 <div class="table-responsive report-scroll">
 <table class="table table-bordered table-sm bg-white">
   <thead>
     <tr>
       <th>Employee</th><th>Benefit Type</th><th>Control No.</th>
-      <th class="text-end">Gross Claimed</th><th class="text-end">Net Reimbursable</th>
-      <th class="text-end">Excess Over Ceiling</th><th class="text-end">Excess Reimbursed</th>
-      <th class="text-end">Tax on Excess Reimbursed</th><th class="text-end">Excess Not Reimbursed</th><th>Status</th>
+      <th class="text-end">Amount Claimed</th><th class="text-end">Allowed by Ceiling</th>
+      <th class="text-end">Actually Reimbursed</th><th class="text-end">Excess Reimbursed<br><span class="fw-normal">(beyond ceiling)</span></th>
+      <th class="text-end">Tax on Excess</th><th class="text-end">Unreimbursed<br><span class="fw-normal">(ceiling not used)</span></th><th>Status</th>
     </tr>
   </thead>
   <tbody>
@@ -29,27 +33,25 @@
       <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
       <td>{{ row.benefit_label }}</td>
       <td><a href="{{ url_for('claims.detail', claim_id=row.claim.id) }}">{{ row.claim.form_number or ('#' ~ row.claim.id) }}</a></td>
-      <td class="text-end">{{ row.gross_claimed|money }}</td>
-      <td class="text-end">{{ row.net_reimbursable|money }}</td>
-      <td class="text-end fw-bold">{{ row.excess_over_ceiling|money }}</td>
-      <td class="text-end">{% if row.excess_reimbursed %}{{ row.excess_reimbursed|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+      <td class="text-end">{{ row.amount_claimed|money }}</td>
+      <td class="text-end">{{ row.ceiling_allowed|money }}</td>
+      <td class="text-end">{{ row.reimbursed_amount|money }}</td>
+      <td class="text-end fw-bold">{% if row.excess_reimbursed %}{{ row.excess_reimbursed|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
       <td class="text-end">{% if row.excess_tax %}{{ row.excess_tax|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-      <td class="text-end">{% if row.excess_not_reimbursed %}{{ row.excess_not_reimbursed|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-      <td>
-        <span class="badge {{ 'bg-success' if row.status_class == 'good' else ('bg-warning text-dark' if row.status_class == 'gold' else ('text-bg-info' if row.status_class == 'info' else 'bg-danger')) }}">
-          {{ row.status_label }}
-        </span>
-      </td>
+      <td class="text-end fw-bold">{% if row.under_reimbursed %}{{ row.under_reimbursed|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+      <td><span class="badge {{ 'text-bg-info' if row.status_class == 'info' else 'bg-warning text-dark' }}">{{ row.status_label }}</span></td>
     </tr>
   {% endfor %}
   </tbody>
   <tfoot>
     <tr class="fw-bold table-active">
-      <td colspan="5">TOTAL</td>
-      <td class="text-end">{{ excess_totals.excess|money }}</td>
+      <td colspan="3">TOTAL</td>
+      <td class="text-end">{{ excess_totals.claimed|money }}</td>
+      <td class="text-end">{{ excess_totals.allowed|money }}</td>
+      <td class="text-end">{{ excess_totals.reimbursed_amount|money }}</td>
       <td class="text-end">{{ excess_totals.reimbursed|money }}</td>
       <td class="text-end">{{ excess_totals.tax|money }}</td>
-      <td class="text-end">{{ excess_totals.not_reimbursed|money }}</td>
+      <td class="text-end">{{ excess_totals.under|money }}</td>
       <td></td>
     </tr>
   </tfoot>

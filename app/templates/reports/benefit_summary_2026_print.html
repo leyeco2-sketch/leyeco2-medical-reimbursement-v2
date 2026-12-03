@@ -39,12 +39,14 @@
     </thead>
     <tbody>
     {% for row in rows_2026 %}
+      {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} employee{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
       <tr>
         <td>{{ row.employee.full_name }}</td>
         {% for label, cols in groups_2026 %}{% for key, col_label in cols %}
         <td class="text-end">{{ row['values'][key]|money if row['values'][key] else '—' }}</td>
         {% endfor %}{% endfor %}
       </tr>
+    {% if row.dept_end %}<tr class="dept-subtotal"><td>Subtotal – {{ row.department }}</td>{% for label, cols in groups_2026 %}{% for key, col_label in cols %}<td class="text-end">{{ row.dept_total[key]|money if row.dept_total[key] is not none else '' }}</td>{% endfor %}{% endfor %}</tr>{% endif %}
     {% endfor %}
     </tbody>
     <tfoot>

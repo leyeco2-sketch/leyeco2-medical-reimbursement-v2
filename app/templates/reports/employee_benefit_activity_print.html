@@ -39,6 +39,7 @@
     </thead>
     <tbody>
     {% for row in employee_rows %}
+      {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} employee{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
       <tr>
         <td>{{ row.employee.full_name }}</td>
         <td class="text-end">{{ row.overall.month_benefit|money }}</td>
@@ -46,6 +47,7 @@
         <td class="text-end">{{ row.overall.ytd_benefit|money }}</td>
         <td class="text-end">{{ row.overall.ytd_tax|money }}</td>
       </tr>
+    {% if row.dept_end %}{% set dt = row.dept_total._overall %}<tr class="dept-subtotal"><td>Subtotal – {{ row.department }}</td><td class="text-end">{{ dt.month_benefit|money }}</td><td class="text-end">{{ dt.month_tax|money }}</td><td class="text-end">{{ dt.ytd_benefit|money }}</td><td class="text-end">{{ dt.ytd_tax|money }}</td></tr>{% endif %}
     {% endfor %}
     </tbody>
     <tfoot>

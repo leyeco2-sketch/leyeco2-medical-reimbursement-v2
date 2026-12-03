@@ -120,6 +120,43 @@ def _parse_date(value):
         return None
 
 
+NO_DEPARTMENT = "No Department"
+
+
+def _department_of(employee):
+    return (employee.department or "").strip() or NO_DEPARTMENT
+
+
+def _employees_by_department():
+    """Every real employee, grouped by department (alphabetical), then by
+    name -- the order every per-employee report lists them in."""
+    employees = Employee.query.filter(Employee.is_non_employee_placeholder.is_(False)).all()
+    return sorted(employees, key=lambda e: (_department_of(e) == NO_DEPARTMENT, _department_of(e).upper(),
+                                            (e.surname or "").upper(), (e.first_name or "").upper()))
+
+
+def _mark_departments(rows, totals_fn):
+    """Tags each row dict with the department-grouping flags the report
+    templates use: department, dept_start (first row of its department --
+    render the department heading before it), dept_end (last row -- render
+    the department subtotal after it), dept_total (totals_fn(rows of that
+    department), set on the dept_end row) and dept_count."""
+    groups = []
+    for row in rows:
+        dept = _department_of(row["employee"])
+        if not groups or groups[-1][0] != dept:
+            groups.append((dept, []))
+        groups[-1][1].append(row)
+    for dept, members in groups:
+        for i, row in enumerate(members):
+            row["department"] = dept
+            row["dept_start"] = i == 0
+            row["dept_end"] = i == len(members) - 1
+            row["dept_count"] = len(members)
+        members[-1]["dept_total"] = totals_fn(members)
+    return rows
+
+
 def _scoped_ledger_by_type(employee, year, config, selection):
     """The per-benefit-type figures (count, ceiling_consumed, tax,
     available) for whichever claims the selection box includes, built
@@ -236,9 +273,7 @@ def _build_employee_benefit_matrix(year, month, selection):
     # isn't a real employee and never carries personal benefit activity (see
     # Employee.get_office_placeholder), so it's excluded here the same way
     # every other employee picker in the app excludes it.
-    employees = Employee.query.filter(
-        Employee.is_non_employee_placeholder.is_(False)
-    ).order_by(Employee.surname, Employee.first_name).all()
+    employees = _employees_by_department()
     labels = dict(BenefitType.choices())
     # Every benefit type is always a column, whether or not anyone actually
     # used it this year -- same "always show" philosophy already applied to
@@ -331,17 +366,23 @@ def _build_employee_benefit_matrix(year, month, selection):
     ]
 
     all_metrics = SNAPSHOT_METRICS + PERIOD_METRICS
-    grand_total = {t["value"]: {m: 0.0 for m in all_metrics} for t in active_types}
-    grand_total["_overall"] = {m: 0.0 for m in all_metrics}
-    grand_total["_shared_group"] = {"benefit": 0.0, "tax": 0.0}
-    for row in employee_rows:
-        for bt_value, metrics in row["by_type"].items():
-            for m in all_metrics:
-                val = metrics.get(m) or 0.0
-                grand_total[bt_value][m] += val
-                grand_total["_overall"][m] += val
-        grand_total["_shared_group"]["benefit"] += row["shared_group"]["benefit"]
-        grand_total["_shared_group"]["tax"] += row["shared_group"]["tax"]
+
+    def _totals(rows):
+        total = {t["value"]: {m: 0.0 for m in all_metrics} for t in active_types}
+        total["_overall"] = {m: 0.0 for m in all_metrics}
+        total["_shared_group"] = {"benefit": 0.0, "tax": 0.0}
+        for row in rows:
+            for bt_value, metrics in row["by_type"].items():
+                for m in all_metrics:
+                    val = metrics.get(m) or 0.0
+                    total[bt_value][m] += val
+                    total["_overall"][m] += val
+            total["_shared_group"]["benefit"] += row["shared_group"]["benefit"]
+            total["_shared_group"]["tax"] += row["shared_group"]["tax"]
+        return total
+
+    grand_total = _totals(employee_rows)
+    _mark_departments(employee_rows, _totals)
 
     shared_active = any(t["value"] in SHARED_GROUP_TYPES for t in active_types)
     shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling) if shared_active else None
@@ -484,9 +525,7 @@ def _build_benefit_summary_2026(year, month, selection):
         return None, [], {}
     pool_ceiling = Decimal(str(config.deminimis_pool_ceiling or 0))
     shared_ceiling = float(config.shared_medical_hospital_hmo_ceiling or 0)
-    employees = Employee.query.filter(
-        Employee.is_non_employee_placeholder.is_(False)
-    ).order_by(Employee.surname, Employee.first_name).all()
+    employees = _employees_by_department()
 
     def consumed(snap):
         return snap.get("ceiling_consumed", snap.get("allowable_claim", 0.0)) or 0.0
@@ -554,8 +593,12 @@ def _build_benefit_summary_2026(year, month, selection):
         )
         rows.append({"employee": employee, "values": {k: round(x, 2) for k, x in v.items()}})
 
-    totals = {k: (None if k in SUMMARY_2026_NO_TOTAL else round(sum(r["values"][k] for r in rows), 2))
-              for k in SUMMARY_2026_KEYS}
+    def _totals(members):
+        return {k: (None if k in SUMMARY_2026_NO_TOTAL else round(sum(r["values"][k] for r in members), 2))
+                for k in SUMMARY_2026_KEYS}
+
+    totals = _totals(rows)
+    _mark_departments(rows, _totals)
     return config, rows, totals
 
 
@@ -949,21 +992,47 @@ def benefit_summary_2026_xlsx():
     ws.row_dimensions[group_row].height = 32
     ws.row_dimensions[header_row].height = 45
 
+    # Employees are grouped by department: a heading row, the employees,
+    # then a Subtotal row. Subtotals and the GRAND TOTAL use SUBTOTAL(9, ...),
+    # which skips other SUBTOTAL cells, so the grand total never counts a
+    # department twice.
+    dept_fill = PatternFill("solid", fgColor="E2E9F4")
     r = first_data
+    dept_first = first_data
     for row in rows:
+        if row.get("dept_start"):
+            cell = ws.cell(r, 1, f"{row['department']} ({row['dept_count']})")
+            cell.font = Font(bold=True, color="0B2C55")
+            for c in range(1, last_col + 1):
+                ws.cell(r, c).fill = dept_fill
+                ws.cell(r, c).border = border
+            r += 1
+            dept_first = r
         ws.cell(r, 1, row["employee"].full_name).border = border
         for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
             cell = ws.cell(r, i, row["values"][key] or None)
             cell.number_format = money
             cell.border = border
         r += 1
+        if row.get("dept_end"):
+            ws.cell(r, 1, f"Subtotal – {row['department']}")
+            for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
+                cell = ws.cell(r, i)
+                if key not in SUMMARY_2026_NO_TOTAL:
+                    letter = get_column_letter(i)
+                    cell.value = f"=SUBTOTAL(9,{letter}{dept_first}:{letter}{r - 1})"
+                cell.number_format = money
+            for c in range(1, last_col + 1):
+                ws.cell(r, c).font = Font(bold=True)
+                ws.cell(r, c).border = border
+            r += 1
     last_data = r - 1
     ws.cell(r, 1, "GRAND TOTAL")
     for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
         cell = ws.cell(r, i)
         if key not in SUMMARY_2026_NO_TOTAL and last_data >= first_data:
             letter = get_column_letter(i)
-            cell.value = f"=SUM({letter}{first_data}:{letter}{last_data})"
+            cell.value = f"=SUBTOTAL(9,{letter}{first_data}:{letter}{last_data})"
         cell.number_format = money
     for c in range(1, last_col + 1):
         cell = ws.cell(r, c)
@@ -1059,18 +1128,18 @@ def employee_benefit_activity_csv():
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow([
-        "Employee", f"{month_label} Total Benefit Claimed", f"{month_label} Total Tax Charged",
+        "Department", "Employee", f"{month_label} Total Benefit Claimed", f"{month_label} Total Tax Charged",
         "Year to Date Total Benefit Claimed", "Year to Date Total Tax Charged",
     ])
     for row in employee_rows:
         overall = row["overall"]
         writer.writerow([
-            row["employee"].full_name,
+            row["department"], row["employee"].full_name,
             overall["month_benefit"], overall["month_tax"], overall["ytd_benefit"], overall["ytd_tax"],
         ])
     overall_total = grand_total.get("_overall", {})
     writer.writerow([
-        "GRAND TOTAL",
+        "", "GRAND TOTAL",
         overall_total.get("month_benefit", 0), overall_total.get("month_tax", 0),
         overall_total.get("ytd_benefit", 0), overall_total.get("ytd_tax", 0),
     ])
@@ -1097,7 +1166,7 @@ def employee_benefit_summary_csv():
     buffer = io.StringIO()
     writer = csv.writer(buffer)
 
-    header = ["Employee"]
+    header = ["Department", "Employee"]
     for t in active_types:
         if t["value"] in SHARED_GROUP_TYPES:
             # Medical/Hospital/HMO Premium share one ceiling -- a per-type
@@ -1123,7 +1192,7 @@ def employee_benefit_summary_csv():
     writer.writerow(header)
 
     for row in employee_rows:
-        line = [row["employee"].full_name]
+        line = [row["department"], row["employee"].full_name]
         for t in active_types:
             m = row["by_type"].get(t["value"])
             if t["value"] in SHARED_GROUP_TYPES:
@@ -1143,7 +1212,7 @@ def employee_benefit_summary_csv():
         line += [overall["month_benefit"], overall["month_tax"], overall["ytd_benefit"], overall["ytd_tax"]]
         writer.writerow(line)
 
-    total_line = ["GRAND TOTAL"]
+    total_line = ["", "GRAND TOTAL"]
     for t in active_types:
         gt = grand_total.get(t["value"], {})
         if t["value"] in SHARED_GROUP_TYPES:

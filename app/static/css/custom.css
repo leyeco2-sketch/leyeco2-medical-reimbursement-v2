@@ -1399,3 +1399,14 @@ h3, h5.card-title {
 .excess-modal-header { background: var(--brand-navy); color: #fff; border-bottom: 4px solid var(--brand-gold); }
 .excess-modal-header .modal-title { font-weight: 700; }
 .excess-modal-header .bi { color: var(--brand-gold); }
+
+/* Reports grouped by department: heading row before each department's
+   employees, subtotal row after them (screen and print). */
+.dept-head > td {
+  background: var(--brand-navy-tint) !important; color: var(--brand-navy); font-weight: 700;
+  text-transform: uppercase; letter-spacing: .03em; font-size: .8rem;
+}
+.dept-head .dept-count { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-muted); }
+.dept-subtotal > td { background: #f6f8fb !important; font-weight: 700; border-bottom: 2px solid var(--border) !important; }
+.print-table .dept-head > td { font-size: inherit; letter-spacing: 0; }
+.dept-subtotal > td:first-child { white-space: nowrap; }

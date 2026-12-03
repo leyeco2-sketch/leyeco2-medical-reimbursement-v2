@@ -1,3 +1,29 @@
+{% macro sum_totals_row(label, gt_src, active_types, shared_group_types, shared_ceiling, cls) %}
+    {% set tot_all = namespace(claimed=0, tax=0) %}
+    <tr class="{{ cls }}">
+      <td>{{ label }}</td>
+      {% for t in active_types %}
+        {% set gt = gt_src.get(t.value, {}) %}
+        {% set tot_all.claimed = tot_all.claimed + gt.claimed|default(0) %}
+        {% set tot_all.tax = tot_all.tax + gt.tax|default(0) %}
+        {% if t.value in shared_group_types %}
+        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
+        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
+        {% else %}
+        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
+        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
+        {% endif %}
+      {% endfor %}
+      {% if shared_ceiling is not none %}
+        {% set sg_total = gt_src.get('_shared_group', {}) %}
+      <td class="text-end">{{ sg_total.benefit|default(0)|money }}</td>
+      <td></td>
+      <td class="text-end">{{ sg_total.tax|default(0)|money }}</td>
+      {% endif %}
+      <td class="text-end">{{ tot_all.claimed|money }}</td>
+      <td class="text-end">{{ tot_all.tax|money }}</td>
+    </tr>
+{% endmacro %}
 {% if not config %}
 <div class="alert alert-warning">No Benefit Amounts configured for {{ year }}. Ask an Admin to set them under Settings.</div>
 {% elif not active_types %}
@@ -47,6 +73,7 @@
   <tbody>
   {% for row in employee_rows %}
     {% set row_total = namespace(claimed=0, tax=0) %}
+    {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} employee{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
     <tr>
       <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
       {% for t in active_types %}
@@ -79,33 +106,11 @@
       <td class="text-end fw-bold">{{ nz(row_total.claimed) }}</td>
       <td class="text-end fw-bold">{{ nz(row_total.tax) }}</td>
     </tr>
+  {% if row.dept_end %}{{ sum_totals_row('Subtotal – ' ~ row.department, row.dept_total, active_types, shared_group_types, shared_ceiling, 'dept-subtotal') }}{% endif %}
   {% endfor %}
   </tbody>
   <tfoot>
-    {% set grand_total_all = namespace(claimed=0, tax=0) %}
-    <tr class="fw-bold table-active">
-      <td>GRAND TOTAL</td>
-      {% for t in active_types %}
-        {% set gt = grand_total.get(t.value, {}) %}
-        {% set grand_total_all.claimed = grand_total_all.claimed + gt.claimed|default(0) %}
-        {% set grand_total_all.tax = grand_total_all.tax + gt.tax|default(0) %}
-        {% if t.value in shared_group_types %}
-        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
-        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
-        {% else %}
-        <td class="text-end">{{ gt.claimed|default(0)|money }}</td>
-        <td class="text-end">{{ gt.tax|default(0)|money }}</td>
-        {% endif %}
-      {% endfor %}
-      {% if shared_ceiling is not none %}
-        {% set sg_total = grand_total.get('_shared_group', {}) %}
-      <td class="text-end">{{ sg_total.benefit|default(0)|money }}</td>
-      <td></td>
-      <td class="text-end">{{ sg_total.tax|default(0)|money }}</td>
-      {% endif %}
-      <td class="text-end">{{ grand_total_all.claimed|money }}</td>
-      <td class="text-end">{{ grand_total_all.tax|money }}</td>
-    </tr>
+    {{ sum_totals_row('GRAND TOTAL', grand_total, active_types, shared_group_types, shared_ceiling, 'fw-bold table-active') }}
   </tfoot>
 </table>
 </div>

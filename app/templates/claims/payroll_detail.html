@@ -153,7 +153,9 @@
 <table class="table table-bordered bg-white">
   <thead><tr>{% if can_unlock_here and unlockable_ids and unlock_ready %}<th style="width:2.5rem"></th>{% endif %}<th>Benefit</th><th>Control No.</th><th>Employee</th><th>Gross</th><th>Tax</th><th>Net Payable</th><th>Status</th><th></th></tr></thead>
   <tbody>
-  {% for c in entries %}
+  {% for g in entry_groups %}
+    <tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ g.name }} <span class="dept-count">({{ g.entries|length }} claim{{ '' if g.entries|length == 1 else 's' }})</span></td></tr>
+  {% for c in g.entries %}
     {% set unlock = open_unlocks.get(c.first.id) %}
     <tr class="{{ 'table-warning' if unlock else '' }}">
       {% if can_unlock_here and unlockable_ids and unlock_ready %}
@@ -206,6 +208,7 @@
         {% endif %}
       </td>
     </tr>
+  {% endfor %}
   {% endfor %}
   </tbody>
 </table>

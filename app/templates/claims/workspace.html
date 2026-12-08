@@ -919,7 +919,9 @@
           </tr>
         </thead>
         <tbody>
-        {% for c in payroll_claims %}
+        {% for g in payroll_claim_groups %}
+          <tr class="dept-head"><td colspan="6"><i class="bi bi-building me-1"></i>{{ g.name }} <span class="dept-count">({{ g.entries|length }} claim{{ '' if g.entries|length == 1 else 's' }})</span></td></tr>
+        {% for c in g.entries %}
           <tr>
             <td><input type="checkbox" class="payroll-claim-check" name="claim_ids" value="{{ c.ids_csv }}"></td>
             <td>{{ c.benefit_label }}{% if c.is_group and c.spans_multiple_employees %} <span class="badge bg-info text-dark" title="{{ c.claims|length }} employees on one control number">Batch</span>{% endif %}</td>
@@ -933,6 +935,7 @@
             </td>
             <td>{{ c.audited_by.full_name if c.audited_by else '' }}</td>
           </tr>
+        {% endfor %}
         {% else %}
           <tr><td colspan="6" class="text-muted text-center">No audited claims ready for payroll.</td></tr>
         {% endfor %}
@@ -3449,6 +3452,14 @@
           return cell && cell.textContent.trim() === f.value;
         });
         tr.style.display = match ? '' : 'none';
+      });
+      // Hide a department heading when a filter leaves nothing under it.
+      Array.prototype.forEach.call(tbody.querySelectorAll('tr.dept-head'), function (head) {
+        var any = false;
+        for (var el = head.nextElementSibling; el && !el.classList.contains('dept-head'); el = el.nextElementSibling) {
+          if (el.style.display !== 'none') { any = true; break; }
+        }
+        head.style.display = any ? '' : 'none';
       });
       refresh();
     }

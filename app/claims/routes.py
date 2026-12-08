@@ -504,6 +504,30 @@ def _optical_dental_sibling(claim):
     ).first()
 
 
+def _group_entries_by_department(entries):
+    """Splits claim list entries (_ClaimEntry) into department groups --
+    [{"name", "entries"}] -- alphabetical by the employee's department,
+    keeping the given order within each. Entries that aren't one
+    employee's come last in their own groups: "No Department", "Charge to
+    Office" (Chargeable to Office Hospital claims) and "Batches (multiple
+    employees)" (Medical Allowance / HMO batches). Used by the Claims list,
+    the Payroll tab's ready-for-payroll list and the payroll batch page."""
+    def key(entry):
+        if entry.is_group and entry.spans_multiple_employees:
+            return (3, "", "Batches (multiple employees)")
+        if entry.first.is_chargeable_to_office or entry.first.employee is None:
+            return (2, "", "Charge to Office")
+        dept = (entry.first.employee.department or "").strip()
+        return (1, "", "No Department") if not dept else (0, dept.upper(), dept)
+    groups = []
+    for entry in sorted(entries, key=lambda e: key(e)[:2]):
+        name = key(entry)[2]
+        if not groups or groups[-1]["name"] != name:
+            groups.append({"name": name, "entries": []})
+        groups[-1]["entries"].append(entry)
+    return groups
+
+
 def _group_claims_for_display(claims):
     """Collapse a flat claim list into _ClaimEntry rows, one per distinct
     control number, preserving the input order of first appearance."""
@@ -683,19 +707,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
     # above within each department. Entries that aren't one employee's go
     # last, in their own groups: Chargeable to Office Hospital claims, then
     # Medical Allowance / HMO batches spanning several employees.
-    def _claim_group(entry):
-        if entry.is_group and entry.spans_multiple_employees:
-            return (3, "", "Batches (multiple employees)")
-        if entry.first.is_chargeable_to_office or entry.first.employee is None:
-            return (2, "", "Charge to Office")
-        dept = (entry.first.employee.department or "").strip()
-        return (1, "", "No Department") if not dept else (0, dept.upper(), dept)
-    claim_groups = []
-    for entry in sorted(claims, key=lambda e: _claim_group(e)[:2]):
-        name = _claim_group(entry)[2]
-        if not claim_groups or claim_groups[-1]["name"] != name:
-            claim_groups.append({"name": name, "entries": []})
-        claim_groups[-1]["entries"].append(entry)
+    claim_groups = _group_entries_by_department(claims)
 
     context = {
         "claims": claims,
@@ -886,6 +898,7 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
         context["payroll_claims"] = sorted(
             _group_claims_for_display(payroll_claims), key=lambda e: e.first.audited_at or datetime.min
         )
+        context["payroll_claim_groups"] = _group_entries_by_department(context["payroll_claims"])
         context["payroll_batches"] = PayrollBatch.query.order_by(PayrollBatch.generated_at.desc()).all()
 
     if current_user.role in (Role.PREPARER.value, Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value):
@@ -5376,9 +5389,10 @@ def payroll_detail(batch_id):
     if not batch:
         abort(404)
     entries = _group_claims_for_display(batch.claims)
+    entry_groups = _group_entries_by_department(entries)
     unlocks = unlocks_for_batch(batch.id)
     return render_template(
-        "claims/payroll_detail.html", batch=batch, entries=entries,
+        "claims/payroll_detail.html", batch=batch, entries=entries, entry_groups=entry_groups,
         unlock_ready=payroll_unlock_ready(),
         open_unlocks={u.claim_id: u for u in unlocks if u.is_open},
         removed_unlocks=[u for u in unlocks if u.resolution == "removed"],

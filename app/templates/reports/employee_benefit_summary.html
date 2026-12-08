@@ -8,6 +8,10 @@
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.benefit_summary_2026_print', year=year, month=month, **sel_params) }}" target="_blank">
       <i class="bi bi-printer-fill"></i> Printable Form
     </a>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.benefit_summary_2026_print', year=year, month=month, version=2, **sel_params) }}" target="_blank"
+       title="Same form, employees in the office's fixed sequence instead of by department">
+      <i class="bi bi-printer-fill"></i> Printable Form (Version 2)
+    </a>
     <a class="btn btn-outline-success btn-sm" href="{{ url_for('reports.benefit_summary_2026_xlsx', year=year, month=month, **sel_params) }}"><i class="bi bi-file-earmark-excel"></i> Export Excel</a>
     <a class="btn btn-outline-success btn-sm" href="{{ url_for('reports.benefit_summary_2026_xlsx', year=year, month=month, version=2, **sel_params) }}"
        title="Same spreadsheet, employees in the office's fixed sequence instead of by department"><i class="bi bi-file-earmark-excel"></i> Export Excel (Version 2)</a>

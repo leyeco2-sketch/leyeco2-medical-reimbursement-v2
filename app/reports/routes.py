@@ -945,6 +945,22 @@ def benefit_summary_2026():
     return _render_benefit_hub("summary_2026")
 
 
+def _summary_2026_version_2(rows):
+    """Version 2 of the 2026 Benefit Summary: employees in the office's fixed
+    sequence (app/report_sequence.py) instead of grouped by department.
+    Anyone on file but not in the sequence follows at the end; the first of
+    them is flagged ``unlisted_start`` so the outputs can label the break.
+    Returns (rows, unmatched_names, unlisted_employees)."""
+    from app.report_sequence import match_sequence
+    by_employee = {r["employee"].id: r for r in rows}
+    ordered, unmatched_names, unlisted = match_sequence([r["employee"] for r in rows])
+    out = [dict(by_employee[e.id], dept_start=False, dept_end=False, unlisted_start=False)
+           for e in ordered + unlisted]
+    if unlisted:
+        out[len(ordered)]["unlisted_start"] = True
+    return out, unmatched_names, unlisted
+
+
 @reports_bp.route("/employee-benefits/2026/print")
 @login_required
 @roles_required(Role.ADMIN.value, Role.TAX_COMPLIANCE_OFFICER.value, Role.PAYROLL.value, Role.AUDIT.value)
@@ -952,10 +968,15 @@ def benefit_summary_2026_print():
     year, month = _report_year_month()
     selection = _report_selection()
     config, rows, totals = _build_benefit_summary_2026(year, month, selection)
+    version = request.args.get("version", type=int) or 1
+    unmatched_names = []
+    if version == 2:
+        rows, unmatched_names, _ = _summary_2026_version_2(rows)
     signatories = FormSignatories.get_or_create(FormSignatoryCategory.PAYROLL)
     return render_template(
         "reports/benefit_summary_2026_print.html",
         config=config, rows_2026=rows, totals_2026=totals, groups_2026=_summary_2026_groups(month),
+        version=version, unmatched_names=unmatched_names,
         year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
         **_selection_context(selection),
     )
@@ -984,10 +1005,7 @@ def benefit_summary_2026_xlsx():
     version = request.args.get("version", type=int) or 1
     unmatched_names, unlisted = [], []
     if version == 2:
-        from app.report_sequence import match_sequence
-        by_employee = {r["employee"].id: r for r in rows}
-        ordered, unmatched_names, unlisted = match_sequence([r["employee"] for r in rows])
-        rows = [dict(by_employee[e.id], dept_start=False, dept_end=False) for e in ordered + unlisted]
+        rows, unmatched_names, unlisted = _summary_2026_version_2(rows)
 
     wb = Workbook()
     ws = wb.active
@@ -1044,7 +1062,7 @@ def benefit_summary_2026_xlsx():
                 ws.cell(r, c).border = border
             r += 1
             dept_first = r
-        if version == 2 and unlisted and row["employee"] is unlisted[0]:
+        if row.get("unlisted_start"):
             note = ws.cell(r, 1, "Not in the Version 2 sequence:")
             note.font = Font(bold=True, italic=True, color="9C6F00")
             r += 1

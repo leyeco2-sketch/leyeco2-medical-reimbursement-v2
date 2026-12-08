@@ -11,7 +11,7 @@
 
   {% include "claims/_print_header.html" %}
 
-  <h4 class="text-center fw-bold mb-1">EMPLOYEE BENEFIT SUMMARY REPORT ({{ year }} VERSION)</h4>
+  <h4 class="text-center fw-bold mb-1">EMPLOYEE BENEFIT SUMMARY REPORT ({{ year }} VERSION){% if version == 2 %} — VERSION 2{% endif %}</h4>
   <div class="text-center mb-2">
     <strong>Claims Included:</strong> {{ scope_label }} &nbsp;&nbsp;&nbsp;
     <strong>Benefit Year:</strong> {{ year }} &nbsp;&nbsp;&nbsp;
@@ -39,6 +39,7 @@
     </thead>
     <tbody>
     {% for row in rows_2026 %}
+      {% if row.unlisted_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-person-plus me-1"></i>Not in the Version 2 sequence</td></tr>{% endif %}
       {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} employee{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
       <tr>
         <td>{{ row.employee.full_name }}</td>
@@ -58,6 +59,12 @@
       </tr>
     </tfoot>
   </table>
+  {% if version == 2 and unmatched_names %}
+  <div class="no-print alert alert-warning small mt-2">
+    <strong>Name check (not printed):</strong> these names in the Version 2 sequence matched no employee record —
+    {{ unmatched_names|join('; ') }}.
+  </div>
+  {% endif %}
 
   <div class="row mt-3">
     <div class="col-4 text-center">

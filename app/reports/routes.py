@@ -977,6 +977,18 @@ def benefit_summary_2026_xlsx():
     config, rows, totals = _build_benefit_summary_2026(year, month, selection)
     groups = _summary_2026_groups(month)
 
+    # Version 2: employees in the office's fixed sequence
+    # (app/report_sequence.py) instead of grouped by department; anyone on
+    # file but not in the sequence follows at the end, and a "Name check"
+    # sheet lists names that didn't match either way.
+    version = request.args.get("version", type=int) or 1
+    unmatched_names, unlisted = [], []
+    if version == 2:
+        from app.report_sequence import match_sequence
+        by_employee = {r["employee"].id: r for r in rows}
+        ordered, unmatched_names, unlisted = match_sequence([r["employee"] for r in rows])
+        rows = [dict(by_employee[e.id], dept_start=False, dept_end=False) for e in ordered + unlisted]
+
     wb = Workbook()
     ws = wb.active
     ws.title = f"Benefit Summary {year}"
@@ -988,7 +1000,7 @@ def benefit_summary_2026_xlsx():
     money = '#,##0.00;(#,##0.00);"-"'
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    ws["A1"] = f"EMPLOYEE BENEFIT SUMMARY REPORT ({year} VERSION)"
+    ws["A1"] = f"EMPLOYEE BENEFIT SUMMARY REPORT ({year} VERSION)" + (" -- VERSION 2" if version == 2 else "")
     ws["A1"].font = Font(bold=True, size=13, color="0B2C55")
     ws["A2"] = (f"Benefit Year: {year}    Month: {MONTH_NAMES[month - 1]}    "
                 f"Claims Included: {_selection_label(selection)}")
@@ -1032,6 +1044,10 @@ def benefit_summary_2026_xlsx():
                 ws.cell(r, c).border = border
             r += 1
             dept_first = r
+        if version == 2 and unlisted and row["employee"] is unlisted[0]:
+            note = ws.cell(r, 1, "Not in the Version 2 sequence:")
+            note.font = Font(bold=True, italic=True, color="9C6F00")
+            r += 1
         ws.cell(r, 1, row["employee"].full_name).border = border
         for i, key in enumerate(SUMMARY_2026_KEYS, start=2):
             cell = ws.cell(r, i, row["values"][key] or None)
@@ -1069,13 +1085,30 @@ def benefit_summary_2026_xlsx():
         ws.column_dimensions[get_column_letter(c)].width = 14
     ws.freeze_panes = ws.cell(first_data, 2)
 
+    if version == 2:
+        chk = wb.create_sheet("Name check")
+        chk["A1"] = "Names in the Version 2 sequence with no matching employee record"
+        chk["A1"].font = Font(bold=True)
+        for i, name in enumerate(unmatched_names or ["(none -- every name matched)"], start=2):
+            chk.cell(i, 1, name)
+        col_b = 3 + max(len(unmatched_names), 1)
+        chk.cell(col_b, 1, "Employees on file not in the Version 2 sequence (listed at the end of the report)").font = Font(bold=True)
+        for i, e in enumerate(unlisted or [], start=col_b + 1):
+            chk.cell(i, 1, e.full_name)
+            chk.cell(i, 2, e.department or "")
+        if not unlisted:
+            chk.cell(col_b + 1, 1, "(none)")
+        chk.column_dimensions["A"].width = 45
+        chk.column_dimensions["B"].width = 20
+
     buffer = io.BytesIO()
     wb.save(buffer)
     return Response(
         buffer.getvalue(),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition":
-                 f"attachment; filename=employee_benefit_summary_{year}_version_{year}_{month:02d}_{_selection_slug(selection)}.xlsx"},
+                 f"attachment; filename=employee_benefit_summary_{year}_version_{year}_{month:02d}_{_selection_slug(selection)}"
+                 + ("_v2" if version == 2 else "") + ".xlsx"},
     )
 
 

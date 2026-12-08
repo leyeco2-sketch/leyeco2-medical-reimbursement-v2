@@ -1094,6 +1094,9 @@ def employee_benefit_summary_print():
         active_types=active_types, employee_rows=employee_rows, grand_total=grand_total, config=config,
         shared_ceiling=shared_ceiling, shared_group_types=SHARED_GROUP_TYPES,
         year=year, month=month, month_names=MONTH_NAMES, signatories=signatories,
+        # Opened from the Paid & Unpaid Claims Report (?scope=paid|unpaid):
+        # the form also prints that section's month / Year-to-Date table.
+        include_activity=request.args.get("scope") in ("paid", "unpaid"),
         **_selection_context(selection),
     )
 

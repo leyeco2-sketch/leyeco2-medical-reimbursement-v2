@@ -89,6 +89,9 @@
     </thead>
     <tbody>
     {% for row in section.rows %}
+      {% if row.dept_start %}
+      <tr class="dept-head"><td colspan="8">{{ row.department }} <span class="dept-count">({{ row.dept_count }} employee{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>
+      {% endif %}
       <tr style="height:2.5rem;">
         <td class="employee-name-cell">{{ row.employee.full_name }}</td>
         <td class="text-end">{{ row.benefit|money }}</td>
@@ -99,6 +102,18 @@
         <td>&nbsp;</td>
         <td>&nbsp;</td>
       </tr>
+      {% if row.dept_end %}
+      <tr class="dept-subtotal">
+        <td>Subtotal &ndash; {{ row.department }}</td>
+        <td class="text-end">{{ row.dept_total.benefit|money }}</td>
+        <td class="text-end">{{ row.dept_total.nontaxable|money }}</td>
+        <td class="text-end">{{ row.dept_total.taxable|money }}</td>
+        <td class="text-end">{{ row.dept_total.tax|money }}</td>
+        <td class="text-end">{{ row.dept_total.net|money }}</td>
+        <td></td>
+        <td></td>
+      </tr>
+      {% endif %}
     {% endfor %}
     </tbody>
     <tfoot>

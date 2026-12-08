@@ -620,11 +620,31 @@ def _consolidate_payroll_by_benefit(claims):
                 "claim_ids": [c.id for c in emp_claims],
                 **totals,
             })
-        rows.sort(key=lambda r: r["employee"].full_name)
+        # Grouped by department (alphabetical, "No Department" last), then
+        # by name; the form prints a heading before and a subtotal after
+        # each department's rows (dept_start / dept_end / dept_total).
+        def dept_of(row):
+            return (row["employee"].department or "").strip() if row["employee"] else ""
+        rows.sort(key=lambda r: (dept_of(r) == "", dept_of(r).upper(), r["employee"].full_name.upper()))
+        sum_keys = ("benefit", "nontaxable", "taxable", "tax", "cash_advance", "net")
+        for i, row in enumerate(rows):
+            dept = dept_of(row)
+            row["department"] = dept or "No Department"
+            row["dept_start"] = i == 0 or dept_of(rows[i - 1]) != dept
+            row["dept_end"] = i == len(rows) - 1 or dept_of(rows[i + 1]) != dept
+        start = 0
+        for i, row in enumerate(rows):
+            if row["dept_end"]:
+                members = rows[start:i + 1]
+                row["dept_total"] = {k: sum((m[k] for m in members), Decimal("0")) for k in sum_keys}
+                row["dept_count"] = len(members)
+                for m in members:
+                    m["dept_count"] = len(members)
+                start = i + 1
 
         subtotal = {
             key: sum((r[key] for r in rows), Decimal("0"))
-            for key in ("benefit", "nontaxable", "taxable", "tax", "cash_advance", "net")
+            for key in sum_keys
         }
         sections.append({
             "benefit_type": bt.value,
@@ -5602,20 +5622,22 @@ def payroll_csv(batch_id):
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow([
-        "Control No.", "Employee", "Benefit Type", "Gross Claimed", "Tax", "Net Reimbursable",
+        "Department", "Control No.", "Employee", "Benefit Type", "Gross Claimed", "Tax", "Net Reimbursable",
         "Less: Cash Advance", "Net Payable",
     ])
-    for c in batch.claims:
+    def _dept(c):
+        return (c.employee.department or "").strip() if c.employee else ""
+    for c in sorted(batch.claims, key=lambda c: (_dept(c) == "", _dept(c).upper(), c.employee.full_name.upper() if c.employee else "")):
         snap = c.tax_snapshot or {}
         # Net Payable, not Net Reimbursable, is what's actually still owed
         # through this payroll batch -- see Claim.payroll_due.
         writer.writerow([
-            c.form_number or "", c.employee.full_name, c.benefit_type_enum.name.title(),
+            _dept(c) or "No Department", c.form_number or "", c.employee.full_name, c.benefit_type_enum.name.title(),
             snap.get("gross_claimed", 0), snap.get("tax_amount", 0), snap.get("net_reimbursable", 0),
             float(c.cash_advance_drawn_total or 0), c.payroll_due if c.payroll_due is not None else 0,
         ])
     writer.writerow([])
-    writer.writerow(["", "", "", "", "", "", "Total", float(batch.total_amount)])
+    writer.writerow(["", "", "", "", "", "", "", "Total", float(batch.total_amount)])
 
     return Response(
         buffer.getvalue(),

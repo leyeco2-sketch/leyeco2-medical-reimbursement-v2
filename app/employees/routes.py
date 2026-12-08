@@ -24,9 +24,19 @@ def index():
     # status badge), just never the reserved Charge to Office placeholder,
     # which isn't a person at all. Reached instead through its own link --
     # see charge_to_office below.
-    employees = Employee.query.filter_by(is_non_employee_placeholder=False) \
-        .order_by(Employee.surname, Employee.first_name).all()
-    return render_template("employees/list.html", employees=employees)
+    employees = Employee.query.filter_by(is_non_employee_placeholder=False).all()
+    # Grouped by department (alphabetical, "No Department" last), then by
+    # name -- same order as the per-employee reports.
+    def dept(e):
+        return (e.department or "").strip()
+    employees.sort(key=lambda e: (dept(e) == "", dept(e).upper(), (e.surname or "").upper(), (e.first_name or "").upper()))
+    department_groups = []
+    for e in employees:
+        name = dept(e) or "No Department"
+        if not department_groups or department_groups[-1]["name"] != name:
+            department_groups.append({"name": name, "key": dept(e), "employees": []})
+        department_groups[-1]["employees"].append(e)
+    return render_template("employees/list.html", employees=employees, department_groups=department_groups)
 
 
 @employees_bp.route("/charge-to-office")

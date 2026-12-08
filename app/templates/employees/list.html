@@ -16,8 +16,8 @@
   </div>
   <select id="employeeDepartmentFilter" class="form-select" style="max-width: 220px;">
     <option value="">All Departments</option>
-    {% for dept in employees|map(attribute='department')|reject('equalto', None)|unique|sort %}
-    <option value="{{ dept }}">{{ dept }}</option>
+    {% for g in department_groups %}
+    <option value="{{ g.key }}" data-none="{{ '1' if not g.key else '' }}">{{ g.name }}</option>
     {% endfor %}
   </select>
   <select id="employeeStatusFilter" class="form-select" style="max-width: 160px;">
@@ -31,8 +31,14 @@
 <table class="table table-bordered bg-white">
   <thead><tr><th>Name</th><th>Position</th><th>Department</th><th>Tax Rate</th><th>Enrolled</th><th>Status</th><th></th></tr></thead>
   <tbody id="employeeTableBody">
-  {% for e in employees %}
-    <tr class="{{ 'text-muted' if e.is_retired else '' }}" data-department="{{ e.department or '' }}" data-status="{{ 'retired' if e.is_retired else 'active' }}">
+  {% for g in department_groups %}
+    {% set active_count = g.employees|rejectattr('is_retired')|list|length %}
+    <tr class="dept-head" data-dept-head="{{ g.key }}">
+      <td colspan="7"><i class="bi bi-building me-1"></i>{{ g.name }}
+        <span class="dept-count">({{ g.employees|length }} employee{{ '' if g.employees|length == 1 else 's' }}{% if active_count != g.employees|length %} &middot; {{ active_count }} active{% endif %})</span></td>
+    </tr>
+  {% for e in g.employees %}
+    <tr class="emp-row {{ 'text-muted' if e.is_retired else '' }}" data-department="{{ (e.department or '').strip() }}" data-status="{{ 'retired' if e.is_retired else 'active' }}">
       <td>{{ e.full_name }}</td>
       <td>{{ e.position }}</td>
       <td>{{ e.department }}</td>
@@ -41,6 +47,7 @@
       <td>{% if e.is_retired %}<span class="badge bg-secondary">Retired</span>{% else %}<span class="badge bg-success">Active</span>{% endif %}</td>
       <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('employees.detail', employee_id=e.id) }}">View Ledger</a></td>
     </tr>
+  {% endfor %}
   {% else %}
     <tr><td colspan="7" class="text-muted text-center">No employees enrolled yet.</td></tr>
   {% endfor %}
@@ -57,7 +64,8 @@
   var statusFilter = document.getElementById('employeeStatusFilter');
   if (!input) return;
 
-  var rows = Array.prototype.slice.call(document.querySelectorAll('#employeeTableBody tr'));
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#employeeTableBody tr.emp-row'));
+  var heads = Array.prototype.slice.call(document.querySelectorAll('#employeeTableBody tr.dept-head'));
   var noMatch = document.getElementById('employeeSearchNoMatch');
 
   function applyFilters() {
@@ -67,13 +75,24 @@
     var visibleCount = 0;
     rows.forEach(function (row) {
       var matchesText = row.textContent.toLowerCase().indexOf(query) !== -1;
-      var matchesDept = !dept || row.getAttribute('data-department') === dept;
+      // The "No Department" option has an empty value of its own, so it's
+      // told apart from "All Departments" by its data-none flag.
+      var noneSelected = deptFilter && deptFilter.selectedOptions[0] && deptFilter.selectedOptions[0].getAttribute('data-none') === '1';
+      var matchesDept = noneSelected ? row.getAttribute('data-department') === '' : (!dept || row.getAttribute('data-department') === dept);
       var matchesStatus = !status || row.getAttribute('data-status') === status;
       var matches = matchesText && matchesDept && matchesStatus;
       row.style.display = matches ? '' : 'none';
       if (matches) visibleCount++;
     });
     noMatch.style.display = visibleCount === 0 ? '' : 'none';
+    // Hide a department's heading when none of its employees are showing.
+    heads.forEach(function (head) {
+      var any = false;
+      for (var el = head.nextElementSibling; el && !el.classList.contains('dept-head'); el = el.nextElementSibling) {
+        if (el.classList.contains('emp-row') && el.style.display !== 'none') { any = true; break; }
+      }
+      head.style.display = any ? '' : 'none';
+    });
   }
 
   input.addEventListener('input', applyFilters);

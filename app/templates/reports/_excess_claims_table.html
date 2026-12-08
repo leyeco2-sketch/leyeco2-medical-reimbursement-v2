@@ -29,6 +29,7 @@
   </thead>
   <tbody>
   {% for row in excess_claims %}
+    {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} claim{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
     <tr>
       <td class="text-nowrap"><a href="{{ url_for('employees.detail', employee_id=row.employee.id, year=year) }}">{{ row.employee.full_name }}</a></td>
       <td>{{ row.benefit_label }}</td>
@@ -41,6 +42,7 @@
       <td class="text-end fw-bold">{% if row.under_reimbursed %}{{ row.under_reimbursed|money }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
       <td><span class="badge {{ 'text-bg-info' if row.status_class == 'info' else 'bg-warning text-dark' }}">{{ row.status_label }}</span></td>
     </tr>
+  {% if row.dept_end %}{% set dt = row.dept_total %}<tr class="dept-subtotal"><td colspan="3">Subtotal – {{ row.department }}</td><td class="text-end">{{ dt.amount_claimed|money }}</td><td class="text-end">{{ dt.ceiling_allowed|money }}</td><td class="text-end">{{ dt.reimbursed_amount|money }}</td><td class="text-end">{{ dt.excess_reimbursed|money }}</td><td class="text-end">{{ dt.excess_tax|money }}</td><td class="text-end">{{ dt.under_reimbursed|money }}</td><td></td></tr>{% endif %}
   {% endfor %}
   </tbody>
   <tfoot>

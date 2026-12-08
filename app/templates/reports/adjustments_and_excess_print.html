@@ -31,6 +31,7 @@
     </thead>
     <tbody>
     {% for row in excess_claims %}
+      {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} claim{{ '' if row.dept_count == 1 else 's' }})</span></td></tr>{% endif %}
       <tr>
         <td>{{ row.employee.full_name }}</td>
         <td>{{ row.benefit_label }}</td>
@@ -43,6 +44,7 @@
         <td class="text-end">{{ row.under_reimbursed|money if row.under_reimbursed else '—' }}</td>
         <td>{{ row.status_label }}</td>
       </tr>
+    {% if row.dept_end %}{% set dt = row.dept_total %}<tr class="dept-subtotal"><td colspan="3">Subtotal – {{ row.department }}</td><td class="text-end">{{ dt.amount_claimed|money }}</td><td class="text-end">{{ dt.ceiling_allowed|money }}</td><td class="text-end">{{ dt.reimbursed_amount|money }}</td><td class="text-end">{{ dt.excess_reimbursed|money }}</td><td class="text-end">{{ dt.excess_tax|money }}</td><td class="text-end">{{ dt.under_reimbursed|money }}</td><td></td></tr>{% endif %}
     {% endfor %}
     </tbody>
     <tfoot>
@@ -78,7 +80,8 @@
       </tr>
     </thead>
     <tbody>
-    {% for a in adjustments %}
+    {% for row in adjustments %}{% set a = row.a %}
+      {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} {{ 'entry' if row.dept_count == 1 else 'entries' }})</span></td></tr>{% endif %}
       <tr>
         <td>{{ a.created_at.strftime('%Y-%m-%d') if a.created_at else '—' }}</td>
         <td>{{ a.employee.full_name if a.employee else '—' }}</td>
@@ -88,6 +91,7 @@
         <td>{{ a.display_status }}</td>
         <td>{{ a.reason }}</td>
       </tr>
+    {% if row.dept_end %}{% set dt = row.dept_total %}<tr class="dept-subtotal"><td colspan="4">Subtotal – {{ row.department }}</td><td class="text-end text-nowrap" colspan="3">Reimbursable {{ dt.reimbursable|money }} &middot; Chargeable {{ dt.chargeable|money }}{% if dt.tax_only_count %} &middot; {{ dt.tax_only_count }} tax-only{% endif %}</td></tr>{% endif %}
     {% endfor %}
     </tbody>
   </table>

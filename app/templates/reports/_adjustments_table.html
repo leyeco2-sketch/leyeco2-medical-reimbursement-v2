@@ -19,7 +19,8 @@
     </tr>
   </thead>
   <tbody>
-  {% for a in adjustments %}
+  {% for row in adjustments %}{% set a = row.a %}
+    {% if row.dept_start %}<tr class="dept-head"><td colspan="100"><i class="bi bi-building me-1"></i>{{ row.department }} <span class="dept-count">({{ row.dept_count }} {{ 'entry' if row.dept_count == 1 else 'entries' }})</span></td></tr>{% endif %}
     <tr class="{{ 'text-muted' if a.status == 'cancelled' }}">
       <td>{{ a.created_at.strftime('%Y-%m-%d') if a.created_at else '—' }}</td>
       <td>{% if a.employee %}<a href="{{ url_for('employees.detail', employee_id=a.employee.id, year=year) }}">{{ a.employee.full_name }}</a>{% else %}—{% endif %}</td>
@@ -29,6 +30,7 @@
       <td><span class="badge bg-secondary">{{ a.display_status }}</span></td>
       <td class="small">{{ a.reason }}</td>
     </tr>
+  {% if row.dept_end %}{% set dt = row.dept_total %}<tr class="dept-subtotal"><td colspan="4">Subtotal – {{ row.department }}</td><td class="text-end text-nowrap" colspan="3">Reimbursable {{ dt.reimbursable|money }} &middot; Chargeable {{ dt.chargeable|money }}{% if dt.tax_only_count %} &middot; {{ dt.tax_only_count }} tax-only{% endif %}</td></tr>{% endif %}
   {% endfor %}
   </tbody>
 </table>

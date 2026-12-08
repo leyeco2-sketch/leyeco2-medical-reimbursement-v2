@@ -127,12 +127,16 @@ def _department_of(employee):
     return (employee.department or "").strip() or NO_DEPARTMENT
 
 
+def _department_sort_key(employee):
+    return (_department_of(employee) == NO_DEPARTMENT, _department_of(employee).upper(),
+            (employee.surname or "").upper(), (employee.first_name or "").upper())
+
+
 def _employees_by_department():
     """Every real employee, grouped by department (alphabetical), then by
     name -- the order every per-employee report lists them in."""
     employees = Employee.query.filter(Employee.is_non_employee_placeholder.is_(False)).all()
-    return sorted(employees, key=lambda e: (_department_of(e) == NO_DEPARTMENT, _department_of(e).upper(),
-                                            (e.surname or "").upper(), (e.first_name or "").upper()))
+    return sorted(employees, key=_department_sort_key)
 
 
 def _mark_departments(rows, totals_fn):
@@ -700,7 +704,11 @@ def _build_adjustments_and_excess_report(year):
         for key, val in (("claimed", claimed), ("allowed", allowed), ("reimbursed_amount", paid),
                          ("reimbursed", excess), ("tax", excess_tax), ("under", under)):
             excess_totals[key] += val
-    excess_claims.sort(key=lambda r: (r["employee"].surname, r["employee"].first_name))
+    # Grouped by department (then employee, then control number), with a
+    # subtotal per department -- same layout as the other employee reports.
+    excess_claims.sort(key=lambda r: (_department_sort_key(r["employee"]), r["claim"].form_number or ""))
+    excess_keys = ("amount_claimed", "ceiling_allowed", "reimbursed_amount", "excess_reimbursed", "excess_tax", "under_reimbursed")
+    _mark_departments(excess_claims, lambda rows: {k: round(sum(r[k] for r in rows), 2) for k in excess_keys})
 
     adjustments = (
         BenefitAdjustment.query.options(joinedload(BenefitAdjustment.employee), joinedload(BenefitAdjustment.claim))
@@ -708,6 +716,22 @@ def _build_adjustments_and_excess_report(year):
         .order_by(BenefitAdjustment.created_at.desc())
         .all()
     )
+    # Adjustments Booked, grouped by department (then employee, newest
+    # first), each department with its own reimbursable / chargeable
+    # subtotal. Rows are {"employee", "a"} so the shared grouping helper
+    # can read the employee.
+    def _adj_totals(rows):
+        live = [r["a"] for r in rows if r["a"].status != AdjustmentStatus.CANCELLED.value]
+        return {
+            "reimbursable": round(sum(float(a.adjustment_amount) for a in live if not a.is_tax_only and a.adjustment_amount > 0), 2),
+            "chargeable": round(sum(-float(a.adjustment_amount) for a in live if not a.is_tax_only and a.adjustment_amount < 0), 2),
+            "tax_only_count": sum(1 for a in live if a.is_tax_only),
+        }
+    adjustment_rows = [{"employee": a.employee, "a": a} for a in adjustments if a.employee is not None]
+    adjustment_rows.sort(key=lambda r: (_department_sort_key(r["employee"]),
+                                        -(r["a"].created_at.timestamp() if r["a"].created_at else 0)))
+    _mark_departments(adjustment_rows, _adj_totals)
+
     adjustment_totals = {
         "reimbursable": sum(float(a.adjustment_amount) for a in adjustments if not a.is_tax_only and a.adjustment_amount > 0 and a.status != AdjustmentStatus.CANCELLED.value),
         "chargeable": sum(-float(a.adjustment_amount) for a in adjustments if not a.is_tax_only and a.adjustment_amount < 0 and a.status != AdjustmentStatus.CANCELLED.value),
@@ -716,7 +740,7 @@ def _build_adjustments_and_excess_report(year):
     }
 
     excess_totals = {k: round(v, 2) for k, v in excess_totals.items()}
-    return excess_claims, excess_totals, adjustments, adjustment_totals
+    return excess_claims, excess_totals, adjustment_rows, adjustment_totals
 
 
 @reports_bp.route("/audit-trail")
@@ -1281,27 +1305,29 @@ def adjustments_and_excess_csv():
 
     writer.writerow([f"EXCESS OVER CEILING CLAIMS -- {year}"])
     writer.writerow([
-        "Employee", "Benefit Type", "Control No.", "Amount Claimed", "Allowed by Ceiling", "Actually Reimbursed",
+        "Department", "Employee", "Benefit Type", "Control No.", "Amount Claimed", "Allowed by Ceiling", "Actually Reimbursed",
         "Excess Reimbursed (beyond ceiling)", "Tax on Excess", "Unreimbursed (ceiling not used)", "Status",
     ])
     for row in excess_claims:
         writer.writerow([
-            row["employee"].full_name, row["benefit_label"], row["claim"].form_number or "",
+            row["department"], row["employee"].full_name, row["benefit_label"], row["claim"].form_number or "",
             row["amount_claimed"], row["ceiling_allowed"], row["reimbursed_amount"],
             row["excess_reimbursed"], row["excess_tax"], row["under_reimbursed"], row["status_label"],
         ])
     writer.writerow([
-        "", "", "TOTAL", excess_totals["claimed"], excess_totals["allowed"], excess_totals["reimbursed_amount"],
+        "", "", "", "TOTAL", excess_totals["claimed"], excess_totals["allowed"], excess_totals["reimbursed_amount"],
         excess_totals["reimbursed"], excess_totals["tax"], excess_totals["under"], "",
     ])
     writer.writerow([])
 
     writer.writerow([f"ADJUSTMENTS BOOKED -- {year}"])
     writer.writerow([
-        "Date", "Employee", "Claim ID", "Kind", "Amount", "Status", "Reason",
+        "Department", "Date", "Employee", "Claim ID", "Kind", "Amount", "Status", "Reason",
     ])
-    for a in adjustments:
+    for row in adjustments:
+        a = row["a"]
         writer.writerow([
+            row["department"],
             a.created_at.strftime("%Y-%m-%d") if a.created_at else "",
             a.employee.full_name if a.employee else "",
             a.claim_id,
@@ -1311,7 +1337,7 @@ def adjustments_and_excess_csv():
             a.reason,
         ])
     writer.writerow([
-        "", "", "", "Totals", "", f"Reimbursable {adjustment_totals['reimbursable']:.2f} / "
+        "", "", "", "", "Totals", "", f"Reimbursable {adjustment_totals['reimbursable']:.2f} / "
         f"Chargeable {adjustment_totals['chargeable']:.2f} / Tax-Only {adjustment_totals['tax_only_count']} / "
         f"Cancelled {adjustment_totals['cancelled_count']}", "",
     ])

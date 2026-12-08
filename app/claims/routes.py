@@ -679,8 +679,27 @@ def _build_workspace_context(active_tab="all", claim_form_override=None):
             key=lambda e: -max(e.ids),
         )
 
+    # Grouped by the employee's department (alphabetical), keeping the order
+    # above within each department. Entries that aren't one employee's go
+    # last, in their own groups: Chargeable to Office Hospital claims, then
+    # Medical Allowance / HMO batches spanning several employees.
+    def _claim_group(entry):
+        if entry.is_group and entry.spans_multiple_employees:
+            return (3, "", "Batches (multiple employees)")
+        if entry.first.is_chargeable_to_office or entry.first.employee is None:
+            return (2, "", "Charge to Office")
+        dept = (entry.first.employee.department or "").strip()
+        return (1, "", "No Department") if not dept else (0, dept.upper(), dept)
+    claim_groups = []
+    for entry in sorted(claims, key=lambda e: _claim_group(e)[:2]):
+        name = _claim_group(entry)[2]
+        if not claim_groups or claim_groups[-1]["name"] != name:
+            claim_groups.append({"name": name, "entries": []})
+        claim_groups[-1]["entries"].append(entry)
+
     context = {
         "claims": claims,
+        "claim_groups": claim_groups,
         "selected_benefit_type": selected_benefit_type,
         "benefit_type_choices": browse_choices,
         "active_tab": active_tab,

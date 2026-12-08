@@ -80,7 +80,9 @@
         <th>Status</th><th class="text-center">Processing</th><th>Prepared By</th><th></th>
       </tr></thead>
       <tbody id="allClaimsTableBody">
-      {% for c in claims %}
+      {% for g in claim_groups %}
+        <tr class="dept-head"><td colspan="10"><i class="bi bi-building me-1"></i>{{ g.name }} <span class="dept-count">({{ g.entries|length }} claim{{ '' if g.entries|length == 1 else 's' }})</span></td></tr>
+      {% for c in g.entries %}
         <tr class="{{ 'ledger-cancelled' if c.status == 'cancelled' else '' }}">
           <td class="text-nowrap">
             <span class="ws-type-icon"><i class="bi {{ bt_icons.get(c.first.benefit_type, 'bi-file-earmark') }}"></i></span>{{ c.benefit_label }}
@@ -107,6 +109,7 @@
             {% endif %}
           </td>
         </tr>
+      {% endfor %}
       {% else %}
         <tr><td colspan="10" class="text-muted text-center py-4">{% if selected_benefit_type %}No claims of this type yet.{% else %}No claims yet.{% endif %}</td></tr>
       {% endfor %}
@@ -3464,7 +3467,8 @@
     var noMatch = document.getElementById(noMatchId);
     if (!input || !tbody) return;
 
-    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr:not(.dept-head)'));
+    var heads = Array.prototype.slice.call(tbody.querySelectorAll('tr.dept-head'));
 
     input.addEventListener('input', function () {
       var query = input.value.trim().toLowerCase();
@@ -3475,6 +3479,14 @@
         if (matches) visibleCount++;
       });
       if (noMatch) noMatch.style.display = visibleCount === 0 ? '' : 'none';
+      // Department headings (Claims list) hide when nothing under them matches.
+      heads.forEach(function (head) {
+        var any = false;
+        for (var el = head.nextElementSibling; el && !el.classList.contains('dept-head'); el = el.nextElementSibling) {
+          if (el.style.display !== 'none') { any = true; break; }
+        }
+        head.style.display = any ? '' : 'none';
+      });
     });
   }
 

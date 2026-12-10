@@ -392,9 +392,12 @@ function submitAmountEdit(formId, amountInputId, reasonInputId, currentAmount, e
     bulkForm.addEventListener('submit', function (e) {
       var submitter = e.submitter;
       var isDelete = submitter && submitter.id === 'bulkDeleteBtn';
+      // Same eligibility as refresh() above (and as bulk_cancel_claims /
+      // bulk_revert_claims on the server): a checked-but-unaudited claim can
+      // be deleted or reverted too, not just a submitted/audited one.
       var count = isDelete
-        ? checks.filter(function (c) { return c.checked && c.dataset.status === 'submitted'; }).length
-        : checks.filter(function (c) { return c.checked && c.dataset.status === 'audited'; }).length;
+        ? checks.filter(function (c) { return c.checked && (c.dataset.status === 'submitted' || c.dataset.status === 'checked'); }).length
+        : checks.filter(function (c) { return c.checked && (c.dataset.status === 'audited' || c.dataset.status === 'checked'); }).length;
       if (count === 0) { e.preventDefault(); return; }
 
       var reason = prompt('Reason (required):');

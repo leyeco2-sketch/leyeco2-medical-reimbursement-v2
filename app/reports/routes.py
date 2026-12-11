@@ -523,7 +523,10 @@ def _build_benefit_summary_2026(year, month, selection):
       charged to it, counted the same way as the Benefit Summary Report
       (paid, plus unpaid wherever Unpaid is ticked); Without Tax converts it
       using the employee's remaining de minimis and tax rate.
-    - Month / Year to Date are net reimbursed and tax by filing date."""
+    - Month is net reimbursed and tax by filing date. Year to Date's Total
+      Benefit Claimed is Taxable Benefit (H) + Total Medical, Hospital & HMO
+      net of tax (Q), over claims filed through the month; its tax is the
+      tax on those same claims."""
     config = BenefitConfig.query.filter_by(effective_year=year).first()
     if not config:
         return None, [], {}
@@ -558,6 +561,14 @@ def _build_benefit_summary_2026(year, month, selection):
             _cl, _al, _pd, c_excess, c_under = _claim_adjustment_figures(c, overrides_by_claim)
             v["excess_benefit"] += c_excess
             v["reimbursable_benefit"] += c_under
+            # What this claim adds to Year to Date's Total Benefit Claimed:
+            # Column H (Taxable Benefit) for Medical Allowance/Optical/Dental,
+            # Column Q (Medical, Hospital & HMO net of tax) for the rest --
+            # so YTD = H + Q, limited to claims filed through the month.
+            if bt in (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
+                ytd_part = snap.get("taxable_portion", 0.0) or 0.0
+            else:
+                ytd_part = consumed(snap) - tax
             if bt in (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
                 claimed = consumed(snap)
                 if c.is_prior_year_charge:
@@ -577,7 +588,7 @@ def _build_benefit_summary_2026(year, month, selection):
                     v["month_benefit"] += net
                     v["month_tax"] += tax
                 if c.prepared_at.month <= month:
-                    v["ytd_benefit"] += net
+                    v["ytd_benefit"] += ytd_part
                     v["ytd_tax"] += tax
 
         v["total_claimed"] = v["ma_claimed"] + v["optical_claimed"] + v["dental_claimed"] + v["prior_year_claimed"]

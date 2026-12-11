@@ -523,10 +523,10 @@ def _build_benefit_summary_2026(year, month, selection):
       charged to it, counted the same way as the Benefit Summary Report
       (paid, plus unpaid wherever Unpaid is ticked); Without Tax converts it
       using the employee's remaining de minimis and tax rate.
-    - Month is net reimbursed and tax by filing date. Year to Date's Total
-      Benefit Claimed is Taxable Benefit (H) + Total Medical, Hospital & HMO
-      net of tax (Q), over claims filed through the month; its tax is the
-      tax on those same claims."""
+    - Month / Year to Date Total Benefit Claimed is Taxable Benefit (H) +
+      Total Medical, Hospital & HMO net of tax (Q), over the claims filed in
+      the month / through the month; their tax is the tax on those same
+      claims."""
     config = BenefitConfig.query.filter_by(effective_year=year).first()
     if not config:
         return None, [], {}
@@ -554,17 +554,17 @@ def _build_benefit_summary_2026(year, month, selection):
             snap = c.tax_snapshot or {}
             bt = c.benefit_type
             tax = snap.get("tax_amount", 0.0) or 0.0
-            net = snap.get("net_reimbursable", 0.0) or 0.0
             # Excess Benefit = reimbursed beyond the ceiling; Reimbursable
             # Benefit = allowed by the ceiling but not reimbursed (still due
             # to the employee). Same rules as the Adjustments & Excess report.
             _cl, _al, _pd, c_excess, c_under = _claim_adjustment_figures(c, overrides_by_claim)
             v["excess_benefit"] += c_excess
             v["reimbursable_benefit"] += c_under
-            # What this claim adds to Year to Date's Total Benefit Claimed:
-            # Column H (Taxable Benefit) for Medical Allowance/Optical/Dental,
-            # Column Q (Medical, Hospital & HMO net of tax) for the rest --
-            # so YTD = H + Q, limited to claims filed through the month.
+            # What this claim adds to the Month and Year to Date Total Benefit
+            # Claimed: Column H (Taxable Benefit) for Medical Allowance/
+            # Optical/Dental, Column Q (Medical, Hospital & HMO net of tax)
+            # for the rest -- so each is H + Q over the claims filed in the
+            # month / through the month.
             if bt in (BenefitType.MEDICAL_ALLOWANCE.value, BenefitType.OPTICAL.value, BenefitType.DENTAL.value):
                 ytd_part = snap.get("taxable_portion", 0.0) or 0.0
             else:
@@ -585,7 +585,7 @@ def _build_benefit_summary_2026(year, month, selection):
                 v[prefix + "_tax"] += tax
             if c.prepared_at:
                 if c.prepared_at.month == month:
-                    v["month_benefit"] += net
+                    v["month_benefit"] += ytd_part
                     v["month_tax"] += tax
                 if c.prepared_at.month <= month:
                     v["ytd_benefit"] += ytd_part
